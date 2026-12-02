@@ -1,0 +1,6 @@
+# d435.yaml plus the stereo setting (robot.launch.py stereo:=true); keep the compressed formats in step with d435.yaml.
+camera.color.image_raw.compressed.format: jpeg
+camera.color.image_raw.compressed.jpeg_quality: 80  # 51 KB a frame (95: 106 KB); 15 fps of 95 did not fit the Wi-Fi
+camera.aligned_depth_to_color.image_raw.compressed.format: png
+camera.depth.image_rect_raw.compressed.format: png
+depth_module.emitter_enabled: 0

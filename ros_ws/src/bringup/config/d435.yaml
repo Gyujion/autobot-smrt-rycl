@@ -1,0 +1,6 @@
+# realsense2_camera parameters (robot.launch.py, mode:=hardware). image_transport names them after the resolved topic.
+# Compressed topics: color JPEG, depth PNG (16-bit lossless; JPEG cannot carry 16UC1).
+camera.color.image_raw.compressed.format: jpeg
+camera.color.image_raw.compressed.jpeg_quality: 80  # 51 KB a frame (95: 106 KB); 15 fps of 95 did not fit the Wi-Fi
+camera.aligned_depth_to_color.image_raw.compressed.format: png
+camera.depth.image_rect_raw.compressed.format: png
