@@ -1,0 +1,160 @@
+# teleop
+
+로봇 팔·차체를 사람이 조종하는 도구다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `teleop.py` | `/leader/joint_states` → RMX52 `arm_controller`·`gripper_controller` 명령. 연결(engage) 판단, 속도 제한, `--record` 녹화 |
+| `mapping.py` | SO-101 관절각 → RMX52 관절각 변환, 관절 한계·충돌 금지 영역(`KEEP_OUT`, `FLOOR_Z`) |
+| `kin.py` | 두 팔의 FK (mapping, 시뮬 리더 IK가 쓴다) |
+| `leader_real.py` | 실물 SO-101 리더 encoder → `/leader/joint_states` |
+| `sim/run_sim.py` | Isaac 시뮬 리더: 바닥 + waffle + SO-101 리더. gizmo로 리더를 움직이면 `/leader/joint_states` |
+| `sim/build_leader.py` | `model/so101.urdf` → `sim/so101/` USD 빌드 |
+| `gta_joy.py` | 게임패드로 주행: `/joy` → `/cmd_vel` |
+
+시뮬과 실물은 리더 쪽만 다르다. `/leader/joint_states` 뒤(`teleop.py` → controller)는 같다.
+
+```mermaid
+flowchart LR
+    SIM["sim/run_sim.py<br/>gizmo → IK → SO-101 puppet"] -->|"/leader/joint_states"| TEL
+    REAL["leader_real.py<br/>STS3215 encoder (torque off)"] -->|"/leader/joint_states"| TEL
+    TEL["teleop.py + mapping.py"] -->|"/arm_controller/joint_trajectory<br/>/gripper_controller/joint_trajectory"| BOT["waffle_bringup<br/>mode:=virtual 또는 hardware"]
+    BOT -->|"/joint_states"| TEL
+```
+
+아래 명령은 모두 레포 루트 기준이다. 모든 터미널에서 먼저 ROS 2를 source한다.
+
+```bash
+source /opt/ros/lyrical/setup.bash && source ros_ws/install/setup.bash
+```
+
+Isaac을 띄우는 명령은 `$ISAAC_SIM_PYTHON`(자기 Isaac Python 경로)을 쓴다. 설정은 `sim/README.md`의 "처음 한 번".
+
+## 시뮬 리더로 teleop
+
+처음 한 번, 또는 `teleop/model/so101.urdf`를 바꾼 뒤 리더 USD를 빌드한다:
+
+```bash
+$ISAAC_SIM_PYTHON teleop/sim/build_leader.py
+```
+
+1. Isaac Sim (바닥 + waffle + 옆에 SO-101 리더). 가상 OpenCR은 레포 `sim/exts/`에서 불러온다:
+
+   ```bash
+   $ISAAC_SIM_PYTHON teleop/sim/run_sim.py
+   ```
+
+2. 로그에 초록 `[vopencr] SIM READY`가 뜬 뒤 bringup:
+
+   ```bash
+   ros2 launch waffle_bringup robot.launch.py mode:=virtual
+   ```
+
+3. teleop:
+
+   ```bash
+   python3 teleop/teleop.py
+   ```
+
+조작:
+
+- viewport에서 주황 구(`/World/LeaderTarget`)를 클릭하고 `W`(이동)·`E`(회전) gizmo를 끈다. 구 = SO-101 jaw 끝, 빨간 원뿔(+Z) = jaw 방향.
+- 창 "SO-101 leader": gripper 슬라이더(0 닫힘, 1 열림), "Reset: align leader to the arm" 버튼. 팔이 안 따라오면 먼저 Reset.
+- bringup이 뜨면 처음 한 번 자동 Reset되어 `engaged`가 찍힌다. 그 뒤 target을 움직인다.
+
+headless 점검 (다른 sim과 같이 돌릴 때는 port·domain을 바꾼다). `--sweep 55`는 55초 대기 뒤 target을 정해진 자세들로 자동 이동시킨다:
+
+```bash
+ROS_DOMAIN_ID=77 $ISAAC_SIM_PYTHON teleop/sim/run_sim.py --headless --sweep 55 --port /tmp/vopencr_test
+```
+
+## 실물 리더로 teleop
+
+`leader_real.py`는 `scservo_sdk`(pip `ftservo-python-sdk`)로 STS3215 서보를 직접 읽는다. torque를 끄고 현재 위치만 읽으므로 캘리브레이션 파일은 필요 없다.
+
+준비 (처음 한 번):
+
+1. 서보 SDK. rclpy를 쓰므로 system site-packages를 보는 venv를 `teleop/.venv`에 만든다(git 제외):
+
+   ```bash
+   python3 -m venv --system-site-packages teleop/.venv && teleop/.venv/bin/python -m pip install ftservo-python-sdk
+   ```
+
+2. 리더 보드 포트. 기본값은 `/dev/ws-servo-board-leader`다. udev rule로 이 이름을 붙이거나, 그냥 `--port /dev/ttyACM0`처럼 준다. udev rule은 자기 보드 serial(`udevadm info -a /dev/ttyACM0 | grep serial`)로 `/etc/udev/rules.d/80-so-101.rules`에 넣는다:
+
+   ```text
+   SUBSYSTEM=="tty",ATTRS{serial}=="<보드 serial>", SYMLINK+="ws-servo-board-leader"
+   ```
+
+   ```bash
+   sudo udevadm control --reload && sudo udevadm trigger
+   ```
+
+실행 (터미널 셋):
+
+```bash
+teleop/.venv/bin/python teleop/leader_real.py [--port /dev/ttyACM0]
+```
+
+```bash
+ros2 launch waffle_bringup robot.launch.py mode:=hardware
+```
+
+```bash
+python3 teleop/teleop.py
+```
+
+실물 로봇이 Pi에서 bringup 중이면 두 번째 명령 대신 Pi의 bringup을 쓰고, PC는 같은 ROS domain에 맞춘다.
+
+실물 첫 연결 전 확인:
+
+- 리더를 손으로 움직이며 `ros2 topic echo /leader/joint_states` 부호를 시뮬 리더와 비교한다. 반대인 서보는 `leader_real.py`의 `SIGN`을 −1로 바꾼다.
+- 리더 그리퍼를 끝까지 닫고 연 값을 `mapping.py`의 `LEADER_GRIPPER_RANGE`에 넣는다.
+- 두 팔을 같은 모양으로 놓고 남는 관절별 차이를 `mapping.py`의 `TRIM`에 넣는다.
+- 처음에는 `--max-vel 0.3`으로 시작한다.
+
+## 연결(engage) 규칙
+
+1. `teleop.py`는 처음에 명령을 보내지 않고 관절별 차이만 0.5초마다 찍는다.
+2. 네 관절 차이가 모두 `--tol`(기본 0.1 rad) 안이면 연결한다. 리더를 로봇 팔 자세에 맞추면 된다.
+3. 연결 뒤 `--max-vel`(기본 1.0 rad/s)로 제한해 따라간다.
+4. 리더 메시지가 0.5초 끊기거나 0.3 rad 넘게 점프하면 연결을 끊고 팔은 그 자리에 선다. 다시 리더를 팔 자세에 맞추면 이어진다(시뮬은 Reset).
+
+팔을 리더 쪽으로 보간 이동시키지 않는다. 직선 관절 경로가 D435 mount를 칠 수 있어서다.
+
+매핑 self-check:
+
+```bash
+python3 teleop/mapping.py
+```
+
+## 녹화 (`--record`)
+
+```bash
+python3 teleop/teleop.py --record
+```
+
+teleop이 도는 동안 학습용 topic을 ros2 bag(mcap)으로 `teleop/bags/teleop_<시각>/`에 남긴다(git 제외). Ctrl-C로 끝내면 bag도 닫힌다.
+
+| 역할 | topic |
+| --- | --- |
+| 관측 | `/camera/color/image_raw/compressed`(JPEG), `/camera/color/camera_info`, `/joint_states`, `/tf`, `/tf_static` |
+| 행동 | `/arm_controller/joint_trajectory`, `/gripper_controller/joint_trajectory` |
+| 리더 | `/leader/joint_states` |
+
+- 팔 명령은 engage 동안에만 나가므로, 명령이 있는 구간이 시연 구간이다.
+- 이미지는 로봇이 JPEG로 압축한 topic만 받는다. raw나 depth를 Wi-Fi로 받으면 `/joint_states`가 밀린다.
+
+## 게임패드 주행 (`gta_joy.py`)
+
+RT = 전진, LT = 브레이크·후진, 왼쪽 스틱 X = 조향. `/joy` → `/cmd_vel`(TwistStamped).
+
+```bash
+ros2 run joy joy_node
+```
+
+```bash
+python3 teleop/gta_joy.py
+```
+
+트리거 값이 패드마다 다르면 `ros2 topic echo /joy`로 확인하고 parameter `axis_lt`·`axis_rt`·`trigger_rest`·`trigger_press`를 바꾼다(`--ros-args -p axis_rt:=5`).
