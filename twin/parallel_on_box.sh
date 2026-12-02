@@ -12,9 +12,11 @@
 # reference, 40-80 ms late.
 # Optional third terminal for Foxglove / RViz: source ~/autobot_env && ros2 launch twin/view.launch.py
 # usage: twin/parallel_on_box.sh [--relay] [extra parallel.py args, e.g. --no-arm]
+# SCENE=scene twin/parallel_on_box.sh: sim on the floor scene (sim/scene.usda) instead of on the box, for floor runs
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mode=--fanout
 SIM_DOMAIN=${SIM_DOMAIN:-30}  # sim side, localhost only; change if it clashes with the real robot domain
+SCENE=${SCENE:-on_the_box}    # a scene name in sim/ (run_virtual.py)
 [ "$1" = --relay ] && { mode=; shift; }
 LOG=$ROOT/twin/logs
 mkdir -p "$LOG"
@@ -36,7 +38,7 @@ stop() {
 trap stop EXIT
 
 # Each sim process in its own process group (setsid), so stop() ends it with all its children
-(sim_env; exec setsid "${ISAAC_SIM_PYTHON:-$HOME/IsaacSim_venv/bin/python}" "$ROOT/sim/run_virtual.py" on_the_box --headless --command-delay 0.025) \
+(sim_env; exec setsid "${ISAAC_SIM_PYTHON:-$HOME/IsaacSim_venv/bin/python}" "$ROOT/sim/run_virtual.py" "$SCENE" --headless --command-delay 0.025) \
   > "$LOG/${stamp}_isaac.log" 2>&1 &
 pids+=($!)
 echo "Isaac starting (log: twin/logs/${stamp}_isaac.log)"
@@ -48,7 +50,7 @@ pids+=($!)
 echo "sim bringup starting (log: twin/logs/${stamp}_bringup.log)"
 for _ in $(seq 90); do grep -q "BRINGUP READY" "$LOG/${stamp}_bringup.log" || ! kill -0 "${pids[1]}" 2>/dev/null && break; sleep 2; done
 grep -q "BRINGUP READY" "$LOG/${stamp}_bringup.log" || { grep "\[bringup\]" "$LOG/${stamp}_bringup.log"; echo "sim bringup not ready, see the log"; exit 1; }
-sleep 5  # the robot settles on the box
+sleep 5  # the robot settles
 
 source ~/autobot_env
 python3 "$ROOT/twin/parallel.py" --sim-domain $SIM_DOMAIN --log "$LOG" $mode "$@"

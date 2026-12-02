@@ -71,6 +71,7 @@ twin/parallel_on_box.sh
 sim 쪽(Isaac `on_the_box` 씬 + `mode:=virtual` bringup, domain 30, localhost)을 띄우고 `parallel.py --fanout`을 돌린다. `relaying and comparing`이 나오면 터미널 2(실물 환경)에서 실물을 움직인다. 예를 들어 리더암 teleop(`teleop/README.md`)을 그대로 돌리면 된다. Ctrl-C로 끝내면 요약이 나오고 sim도 같이 꺼진다.
 
 - 상자는 몸체만 받치고 바퀴는 떠 있어야 한다(sim 상자: 0.30 × 0.20 × 0.10 m, 타이어 사이 0.27 m보다 좁음). 실물 상자 크기가 달라도 바퀴만 떠 있으면 결과는 같다.
+- 바닥 씬(`sim/scene.usda`)으로 하려면 `SCENE=scene twin/parallel_on_box.sh`. 실물도 바닥에 내려놓고 돌린다.
 - MoveIt처럼 action goal을 sim에 같이 보낼 수 없는 명령원은 `twin/parallel_on_box.sh --relay`를 쓴다. 실물 JTC reference를 sim으로 넘기며 40–80 ms 늦다.
 
 ### 손으로 띄우기 (바닥 주행 등)
