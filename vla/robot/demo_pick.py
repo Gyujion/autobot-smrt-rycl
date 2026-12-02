@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""demo_pick.py : waypoint 자동 시범 1회 = 에피소드 1개 (+ 선택: ros2 bag 녹화)
+자세는 jog_arm.py로 저장한 ~/autobot_poses.yaml 사용
+필요 자세: ready, p<N>_pre_grasp, p<N>_grasp, p<N>_lift   (N = 위치 번호)
+순서: 열기 → ready → pre_grasp → grasp → 닫기 → lift → 2초 유지 [녹화 끝] → 내려놓기 → 열기 → ready
+예)  동작만:  python3 ~/demo_pick.py --pos 1 --item can --dry
+     녹화  :  python3 ~/demo_pick.py --pos 1 --item can --cond normal --record
+"""
+import argparse, os, sys, json, time, random, signal, subprocess, datetime, threading, yaml
+import rclpy
+from rclpy.node import Node
+from rclpy.action import ActionClient
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from std_msgs.msg import String
+from sensor_msgs.msg import JointState
+from control_msgs.action import FollowJointTrajectory
+from trajectory_msgs.msg import JointTrajectoryPoint
+from builtin_interfaces.msg import Duration
+
+ARM = ['joint1', 'joint2', 'joint3', 'joint4']
+GRIP = 'gripper_left_joint'
+M = 0.03
+# 12/1 로봇 URDF와 develop(f48b5ca) URDF·joint_limits.yaml의 교집합. joint4 하한 -1.5, 그리퍼 -0.0063(닫힘)
+LIM = {'joint1': (-2.827 + M, 2.827 - M), 'joint2': (-1.791 + M, 1.571 - M),
+       'joint3': (-0.942 + M, 1.382 - M), 'joint4': (-1.500 + M, 2.042 - M),
+       GRIP: (-0.0063, 0.019)}
+TASKS = {'can': 'pick up the can', 'pet': 'pick up the plastic bottle', 'paper': 'pick up the paper'}
+# 내일 카메라 위치가 바뀌면 --topics 로 바꿔서 실행
+DEFAULT_TOPICS = ['/camera/color/image_raw/compressed', '/camera/color/camera_info',
+                  '/camera/aligned_depth_to_color/image_raw/compressedDepth',
+                  '/camera/aligned_depth_to_color/camera_info',
+                  '/joint_states', '/tf', '/tf_static', '/autobot/cmd', '/autobot/episode']
+POSE_FILE = os.path.expanduser('~/autobot_poses.yaml')
+OUT = os.path.expanduser('~/demos')
+
+
+def dur(sec):
+    return Duration(sec=int(sec), nanosec=int((sec % 1) * 1e9))
+
+
+class Demo(Node):
+    def __init__(self):
+        super().__init__('demo_pick')
+        self.meas = {}
+        self.create_subscription(JointState, '/joint_states', self.cb, 10)
+        self.arm = ActionClient(self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
+        self.grip = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.pub_cmd = self.create_publisher(JointState, '/autobot/cmd', 10)
+        self.pub_ep = self.create_publisher(String, '/autobot/episode', latched)
+
+    def cb(self, m):
+        for n, p in zip(m.name, m.position):
+            self.meas[n] = p
+
+    def go(self, names, pos, sec, client):
+        for n, p in zip(names, pos):            # 범위 검사: 밖이면 전송 안 함
+            lo, hi = LIM[n]
+            if not lo <= p <= hi:
+                raise RuntimeError(f'거부: {n}={p:+.3f} 범위({lo:+.3f}~{hi:+.3f}) 밖, 미전송')
+        js = JointState(); js.header.stamp = self.get_clock().now().to_msg()
+        js.name = list(names); js.position = [float(p) for p in pos]
+        self.pub_cmd.publish(js)                 # 보낸 명령을 bag에 남김
+        g = FollowJointTrajectory.Goal()
+        g.trajectory.joint_names = list(names)
+        pt = JointTrajectoryPoint(); pt.positions = [float(p) for p in pos]; pt.time_from_start = dur(sec)
+        g.trajectory.points = [pt]
+        f = client.send_goal_async(g)
+        deadline = time.time() + sec + 5
+        while not f.done():
+            if time.time() > deadline: raise RuntimeError('goal 응답 없음')
+            time.sleep(0.01)
+        gh = f.result()
+        if not gh.accepted: raise RuntimeError('goal 거부됨(컨트롤러)')
+        rf = gh.get_result_async()
+        while not rf.done():
+            if time.time() > deadline: raise RuntimeError('goal 시간 초과')
+            time.sleep(0.01)
+        return rf.result().result.error_code
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--pos', type=int, required=True, help='위치 번호(자세 이름 p<N>_...)')
+    ap.add_argument('--item', choices=list(TASKS), default='can')
+    ap.add_argument('--cond', choices=['normal', 'crushed'], default='normal')
+    ap.add_argument('--mode', choices=['practice', 'train', 'eval_unit', 'eval_full'], default='train')
+    ap.add_argument('--record', action='store_true')
+    ap.add_argument('--dry', action='store_true', help='녹화 없이 동작만 확인')
+    ap.add_argument('--speed', type=float, default=1.0, help='1.0=기본, 0.5=두 배 느리게')
+    ap.add_argument('--jitter', type=float, default=0.03, help='ready·pre_grasp 관절1·2 무작위 흔들기(rad)')
+    ap.add_argument('--grip-open', type=float, default=0.019)
+    ap.add_argument('--grip-close', type=float, default=-0.0063)
+    ap.add_argument('--topics', nargs='+', default=DEFAULT_TOPICS)
+    a = ap.parse_args()
+    if a.record and a.dry:
+        sys.exit('--record 와 --dry 는 같이 쓸 수 없음')
+
+    poses = yaml.safe_load(open(POSE_FILE))
+    need = ['ready', f'p{a.pos}_pre_grasp', f'p{a.pos}_grasp', f'p{a.pos}_lift']
+    miss = [n for n in need if n not in poses]
+    if miss: sys.exit(f'{POSE_FILE}에 자세 없음: {miss}')
+
+    def P(name, jit=0.0):
+        p = poses[name]; v = [p[j] for j in ARM]
+        if jit:
+            v[0] += random.uniform(-jit, jit); v[1] += random.uniform(-jit, jit)
+        return v
+
+    os.makedirs(OUT, exist_ok=True)
+    meta_path = os.path.join(OUT, 'meta.jsonl')
+    n = sum(1 for _ in open(meta_path)) if os.path.exists(meta_path) else 0
+    ep_id = f"{datetime.date.today():%m%d}_{a.item}_{a.cond}_p{a.pos}_{n:03d}"
+    meta = dict(episode=ep_id, mode=a.mode, item=a.item, cond=a.cond, pos=a.pos,
+                task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record,
+                start=datetime.datetime.now().isoformat(timespec='seconds'))
+
+    rclpy.init(); node = Demo()
+    ex = MultiThreadedExecutor(); ex.add_node(node)
+    threading.Thread(target=ex.spin, daemon=True).start()
+    for c in (node.arm, node.grip):
+        if not c.wait_for_server(timeout_sec=5): sys.exit('액션 서버 없음: bringup 확인')
+
+    s = 1.0 / a.speed
+    arm = lambda v, t: node.go(ARM, v, t * s, node.arm)
+    grip = lambda x, t=1.0: node.go([GRIP], [x], t * s, node.grip)
+    bag = None
+    try:
+        # 녹화 전 준비 자세
+        grip(a.grip_open); arm(P('ready', a.jitter), 2.0)
+        if a.record:
+            bag_dir = os.path.join(OUT, ep_id)
+            bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir] + a.topics,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, preexec_fn=os.setsid)
+            time.sleep(1.5)                                  # 구독 연결 대기
+        node.pub_ep.publish(String(data=json.dumps(meta, ensure_ascii=False)))
+        t_start = time.time()
+        arm(P(f'p{a.pos}_pre_grasp', a.jitter), 2.0)
+        arm(P(f'p{a.pos}_grasp'), 1.5)
+        grip(a.grip_close, 1.0)
+        arm(P(f'p{a.pos}_lift'), 2.0)
+        time.sleep(2.0)                                      # 성공 판정 구간(2초 유지)
+        meta['duration_s'] = round(time.time() - t_start, 2)
+        if bag:
+            os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15); bag = None
+        ok = input('\n성공? (y=들어올린 채 유지 / n=실패 / 엔터=미확인): ').strip().lower()
+        meta['result'] = {'y': 'success', 'n': 'fail'}.get(ok, 'unknown')
+        # 원위치(녹화 밖)
+        arm(P(f'p{a.pos}_grasp'), 2.0); grip(a.grip_open); arm(P('ready'), 2.0)
+    except (RuntimeError, KeyboardInterrupt) as e:
+        meta['result'] = 'aborted'; meta['reason'] = str(e) or 'Ctrl+C'
+        print(f'\n중단: {meta["reason"]}')
+    finally:
+        if bag:
+            os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15)
+        meta['end'] = datetime.datetime.now().isoformat(timespec='seconds')
+        with open(meta_path, 'a') as f:
+            f.write(json.dumps(meta, ensure_ascii=False) + '\n')   # 실패·중단도 기록(분모 포함)
+        print(json.dumps(meta, ensure_ascii=False, indent=1))
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
