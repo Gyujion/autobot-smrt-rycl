@@ -1,18 +1,28 @@
 # teleop
 
-로봇 팔·차체를 사람이 조종하는 도구다.
+로봇 팔·차체를 사람이 조종하는 도구다. 실행은 `teleop.sh` 하나로 한다.
+
+```text
+teleop/
+├── teleop.sh          실행 스크립트 (주행·팔·둘 다, sim·실물)
+├── scripts/           teleop.sh가 띄우는 노드와 모듈
+├── sim/               Isaac 시뮬 리더
+├── model/             SO-101 URDF·mesh
+└── bags/              --record 녹화 결과 (git 제외)
+```
 
 | 파일 | 내용 |
 | --- | --- |
-| `teleop.py` | `/leader/joint_states` → RMX52 `arm_controller`·`gripper_controller` 명령. 연결(engage) 판단, 속도 제한, `--record` 녹화 |
-| `mapping.py` | SO-101 관절각 → RMX52 관절각 변환, 관절 한계·충돌 금지 영역(`KEEP_OUT`, `FLOOR_Z`) |
-| `kin.py` | 두 팔의 FK (mapping, 시뮬 리더 IK가 쓴다) |
-| `leader_real.py` | 실물 SO-101 리더 encoder → `/leader/joint_states` |
+| `teleop.sh` | 주행(`wheel`, 기본)·팔(`arm`)·둘 다(`all`) teleop 노드를 한 번에 띄운다. 기본은 실물, `virtual`이면 가상 봇 |
+| `scripts/teleop.py` | `/leader/joint_states` → RMX52 `arm_controller`·`gripper_controller` 명령. 연결(engage) 판단, 속도 제한, `--record` 녹화 |
+| `scripts/mapping.py` | SO-101 관절각 → RMX52 관절각 변환, 관절 한계·충돌 금지 영역(`KEEP_OUT`, `FLOOR_Z`) |
+| `scripts/kin.py` | 두 팔의 FK (mapping, 시뮬 리더 IK가 쓴다) |
+| `scripts/leader_real.py` | 실물 SO-101 리더 encoder → `/leader/joint_states` |
+| `scripts/gta_joy.py` | 게임패드로 주행: `/joy` → `/cmd_vel` |
 | `sim/run_sim.py` | Isaac 시뮬 리더: 바닥 + waffle + SO-101 리더. gizmo로 리더를 움직이면 `/leader/joint_states` |
 | `sim/build_leader.py` | `model/so101.urdf` → `sim/so101/` USD 빌드 |
-| `gta_joy.py` | 게임패드로 주행: `/joy` → `/cmd_vel` |
 
-시뮬과 실물은 리더 쪽만 다르다. `/leader/joint_states` 뒤(`teleop.py` → controller)는 같다.
+팔은 시뮬과 실물이 리더 쪽만 다르다. `/leader/joint_states` 뒤(`teleop.py` → controller)는 같다.
 
 ```mermaid
 flowchart LR
@@ -22,13 +32,38 @@ flowchart LR
     BOT -->|"/joint_states"| TEL
 ```
 
-아래 명령은 모두 레포 루트 기준이다. 모든 터미널에서 먼저 ROS 2를 source한다.
+아래 명령은 모두 레포 루트 기준이다. `teleop.sh`는 ROS 2 source를 스스로 한다. 그 밖의 터미널(bringup 등)에서는 먼저 source한다.
 
 ```bash
 source /opt/ros/lyrical/setup.bash && source ros_ws/install/setup.bash
 ```
 
 Isaac을 띄우는 명령은 `$ISAAC_SIM_PYTHON`(자기 Isaac Python 경로)을 쓴다. 설정은 `sim/README.md`의 "처음 한 번".
+
+## `teleop.sh`
+
+```bash
+teleop/teleop.sh [wheel|arm|all] [virtual] [teleop.py 인자]
+```
+
+| 인자 | 띄우는 노드 |
+| --- | --- |
+| 없음, `wheel` | `game_controller_node` + `gta_joy.py` (주행) |
+| `arm` | `leader_real.py`(실물 SO-101 리더) + `teleop.py` (팔) |
+| `all` | 위 둘 다 |
+| `virtual` | 가상 봇용. `gta_joy.py`가 sim 시간(`use_sim_time`)을 쓴다. 없으면 실물용(PC 시계). 팔 리더는 어느 쪽이든 실물 SO-101 |
+| 그 밖의 인자 | `teleop.py`로 넘긴다(`--record`, `--max-vel 0.3` 등) |
+
+```bash
+teleop/teleop.sh                    # 실물 주행
+teleop/teleop.sh all --record       # 실물 주행 + 팔, 녹화
+teleop/teleop.sh all virtual        # 가상 봇 주행 + 팔 (실물 리더로)
+```
+
+- bringup(가상 봇이면 Isaac도)은 먼저 띄워 둔다. `teleop.sh`는 teleop 노드만 띄운다.
+- Ctrl-C 한 번이면 `teleop.sh`가 띄운 노드가 모두 꺼진다.
+- 실물 리더 port는 기본 `/dev/ws-servo-board-leader`. 다르면 `LEADER_PORT=/dev/ttyACM0 teleop/teleop.sh arm`.
+- 실물이면 PC의 `ROS_DOMAIN_ID`를 로봇 bringup과 맞춘다.
 
 ## 시뮬 리더로 teleop
 
@@ -53,8 +88,10 @@ $ISAAC_SIM_PYTHON teleop/sim/build_leader.py
 3. teleop:
 
    ```bash
-   python3 teleop/teleop.py
+   python3 teleop/scripts/teleop.py
    ```
+
+   `teleop.sh arm`은 실물 리더(`leader_real.py`)를 띄우므로 시뮬 리더와 같이 쓰지 않는다.
 
 조작:
 
@@ -90,28 +127,24 @@ ROS_DOMAIN_ID=77 $ISAAC_SIM_PYTHON teleop/sim/run_sim.py --headless --sweep 55 -
    sudo udevadm control --reload && sudo udevadm trigger
    ```
 
-실행 (터미널 셋):
-
-```bash
-teleop/.venv/bin/python teleop/leader_real.py [--port /dev/ttyACM0]
-```
+실행 (터미널 둘):
 
 ```bash
 ros2 launch waffle_bringup robot.launch.py mode:=hardware
 ```
 
 ```bash
-python3 teleop/teleop.py
+teleop/teleop.sh arm
 ```
 
-실물 로봇이 Pi에서 bringup 중이면 두 번째 명령 대신 Pi의 bringup을 쓰고, PC는 같은 ROS domain에 맞춘다.
+실물 로봇이 Pi에서 bringup 중이면 첫 번째 명령 대신 Pi의 bringup을 쓰고, PC는 같은 ROS domain에 맞춘다.
 
 실물 첫 연결 전 확인:
 
-- 리더를 손으로 움직이며 `ros2 topic echo /leader/joint_states` 부호를 시뮬 리더와 비교한다. 반대인 서보는 `leader_real.py`의 `SIGN`을 −1로 바꾼다.
-- 리더 그리퍼를 끝까지 닫고 연 값을 `mapping.py`의 `LEADER_GRIPPER_RANGE`에 넣는다.
-- 두 팔을 같은 모양으로 놓고 남는 관절별 차이를 `mapping.py`의 `TRIM`에 넣는다.
-- 처음에는 `--max-vel 0.3`으로 시작한다.
+- 리더를 손으로 움직이며 `ros2 topic echo /leader/joint_states` 부호를 시뮬 리더와 비교한다. 반대인 서보는 `scripts/leader_real.py`의 `SIGN`을 −1로 바꾼다.
+- 리더 그리퍼를 끝까지 닫고 연 값을 `scripts/mapping.py`의 `LEADER_GRIPPER_RANGE`에 넣는다.
+- 두 팔을 같은 모양으로 놓고 남는 관절별 차이를 `scripts/mapping.py`의 `TRIM`에 넣는다.
+- 처음에는 `teleop/teleop.sh arm --max-vel 0.3`으로 시작한다.
 
 ## 연결(engage) 규칙
 
@@ -125,13 +158,14 @@ python3 teleop/teleop.py
 매핑 self-check:
 
 ```bash
-python3 teleop/mapping.py
+python3 teleop/scripts/mapping.py
 ```
 
 ## 녹화 (`--record`)
 
 ```bash
-python3 teleop/teleop.py --record
+teleop/teleop.sh arm --record           # 실물
+teleop/teleop.sh arm virtual --record   # 가상 봇 (실물 리더)
 ```
 
 teleop이 도는 동안 학습용 topic을 ros2 bag(mcap)으로 `teleop/bags/teleop_<시각>/`에 남긴다(git 제외). Ctrl-C로 끝내면 bag도 닫힌다.
@@ -150,11 +184,11 @@ teleop이 도는 동안 학습용 topic을 ros2 bag(mcap)으로 `teleop/bags/tel
 RT = 전진, LT = 브레이크·후진, 왼쪽 스틱 X = 조향. `/joy` → `/cmd_vel`(TwistStamped).
 
 ```bash
-ros2 run joy joy_node
+teleop/teleop.sh          # 실물
+teleop/teleop.sh virtual  # 가상 봇
 ```
 
-```bash
-python3 teleop/gta_joy.py
-```
-
-트리거 값이 패드마다 다르면 `ros2 topic echo /joy`로 확인하고 parameter `axis_lt`·`axis_rt`·`trigger_rest`·`trigger_press`를 바꾼다(`--ros-args -p axis_rt:=5`).
+- 최고 속도는 0.26 m/s, 1.82 rad/s다. `diff_drive_controller` 상한과 같다.
+- 조향은 스틱 값의 제곱(부호 유지)이라 가운데 근처는 섬세하고 끝까지 밀면 최대다.
+- 패드는 USB 또는 Bluetooth로 연결한다. 인식 확인: `ros2 run joy joy_enumerate_devices`에서 `GamePad`·`Mapped`가 `true`.
+- Xbox One S 패드 + `game_controller_node` 실측: trigger는 놓으면 `0.0`, 끝까지 누르면 `-1.0`. 다른 패드면 `ros2 topic echo /joy`로 확인하고 parameter `axis_lt`·`axis_rt`·`trigger_rest`·`trigger_press`를 바꾼다(`scripts/gta_joy.py` 기본값).

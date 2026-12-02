@@ -11,7 +11,7 @@ class GtaJoy(Node):
         super().__init__('gta_joy')
         p = lambda n, v: self.declare_parameter(n, v).value
         self.ax_steer, self.ax_lt, self.ax_rt = p('axis_steer', 0), p('axis_lt', 4), p('axis_rt', 5)
-        self.rest = p('trigger_rest', 1.0)    # trigger value when released (check with ros2 topic echo /joy)
+        self.rest = p('trigger_rest', 0.0)    # trigger value when released (game_controller_node, Xbox One S: 0.0 measured)
         self.press = p('trigger_press', -1.0)  # trigger value when fully pressed
         self.v_max, self.w_max = p('max_linear', 0.26), p('max_angular', 1.82)  # = diff_drive_controller limits
         self.armed = set()  # triggers seen at rest once; some drivers report 0 until first touch
