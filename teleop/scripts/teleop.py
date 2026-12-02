@@ -126,7 +126,7 @@ class Teleop:
 
 bag = None
 if args.record:
-    out = Path(__file__).resolve().parent / 'bags' / time.strftime('teleop_%Y%m%d_%H%M%S')
+    out = Path(__file__).resolve().parents[1] / 'bags' / time.strftime('teleop_%Y%m%d_%H%M%S')
     out.parent.mkdir(exist_ok=True)
     # own process group: the terminal's Ctrl-C does not reach it, so it is stopped below and closes the bag cleanly
     bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', str(out), '--topics', *RECORD_TOPICS],

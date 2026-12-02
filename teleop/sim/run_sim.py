@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / 'scripts'))
 WAFFLE_EXTS = HERE.parents[1] / 'sim' / 'exts'
 LEADER, TARGET = '/World/Leader', '/World/LeaderTarget'
 NAMES = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex', 'wrist_roll', 'gripper']

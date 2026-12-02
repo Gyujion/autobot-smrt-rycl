@@ -16,8 +16,8 @@ import numpy as np
 from kin import Chain
 
 HERE = Path(__file__).resolve().parent
-SO_URDF = HERE / 'model' / 'so101.urdf'
-RX_URDF = HERE.parent / 'model' / 'waffle.urdf'
+SO_URDF = HERE.parent / 'model' / 'so101.urdf'
+RX_URDF = HERE.parents[1] / 'model' / 'waffle.urdf'
 
 LEADER = ['shoulder_pan', 'shoulder_lift', 'elbow_flex', 'wrist_flex']  # wrist_roll: no RMX52 joint
 LEADER_GRIPPER = 'gripper'
