@@ -1,0 +1,6 @@
+.venv/
+.venv_vlm/
+results/
+*.pt
+*.ts
+*.safetensors
