@@ -12,7 +12,13 @@ PA_1기 AUTOBOT 재활용쓰레기 분류 프로젝트
    ```
 
    ```bash
-   rosdep install --from-paths ros_ws/src --ignore-src -y
+   rosdep install --from-paths ros_ws/src --ignore-src -y --skip-keys="libcamera image_view"
+   ```
+
+   Pi camera 드라이버 `camera_ros`(0.7.0)는 `ros_ws/src/camera_ros`에 소스로 들어 있고 시스템 libcamera로 빌드한다. 그래서 `libcamera`는 rosdep에서 빼고(ROS 쪽 `ros-lyrical-libcamera`를 깔면 Pi에서 IPA가 `FATAL`로 죽는다) 시스템 헤더를 apt로 깐다. apt의 `ros-lyrical-camera-ros`는 깔지 않는다.
+
+   ```bash
+   sudo apt install libcamera-dev
    ```
 
    ```bash
