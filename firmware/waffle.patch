@@ -1,0 +1,197 @@
+diff -ru a/IMU/imu_selector.cpp b/IMU/imu_selector.cpp
+--- a/IMU/imu_selector.cpp
++++ b/IMU/imu_selector.cpp
+@@ -1,5 +1,18 @@
+ #include "imu_selector.h"
+ 
++// waffle-rmx52: accelerometer offset of this board in ADC counts (+-2 g: 16384 per g), removed before anything reads
++// accADC, so /imu's acceleration and the Madgwick orientation both use the corrected value. The firmware calibrates
++// only the gyro. firmware/flash.sh passes the measured values; the virtual board builds with 0.
++#ifndef TB_IMU_ACC_BIAS_X
++#define TB_IMU_ACC_BIAS_X 0
++#endif
++#ifndef TB_IMU_ACC_BIAS_Y
++#define TB_IMU_ACC_BIAS_Y 0
++#endif
++#ifndef TB_IMU_ACC_BIAS_Z
++#define TB_IMU_ACC_BIAS_Z 0
++#endif
++
+ bool cIMUDevice::begin( void )
+ {
+   bool result = false;
+@@ -140,6 +153,9 @@
+       break;
+     default : break;
+   }
++  accADC[0] -= TB_IMU_ACC_BIAS_X;  // waffle-rmx52
++  accADC[1] -= TB_IMU_ACC_BIAS_Y;
++  accADC[2] -= TB_IMU_ACC_BIAS_Z;
+ }
+ 
+ void cIMUDevice::acc_common( void )
+diff -ru a/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h b/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h
+--- a/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h
++++ b/turtlebot3_ros2/include/turtlebot3/open_manipulator_driver.h
+@@ -68,6 +68,9 @@
+   bool read_present_position(joint_position_info_t &position_info);
+   bool read_present_velocity(joint_velocity_info_t &velocity_info);
+   bool read_present_current(joint_current_info_t &current_info);
++  // waffle-rmx52: Present Current, Velocity and Position (126-135) in one sync read
++  bool read_present_state(joint_current_info_t &current_info, joint_velocity_info_t &velocity_info,
++    joint_position_info_t &position_info);
+   bool read_profile_acceleration(joint_accel_info_t &accel_info);  
+   bool read_profile_velocity(joint_accel_info_t &accel_info);  
+   bool read_goal_current(joint_current_info_t &current_info);
+diff -ru a/turtlebot3_ros2/include/turtlebot3/turtlebot3.h b/turtlebot3_ros2/include/turtlebot3/turtlebot3.h
+--- a/turtlebot3_ros2/include/turtlebot3/turtlebot3.h
++++ b/turtlebot3_ros2/include/turtlebot3/turtlebot3.h
+@@ -37,8 +37,10 @@
+ #endif
+ 
+ const uint8_t FIRMWARE_VER = 5; //DYNAMIXEL2Arduino v0.6.1 or higher is required.
+-const uint32_t INTERVAL_MS_TO_CONTROL_MOTOR = 20;
+-const uint32_t INTERVAL_MS_TO_UPDATE_CONTROL_ITEM = 20;
++// waffle-rmx52: 10 ms (was 20) so a 100 Hz ros2_control loop reads fresh servo states
++const uint32_t INTERVAL_MS_TO_CONTROL_MOTOR = 10;
++const uint32_t INTERVAL_MS_TO_UPDATE_CONTROL_ITEM = 10;
++const uint32_t INTERVAL_MS_TO_READ_TORQUE = 100;  // waffle-rmx52: Torque Enable is read one servo at a time
+ 
+ namespace TurtleBot3Core{
+   void begin(const char* model_name);
+diff -ru a/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h b/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h
+--- a/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h
++++ b/turtlebot3_ros2/include/turtlebot3/turtlebot3_motor_driver.h
+@@ -51,6 +51,8 @@
+   bool read_present_position(int32_t &left_value, int32_t &right_value);
+   bool read_present_velocity(int32_t &left_value, int32_t &right_value);
+   bool read_present_current(int16_t &left_value, int16_t &right_value);
++  // waffle-rmx52: Present Current, Velocity and Position (126-135) in one sync read
++  bool read_present_state(int16_t current[2], int32_t velocity[2], int32_t position[2]);
+   bool read_profile_acceleration(uint32_t &left_value, uint32_t &right_value);
+   
+   bool write_velocity(int32_t left_value, int32_t right_value);
+diff -ru a/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp b/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp
+--- a/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp
++++ b/turtlebot3_ros2/src/turtlebot3/open_manipulator_driver.cpp
+@@ -224,6 +224,29 @@
+   return ret;
+ }
+ 
++bool OpenManipulatorDriver::read_present_state(joint_current_info_t &current_info,
++  joint_velocity_info_t &velocity_info, joint_position_info_t &position_info)
++{
++  bool ret = false;
++
++  if (is_ready() == false) return false;
++
++  sync_read_param.addr = 126;
++  sync_read_param.length = 10;
++  sync_read_param.id_count = JOINT_MOTOR_NUM_MAX;
++
++  if(dxl.syncRead(sync_read_param, read_result)){
++    for (int i=0; i<sync_read_param.id_count; i++) {
++      memcpy(&current_info.value[i], &read_result.xel[i].data[0], 2);
++      memcpy(&velocity_info.value[i], &read_result.xel[i].data[2], 4);
++      memcpy(&position_info.value[i], &read_result.xel[i].data[6], 4);
++    }
++    ret = true;
++  }
++
++  return ret;
++}
++
+ bool OpenManipulatorDriver::read_profile_acceleration(joint_accel_info_t &accel_info)
+ {
+   bool ret = false;
+diff -ru a/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp b/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp
+--- a/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp
++++ b/turtlebot3_ros2/src/turtlebot3/turtlebot3.cpp
+@@ -735,7 +735,6 @@
+ void update_motor_status(uint32_t interval_ms)
+ {
+   static uint32_t pre_time;
+-  int16_t current_l, current_r;
+ 
+   if(millis() - pre_time >= interval_ms){
+     pre_time = millis();
+@@ -745,14 +744,23 @@
+ 
+     pre_time_dxl = millis();
+     if(get_connection_state_with_motors() == true){
+-      motor_driver.read_present_position(control_items.present_position[MortorLocation::LEFT], control_items.present_position[MortorLocation::RIGHT]);
+-      motor_driver.read_present_velocity(control_items.present_velocity[MortorLocation::LEFT], control_items.present_velocity[MortorLocation::RIGHT]);
+-      if(motor_driver.read_present_current(current_l, current_r) == true){
+-        control_items.present_current[MortorLocation::LEFT] = current_l;
+-        control_items.present_current[MortorLocation::RIGHT] = current_r;
++      // waffle-rmx52: one sync read for current, velocity and position (was three)
++      int16_t current[2];
++      int32_t velocity[2], position[2];
++      if(motor_driver.read_present_state(current, velocity, position) == true){
++        for (int i = MortorLocation::LEFT; i <= MortorLocation::RIGHT; i++) {
++          control_items.present_current[i] = current[i];
++          control_items.present_velocity[i] = velocity[i];
++          control_items.present_position[i] = position[i];
++        }
+       }
+ 
+-      control_items.motor_torque_enable_state = motor_driver.get_torque();
++      // waffle-rmx52: Torque Enable is two single reads, so read it every INTERVAL_MS_TO_READ_TORQUE
++      static uint32_t pre_time_torque;
++      if(millis() - pre_time_torque >= INTERVAL_MS_TO_READ_TORQUE){
++        pre_time_torque = millis();
++        control_items.motor_torque_enable_state = motor_driver.get_torque();
++      }
+     }
+   }  
+ }
+@@ -764,12 +772,14 @@
+   if(millis() - pre_time >= interval_ms){
+     pre_time = millis();
+ 
+-    manipulator_driver.read_present_position(control_items.joint_present_position);
+-    manipulator_driver.read_present_velocity(control_items.joint_present_velocity);
+-    manipulator_driver.read_present_current(control_items.joint_present_current);
+-
+-    if(get_connection_state_with_joints() == true){
+-
++    // waffle-rmx52: one sync read for current, velocity and position (was three)
++    manipulator_driver.read_present_state(control_items.joint_present_current,
++      control_items.joint_present_velocity, control_items.joint_present_position);
++
++    // waffle-rmx52: Torque Enable is five single reads, so read it every INTERVAL_MS_TO_READ_TORQUE
++    static uint32_t pre_time_torque;
++    if(get_connection_state_with_joints() == true && millis() - pre_time_torque >= INTERVAL_MS_TO_READ_TORQUE){
++      pre_time_torque = millis();
+       control_items.joint_torque_enable_state = manipulator_driver.get_torque();
+     }
+   }  
+diff -ru a/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp b/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp
+--- a/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp
++++ b/turtlebot3_ros2/src/turtlebot3/turtlebot3_motor_driver.cpp
+@@ -170,6 +170,25 @@
+   return ret;
+ }
+ 
++bool Turtlebot3MotorDriver::read_present_state(int16_t current[2], int32_t velocity[2], int32_t position[2])
++{
++  bool ret = false;
++
++  sync_read_param.addr = 126;
++  sync_read_param.length = 10;
++
++  if(dxl.syncRead(sync_read_param, read_result)){
++    for (int i = LEFT; i <= RIGHT; i++) {
++      memcpy(&current[i], &read_result.xel[i].data[0], 2);
++      memcpy(&velocity[i], &read_result.xel[i].data[2], 4);
++      memcpy(&position[i], &read_result.xel[i].data[6], 4);
++    }
++    ret = true;
++  }
++
++  return ret;
++}
++
+ bool Turtlebot3MotorDriver::read_profile_acceleration(uint32_t &left_value, uint32_t &right_value)
+ {
+   bool ret = false;

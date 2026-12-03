@@ -1,0 +1,50 @@
+# joint_limits.yaml allows the dynamics properties specified in the URDF to be overwritten or augmented as needed
+
+# For beginners, we downscale velocity and acceleration limits.
+# You can always specify higher scaling factors (<= 1.0) in your motion requests.  # Increase the values below to 1.0 to always move at maximum speed.
+default_velocity_scaling_factor: 0.1
+default_acceleration_scaling_factor: 0.1
+
+# Specific joint properties can be changed with the keys [max_position, min_position, max_velocity, max_acceleration]
+# Joint limits can be turned off with [has_velocity_limits, has_acceleration_limits]
+joint_limits:
+  gripper_left_joint:
+    has_velocity_limits: true
+    max_velocity: 4.7999999999999998
+    has_acceleration_limits: true
+    max_acceleration: 1.0
+  gripper_right_joint:
+    has_velocity_limits: true
+    max_velocity: 4.7999999999999998
+    has_acceleration_limits: true
+    max_acceleration: 1.0
+  joint1:
+    has_velocity_limits: true
+    max_velocity: 4.7999999999999998
+    has_acceleration_limits: true
+    max_acceleration: 1.0
+  joint2:
+    # The URDF's lower bound is -2.1 rad, where the powered-off arm rests on the chassis (ros2_control's limiter must
+    # accept that start); plans stay above the original -1.79.
+    has_position_limits: true
+    min_position: -1.790707812546182
+    max_position: 1.5707963267948966
+    has_velocity_limits: true
+    max_velocity: 4.7999999999999998
+    has_acceleration_limits: true
+    max_acceleration: 1.0
+  joint3:
+    # The URDF's upper bound is 1.55 rad, past the 1.468 a sagged arm was found at (the limiter must accept that
+    # start); plans stay below the original 1.38.
+    has_position_limits: true
+    min_position: -0.9424777960769379
+    max_position: 1.382300767579509
+    has_velocity_limits: true
+    max_velocity: 4.7999999999999998
+    has_acceleration_limits: true
+    max_acceleration: 1.0
+  joint4:
+    has_velocity_limits: true
+    max_velocity: 4.7999999999999998
+    has_acceleration_limits: true
+    max_acceleration: 1.0

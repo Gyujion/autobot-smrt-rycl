@@ -1,0 +1,16 @@
+[package]
+version = "0.1.0"
+title = "Waffle sensor drivers"
+description = "Publishes the robot asset's LiDAR and camera prims as the real USB drivers do (coin_d4_driver, realsense2_camera), with the Lyrical rclpy of the shell that started Isaac. What to publish is read from the prims' ros:* attributes."
+category = "Simulation"
+keywords = ["turtlebot3", "lidar", "realsense", "ros2"]
+
+[dependencies]
+"omni.timeline" = {}
+"omni.usd" = {}
+"omni.physx" = {}
+"omni.replicator.core" = {}
+"isaacsim.sensors.experimental.rtx" = {}
+
+[[python.module]]
+name = "waffle.sensors"

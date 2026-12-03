@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>waffle_bringup</name>
+  <version>0.1.0</version>
+  <description>Bringup of waffle-rmx52 (TurtleBot3 Waffle Pi + OpenMANIPULATOR-X / RMX52): ros2_control controllers, LiDAR and D435 drivers, MoveIt move_group.</description>
+  <maintainer email="ef70024@gmail.com">sjh</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>waffle_description</exec_depend>
+  <exec_depend>waffle_hardware</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>controller_manager</exec_depend>
+  <exec_depend>controller_manager_msgs</exec_depend>
+  <exec_depend>control_msgs</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>ros2_controllers</exec_depend>
+  <exec_depend>coin_d4_driver</exec_depend>
+  <exec_depend>realsense2_camera</exec_depend>
+  <exec_depend>camera_ros</exec_depend>
+  <exec_depend>moveit_configs_utils</exec_depend>
+  <exec_depend>moveit_ros_move_group</exec_depend>
+  <exec_depend>moveit_kinematics</exec_depend>
+  <exec_depend>moveit_planners_ompl</exec_depend>
+  <exec_depend>moveit_simple_controller_manager</exec_depend>
+  <exec_depend>moveit_ros_visualization</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
