@@ -46,4 +46,4 @@ hf download lerobot/smolvla_base
 hf download HuggingFaceTB/SmolVLM2-500M-Video-Instruct   # SmolVLA 백본(토크나이저·설정)
 hf download Harrysunshine/so101-smolvla-real-9task || echo "[경고] 9task 다운로드 실패(삭제됐을 수 있음)"
 
-echo "설치 완료. 다음: python smoke_smolvla.py"
+echo "설치 완료."
