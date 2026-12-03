@@ -105,6 +105,8 @@ LIDAR_TOPICS = ['/scan']
 # error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
 # RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
+# ros:jpeg_quality: the robot's compressed colour (config/d435.yaml 60, robot.launch.py Pi camera 80), so a policy sees the
+# same JPEG artefacts in the sim.
 # frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
 # [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera prim per D435: the color stream and
 # the depth aligned to it (realsense2_camera's align_depth result) come from the same render product. The raw depth
@@ -115,9 +117,10 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
 # Its lens distortion (k1 0.131, k2 -0.211: at most ~6 px at the image edge) is not modelled; the sim camera is a pinhole.
 CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.73),
                                           [('/camera/color/image_raw', 'rgb8', None),
-                                           ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE),
+                                           ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)],
+                                          {**DEPTH_NOISE, 'ros:jpeg_quality': ('Int', 60)}),
            'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 322.32, 246.43),
-                                       [('/pi_camera/image_raw', 'rgb8', None)], {})}
+                                       [('/pi_camera/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
