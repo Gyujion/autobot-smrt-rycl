@@ -6,7 +6,13 @@ the board with mock_components (no hardware, no IMU).
 The screen shows scripts/bringup_status.py: one line per part (board and servos, IMU, LiDAR, camera, odometry,
 controllers, arm to stow) and a green BRINGUP READY at the end. The other nodes' start-up info (controller loading,
 the joint limiter settings, the spawner's parameters, the camera's device info) goes to the launch log only; their
-warnings and errors still show."""
+warnings and errors still show.
+
+wheel_separation_multiplier: diff_drive_controller's yaw correction for the floor, used by both the odometry and the
+cmd_vel -> wheel speed conversion. On the lab floor the wheels scrub through turns: wheel odom turned 12 % more than
+the LiDAR scan matching and the IMU gyro saw (2026-12-02 driving bags), so mode:=hardware defaults to 1.12. The sim
+wheels do not scrub, so the other modes default to 1.0. Another floor needs its own value."""
+import tempfile
 from pathlib import Path
 from xml.dom import minidom
 
@@ -61,6 +67,11 @@ def start(context):
     model = model.toxml()
     sim_time = {'use_sim_time': mode == 'virtual' and arg('use_sim_time').lower() == 'true'}
     controllers_yaml = str(Path(share('waffle_bringup')) / 'config/controllers.yaml')
+    separation = float(arg('wheel_separation_multiplier') or (1.12 if mode == 'hardware' else 1.0))
+    # spawner: a later --param-file overrides the same controller's values from an earlier one
+    floor_yaml = tempfile.NamedTemporaryFile('w', prefix='waffle_floor_', suffix='.yaml', delete=False)
+    floor_yaml.write(f'diff_drive_controller:\n  ros__parameters:\n    wheel_separation_multiplier: {separation}\n')
+    floor_yaml.close()
     controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller',
                    'profile_controller']
     if mode != 'mock':
@@ -75,7 +86,8 @@ def start(context):
              ros_arguments=['--log-level', 'warn', '--log-level', 'diff_drive_controller:=error',
                             '--log-level', 'waffle_hardware:=info']),  # the board's few lines: IMU calibration
         Node(package='controller_manager', executable='spawner', ros_arguments=['--log-level', 'warn'],
-             arguments=[*controllers, '--param-file', controllers_yaml, '--activate-as-group',
+             arguments=[*controllers, '--param-file', controllers_yaml, '--param-file', floor_yaml.name,
+                        '--activate-as-group',
                         '--switch-timeout', '120', '--controller-ros-args',
                         '-r /diff_drive_controller/cmd_vel:=/cmd_vel -r /diff_drive_controller/odom:=/odom '
                         '-r /imu_broadcaster/imu:=/imu']),  # use_sim_time: the manager passes its own
@@ -122,6 +134,8 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('stereo', default_value='false', description='D435 infra pair on, emitter off'),
         DeclareLaunchArgument('stow', default_value='true', description='move the arm to stow once the controllers are up'),
+        DeclareLaunchArgument('wheel_separation_multiplier', default_value='',
+                              description='empty: 1.12 for mode:=hardware (lab floor), 1.0 otherwise'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description="mode:=virtual only: Isaac's /clock; false for the board without Isaac"),
         OpaqueFunction(function=start),
