@@ -135,7 +135,10 @@ def start(context):
                               'frame_id': 'pi_camera_optical_frame',
                               'camera_info_url': 'file://' + str(Path(share('waffle_bringup')) / 'config/pi_camera.yaml'),
                               'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
-                              'jpeg_quality': 80, 'use_node_time': True}]),
+                              'jpeg_quality': 80, 'use_node_time': True,
+                              # images best effort, keep last 1 (a late frame is worth nothing; camera_info stays reliable)
+                              **{f'qos_overrides./pi_camera/{t}.publisher.{k}': v for t in ('image_raw', 'image_raw/compressed')
+                                 for k, v in (('reliability', 'best_effort'), ('history', 'keep_last'), ('depth', 1))}}]),
         ]
     return nodes
 
