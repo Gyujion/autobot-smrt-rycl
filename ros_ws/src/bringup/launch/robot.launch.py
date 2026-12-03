@@ -122,6 +122,14 @@ def start(context):
                     # stereo matching)
                     'config_file': str(Path(share('waffle_bringup')) / f"config/{'d435_stereo' if stereo else 'd435'}.yaml"),
                 }.items()),
+            # Raspberry Pi camera (Camera Module v2, CSI) through libcamera: /pi_camera/image_raw, camera_info,
+            # image_raw/compressed. Same size and rate as the D435 and the Isaac pi_camera (sim/build_robot.py).
+            # use_node_time: the sensor timestamp is the boot clock, not the ROS (system) time the TF and the other
+            # sensors use. No camera_info_url yet: the node publishes uncalibrated camera_info until one is calibrated.
+            Node(package='camera_ros', executable='camera_node', name='pi_camera', ros_arguments=['--log-level', 'warn'],
+                 parameters=[{'camera': 0, 'width': 640, 'height': 480, 'frame_id': 'pi_camera_optical_frame',
+                              'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
+                              'jpeg_quality': 80, 'use_node_time': True}]),
         ]
     return nodes
 
