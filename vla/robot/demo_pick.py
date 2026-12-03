@@ -162,9 +162,21 @@ def main():
         arm(v_ready, 2.0, 'ready')
         if a.record:
             bag_dir = os.path.join(OUT, ep_id)
-            bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir] + a.topics,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, preexec_fn=os.setsid)
-            time.sleep(1.5)                                  # 구독 연결 대기
+            # Jazzy: 토픽은 위치 인자가 아니라 --topics 로 넘겨야 함(12/3 녹화 실패 원인)
+            # 녹화기 로그는 ~/demos/<ep>.bag.log 에 남김(오류가 숨지 않게)
+            bag_log = open(os.path.join(OUT, f'{ep_id}.bag.log'), 'w')
+            bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir, '--topics'] + a.topics,
+                                   stdout=bag_log, stderr=subprocess.STDOUT, preexec_fn=os.setsid)
+            meta['bag'] = bag_dir
+            t0 = time.time()                                 # 녹화 폴더 생성 대기(최대 5초)
+            while not os.path.isdir(bag_dir) and bag.poll() is None and time.time() - t0 < 5:
+                time.sleep(0.1)
+            if bag.poll() is not None or not os.path.isdir(bag_dir):
+                rc = bag.poll()
+                if rc is None: os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15)   # 살아 있으면 정리
+                bag = None
+                raise RuntimeError(f'bag 시작 실패(exit={rc}), 로그: {bag_log.name}')
+            time.sleep(1.5)                                  # 구독 연결 대기(12/3: /joint_states 구독까지 약 0.8초)
         node.pub_ep.publish(String(data=json.dumps(meta, ensure_ascii=False)))
         t_start = time.time()
         v_pre = P(f'p{a.pos}_pre_grasp', a.jitter); meta['cmd_pre'] = [round(x, 4) for x in v_pre]
@@ -185,6 +197,8 @@ def main():
         meta['duration_s'] = round(time.time() - t_start, 2)
         if bag:
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15); bag = None
+            meta['bag_ok'] = os.path.exists(os.path.join(bag_dir, 'metadata.yaml'))
+            print(f"[record] {bag_dir}  bag_ok={meta['bag_ok']}")
         ok = input('\n성공? (y=들어올린 채 유지 / n=실패 / 엔터=미확인): ').strip().lower()
         meta['result'] = {'y': 'success', 'n': 'fail'}.get(ok, 'unknown')
         # 원위치(녹화 밖)
