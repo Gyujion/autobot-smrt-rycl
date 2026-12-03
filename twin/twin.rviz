@@ -1,0 +1,67 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: odom
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Reference Frame: <Fixed Frame>
+      Cell Size: 0.1
+      Plane Cell Count: 40
+    - Class: rviz_default_plugins/RobotModel
+      Name: real
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Durability Policy: Transient Local
+      TF Prefix: ""
+      Alpha: 1
+    - Class: rviz_default_plugins/RobotModel
+      Name: twin (sim)
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /twin/robot_description
+        Durability Policy: Transient Local
+      TF Prefix: twin
+      Alpha: 0.4
+    - Class: rviz_default_plugins/LaserScan
+      Name: scan (real)
+      Enabled: true
+      Topic:
+        Value: /scan
+        Reliability Policy: Best Effort
+      Color Transformer: FlatColor
+      Color: 255; 80; 80
+      Size (m): 0.02
+    - Class: rviz_default_plugins/LaserScan
+      Name: scan (twin, shadow mode)
+      Enabled: true
+      Topic:
+        Value: /twin/scan
+        Reliability Policy: Best Effort
+      Color Transformer: FlatColor
+      Color: 80; 200; 255
+      Size (m): 0.02
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.5
+      Focal Point: {X: 0, Y: 0, Z: 0.1}
+      Pitch: 0.6
+      Yaw: 3.9
+Window Geometry:
+  Width: 1400
+  Height: 900
