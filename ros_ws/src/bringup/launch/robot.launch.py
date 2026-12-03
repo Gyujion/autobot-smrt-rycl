@@ -22,11 +22,18 @@ from xml.dom import minidom
 import xacro
 from ament_index_python.packages import get_package_share_directory as share
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, GroupAction, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetRemap
 from launch_ros.parameter_descriptions import ParameterValue
+
+# D435 streams (image topic under ~/<stream>/) moved to the flowchart's /camera/wrist/<stream>/... by remapping. The
+# node stays /camera: in a /camera namespace image_transport would name its parameters ".wrist.color..." (leading
+# dot, refused by --ros-args), and the TF frames (camera_link, camera_*_optical_frame) do not follow the name anyway.
+# The compressed subtopics follow their remapped base topic.
+WRIST_STREAMS = {'color': 'image_raw', 'aligned_depth_to_color': 'image_raw', 'depth': 'image_rect_raw',
+                 'infra1': 'image_rect_raw', 'infra2': 'image_rect_raw'}
 
 
 def drop_driver_frames(model, root='camera_link'):
@@ -115,7 +122,9 @@ def start(context):
             Node(package='coin_d4_driver', executable='single_coin_d4_node',
                  parameters=[{'port': arg('lidar_port'), 'frame_id': 'base_scan', 'baudrate': 230400, 'version': 4,
                               'topic_name': 'scan', 'reverse': False, 'warmup_time': 5}]),
-            IncludeLaunchDescription(
+            GroupAction([*(SetRemap(f'/camera/{s}/{t}', f'/camera/wrist/{s}/{t}')
+                           for s, image in WRIST_STREAMS.items() for t in (image, 'camera_info')),
+                         IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(str(Path(share('realsense2_camera')) / 'launch/rs_launch.py')),
                 launch_arguments={
                     'camera_namespace': '', 'camera_name': 'camera', 'align_depth.enable': 'true', 'log_level': 'warn',
@@ -126,12 +135,13 @@ def start(context):
                     # compressed formats (color JPEG, depth PNG); stereo also turns the IR emitter off (its pattern spoils
                     # stereo matching)
                     'config_file': str(Path(share('waffle_bringup')) / f"config/{'d435_stereo' if stereo else 'd435'}.yaml"),
-                }.items()),
-            # Raspberry Pi camera (Camera Module v2, CSI) through libcamera: /pi_camera/image_raw, camera_info,
+                }.items())]),
+            # Raspberry Pi camera (Camera Module v2, CSI) through libcamera: /camera/front/image_raw, camera_info,
             # image_raw/compressed. Same size and rate as the D435 and the Isaac pi_camera (sim/build_robot.py).
             # use_node_time: the sensor timestamp is the boot clock, not the ROS (system) time the TF and the other
             # sensors use. camera_info from config/pi_camera.yaml (checkerboard calibration, 2026-12-03).
-            Node(package='camera_ros', executable='camera_node', name='pi_camera', ros_arguments=['--log-level', 'warn'],
+            Node(package='camera_ros', executable='camera_node', namespace='camera', name='front',
+                 ros_arguments=['--log-level', 'warn'],
                  # format BGR888: libcamera's name for R, G, B bytes in memory, published as rgb8 like the sim (unset,
                  # libcamera picks XRGB8888 and the image goes out as bgra8)
                  # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (65 deg wide, up to 41 fps), scaled to
@@ -142,7 +152,7 @@ def start(context):
                               'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
                               'jpeg_quality': 80, 'use_node_time': True,
                               # images best effort, keep last 1 (a late frame is worth nothing; camera_info stays reliable)
-                              **{f'qos_overrides./pi_camera/{t}.publisher.{k}': v for t in ('image_raw', 'image_raw/compressed')
+                              **{f'qos_overrides./camera/front/{t}.publisher.{k}': v for t in ('image_raw', 'image_raw/compressed')
                                  for k, v in (('reliability', 'best_effort'), ('history', 'keep_last'), ('depth', 1))}}]),
         ]
     return nodes

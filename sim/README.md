@@ -131,7 +131,7 @@ ROS 스택 없이 가상 OpenCR에 직접 붙는다. 각 1–3분, 한 번에 �
 | extension | 하는 일 |
 | --- | --- |
 | `waffle.vopencr` | 가상 OpenCR. ROBOTIS 펌웨어 원본(`firmware/vendor/`에 `firmware/waffle.patch` 적용, 실물과 같은 소스)을 PC용 HAL 위에서 돌리고, Isaac 물리를 서보·IMU로 쓴다. bringup은 PTY `/tmp/vopencr`에 실물 보드처럼 붙는다 |
-| `waffle.sensors` | LiDAR(`/scan`), D435(`/camera/color/...`, `/camera/aligned_depth_to_color/...`), `/clock` |
+| `waffle.sensors` | LiDAR(`/scan`), D435(`/camera/wrist/color/...`, `/camera/wrist/aligned_depth_to_color/...`), `/clock` |
 | `waffle.shadow` | Shadow mode: 실물 `/joint_states`·`/odom`을 asset에 써 넣는다(`twin/README.md`) |
 
 ### GUI에서 직접 켜기

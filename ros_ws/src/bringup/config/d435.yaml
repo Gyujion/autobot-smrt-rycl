@@ -1,10 +1,11 @@
-# realsense2_camera parameters (robot.launch.py, mode:=hardware). image_transport names them after the resolved topic.
+# realsense2_camera parameters (robot.launch.py, mode:=hardware). image_transport names them after the resolved topic
+# (/camera/wrist/..., remapped in robot.launch.py: node /camera, so camera.wrist.<stream>...).
 # Compressed topics: color JPEG, depth PNG (16-bit lossless; JPEG cannot carry 16UC1).
-camera.color.image_raw.compressed.format: jpeg
-camera.color.image_raw.compressed.jpeg_quality: 60  # 80 gave 80 KB a frame on the wrist view and best effort lost
+camera.wrist.color.image_raw.compressed.format: jpeg
+camera.wrist.color.image_raw.compressed.jpeg_quality: 60  # 80 gave 80 KB a frame on the wrist view and best effort lost
 # 39 % of them over the Wi-Fi (the Pi camera's 52 KB frames: 2 %), 2026-12-03; 95 had not fit at 15 fps
-camera.aligned_depth_to_color.image_raw.compressed.format: png
-camera.depth.image_rect_raw.compressed.format: png
+camera.wrist.aligned_depth_to_color.image_raw.compressed.format: png
+camera.wrist.depth.image_rect_raw.compressed.format: png
 # Image QoS: best effort (SENSOR_DATA: keep last 5, the nearest realsense preset to keep last 1; a late frame is worth
 # nothing). camera_info stays reliable.
 color_qos: SENSOR_DATA

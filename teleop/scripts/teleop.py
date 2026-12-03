@@ -41,7 +41,7 @@ HORIZON = 0.1       # s, time_from_start of each one-point trajectory (a few lea
 # Observation (camera, follower state), action (arm/gripper commands) and the leader itself. Color JPEG only (the
 # robot encodes it, compressed_image_transport): raw images over the robot's Wi-Fi starve /joint_states.
 RECORD_TOPICS = ['/joint_states', '/leader/joint_states', '/arm_controller/joint_trajectory',
-                 '/gripper_controller/joint_trajectory', '/camera/color/image_raw/compressed', '/camera/color/camera_info',
+                 '/gripper_controller/joint_trajectory', '/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info',
                  '/tf', '/tf_static']
 
 

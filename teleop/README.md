@@ -172,7 +172,7 @@ teleop이 도는 동안 학습용 topic을 ros2 bag(mcap)으로 `teleop/bags/tel
 
 | 역할 | topic |
 | --- | --- |
-| 관측 | `/camera/color/image_raw/compressed`(JPEG), `/camera/color/camera_info`, `/joint_states`, `/tf`, `/tf_static` |
+| 관측 | `/camera/wrist/color/image_raw/compressed`(JPEG), `/camera/wrist/color/camera_info`, `/joint_states`, `/tf`, `/tf_static` |
 | 행동 | `/arm_controller/joint_trajectory`, `/gripper_controller/joint_trajectory` |
 | 리더 | `/leader/joint_states` |
 

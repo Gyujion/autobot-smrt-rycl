@@ -76,9 +76,9 @@ class Status:
         if self.mode != 'mock':
             self.topic('IMU', Imu, '/imu', sensor_qos=True)
             self.topic('LiDAR', LaserScan, '/scan', sensor_qos=True)
-            self.topic('camera color', CameraInfo, '/camera/color/camera_info', sensor_qos=True)
-            self.topic('camera depth', CameraInfo, '/camera/aligned_depth_to_color/camera_info', sensor_qos=True)
-            self.topic('Pi camera', CameraInfo, '/pi_camera/camera_info', sensor_qos=True)
+            self.topic('camera color', CameraInfo, '/camera/wrist/color/camera_info', sensor_qos=True)
+            self.topic('camera depth', CameraInfo, '/camera/wrist/aligned_depth_to_color/camera_info', sensor_qos=True)
+            self.topic('Pi camera', CameraInfo, '/camera/front/camera_info', sensor_qos=True)
         self.topic('odometry', Odometry, '/odom')
         self.check_controllers()
         if self.stow:
