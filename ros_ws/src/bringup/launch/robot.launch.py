@@ -8,10 +8,13 @@ controllers, arm to stow) and a green BRINGUP READY at the end. The other nodes'
 the joint limiter settings, the spawner's parameters, the camera's device info) goes to the launch log only; their
 warnings and errors still show.
 
-wheel_separation_multiplier: diff_drive_controller's yaw correction for the floor, used by both the odometry and the
-cmd_vel -> wheel speed conversion. On the lab floor the wheels scrub through turns: wheel odom turned 12 % more than
-the LiDAR scan matching and the IMU gyro saw (2026-12-02 driving bags), so mode:=hardware defaults to 1.12. The sim
-wheels do not scrub, so the other modes default to 1.0. Another floor needs its own value."""
+wheel_radius_multiplier, wheel_separation_multiplier: diff_drive_controller's corrections for the floor, used by both
+the odometry and the cmd_vel -> wheel speed conversion. On the lab floor the wheels roll a shorter way than their 65 mm
+diameter gives: 1.5 m out and back by odom measured 1.43 m on a tape (2026-12-03), so the radius multiplier is 0.95.
+They also scrub through turns: wheel odom turned 12 % more than the LiDAR scan matching and the IMU gyro saw
+(2026-12-02 driving bags, radius multiplier 1.0). The turn goes with radius / separation, so the separation
+multiplier is 1.12 x 0.95 = 1.06. mode:=hardware defaults to these; the sim wheels neither sink nor scrub, so the
+other modes default to 1.0. Another floor needs its own values."""
 import tempfile
 from pathlib import Path
 from xml.dom import minidom
@@ -67,10 +70,12 @@ def start(context):
     model = model.toxml()
     sim_time = {'use_sim_time': mode == 'virtual' and arg('use_sim_time').lower() == 'true'}
     controllers_yaml = str(Path(share('waffle_bringup')) / 'config/controllers.yaml')
-    separation = float(arg('wheel_separation_multiplier') or (1.12 if mode == 'hardware' else 1.0))
+    radius = float(arg('wheel_radius_multiplier') or (0.95 if mode == 'hardware' else 1.0))
+    separation = float(arg('wheel_separation_multiplier') or (1.06 if mode == 'hardware' else 1.0))
     # spawner: a later --param-file overrides the same controller's values from an earlier one
     floor_yaml = tempfile.NamedTemporaryFile('w', prefix='waffle_floor_', suffix='.yaml', delete=False)
-    floor_yaml.write(f'diff_drive_controller:\n  ros__parameters:\n    wheel_separation_multiplier: {separation}\n')
+    floor_yaml.write(f'diff_drive_controller:\n  ros__parameters:\n    wheel_separation_multiplier: {separation}\n'
+                     f'    left_wheel_radius_multiplier: {radius}\n    right_wheel_radius_multiplier: {radius}\n')
     floor_yaml.close()
     controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller',
                    'profile_controller']
@@ -151,8 +156,10 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('stereo', default_value='false', description='D435 infra pair on, emitter off'),
         DeclareLaunchArgument('stow', default_value='true', description='move the arm to stow once the controllers are up'),
+        DeclareLaunchArgument('wheel_radius_multiplier', default_value='',
+                              description='empty: 0.95 for mode:=hardware (lab floor), 1.0 otherwise'),
         DeclareLaunchArgument('wheel_separation_multiplier', default_value='',
-                              description='empty: 1.12 for mode:=hardware (lab floor), 1.0 otherwise'),
+                              description='empty: 1.06 for mode:=hardware (lab floor), 1.0 otherwise'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description="mode:=virtual only: Isaac's /clock; false for the board without Isaac"),
         OpaqueFunction(function=start),
