@@ -129,7 +129,9 @@ def start(context):
             Node(package='camera_ros', executable='camera_node', name='pi_camera', ros_arguments=['--log-level', 'warn'],
                  # format BGR888: libcamera's name for R, G, B bytes in memory, published as rgb8 like the sim (unset,
                  # libcamera picks XRGB8888 and the image goes out as bgra8)
-                 parameters=[{'camera': 0, 'format': 'BGR888', 'width': 640, 'height': 480,
+                 # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (62 deg wide, up to 41 fps), scaled to
+                 # 640x480 by the ISP. Left on auto, libcamera picks the 640x480 mode, a centre crop 26.5 deg wide.
+                 parameters=[{'camera': 0, 'format': 'BGR888', 'sensor_mode': '1640:1232', 'width': 640, 'height': 480,
                               'frame_id': 'pi_camera_optical_frame',
                               'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
                               'jpeg_quality': 80, 'use_node_time': True}]),
