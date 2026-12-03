@@ -36,8 +36,10 @@ PA_1기 AUTOBOT 재활용쓰레기 분류 프로젝트
 3. 로봇 스택 실행. `mode`는 `hardware`(실물, 기본값), `virtual`(Isaac 가상 봇), `mock`(하드웨어 없이 controller만)이다.
 
    ```bash
-   source ros_ws/install/setup.bash && ros2 launch waffle_bringup robot.launch.py mode:=mock
+   ros_ws/start.sh mode:=mock
    ```
+
+   `start.sh`는 팀 공통 Fast DDS 설정(`ros_ws/fastdds.xml`)을 켜고 bringup을 띄운다. ROS domain과 static peer는 각자 셸 설정을 따른다. 끌 때는 `ros_ws/stop.sh`. 이 머신에서 지금 셸의 `ROS_DOMAIN_ID`로 떠 있는 ROS 프로세스를 모두 정리하고 Fast DDS 공유 메모리(`/dev/shm`)의 남은 파일을 지운다. 다른 domain은 `STOP_DOMAIN=<번호> ros_ws/stop.sh`.
 
    MoveIt은 `ros2 launch waffle_bringup move_group.launch.py`로 따로 띄운다.
 
