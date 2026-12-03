@@ -43,6 +43,7 @@ class Demo(Node):
     def __init__(self):
         super().__init__('demo_pick')
         self.meas = {}
+        self.warn = []
         self.create_subscription(JointState, '/joint_states', self.cb, 10)
         self.arm = ActionClient(self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
         self.grip = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
@@ -54,7 +55,13 @@ class Demo(Node):
         for n, p in zip(m.name, m.position):
             self.meas[n] = p
 
-    def go(self, names, pos, sec, client):
+    def snap(self):
+        """현재 측정값(팔 4 + 그리퍼). 실패 분석용"""
+        return {k: round(self.meas[k], 4) for k in ARM + [GRIP] if k in self.meas}
+
+    def go(self, names, pos, sec, client, wait=True):
+        """wait=False: goal 전송 후 sec초만 기다리고 결과는 기다리지 않음(그리퍼 닫기용:
+        물체에 막혀 목표까지 못 가도 시간 초과로 중단되지 않게)"""
         for n, p in zip(names, pos):            # 범위 검사: 밖이면 전송 안 함
             lo, hi = LIM[n]
             if not lo <= p <= hi:
@@ -73,11 +80,18 @@ class Demo(Node):
             time.sleep(0.01)
         gh = f.result()
         if not gh.accepted: raise RuntimeError('goal 거부됨(컨트롤러)')
+        if not wait:
+            time.sleep(sec)
+            return None
         rf = gh.get_result_async()
         while not rf.done():
             if time.time() > deadline: raise RuntimeError('goal 시간 초과')
             time.sleep(0.01)
-        return rf.result().result.error_code
+        r = rf.result().result
+        if r.error_code != 0:                     # 중단하지 않고 경고만(meta에 남김)
+            self.warn.append(f'error_code={r.error_code} {r.error_string}')
+            print(f'[경고] error_code={r.error_code} {r.error_string}')
+        return r.error_code
 
 
 def main():
@@ -90,8 +104,11 @@ def main():
     ap.add_argument('--dry', action='store_true', help='녹화 없이 동작만 확인')
     ap.add_argument('--speed', type=float, default=1.0, help='1.0=기본, 0.5=두 배 느리게')
     ap.add_argument('--jitter', type=float, default=0.03, help='ready·pre_grasp 관절1·2 무작위 흔들기(rad)')
-    ap.add_argument('--grip-open', type=float, default=0.019)
-    ap.add_argument('--grip-close', type=float, default=-0.0063)
+    ap.add_argument('--grip-open', type=float, default=0.0189)
+    ap.add_argument('--grip-close', type=float, default=-0.001,
+                    help='캔 쥐었을 때 약 0.0009. 완전 닫힘(-0.0063)은 모터에 계속 힘이 걸림')
+    ap.add_argument('--t-grasp', type=float, default=2.5,
+                    help='pre_grasp→grasp 내려가는 시간(초, speed 적용 전). 12/3 이전 1.5')
     ap.add_argument('--topics', nargs='+', default=DEFAULT_TOPICS)
     a = ap.parse_args()
     if a.record and a.dry:
@@ -114,6 +131,7 @@ def main():
     ep_id = f"{datetime.date.today():%m%d}_{a.item}_{a.cond}_p{a.pos}_{n:03d}"
     meta = dict(episode=ep_id, mode=a.mode, item=a.item, cond=a.cond, pos=a.pos,
                 task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record,
+                t_grasp=a.t_grasp, grip_open=a.grip_open, grip_close=a.grip_close,
                 start=datetime.datetime.now().isoformat(timespec='seconds'))
 
     rclpy.init(); node = Demo()
@@ -123,12 +141,23 @@ def main():
         if not c.wait_for_server(timeout_sec=5): sys.exit('액션 서버 없음: bringup 확인')
 
     s = 1.0 / a.speed
-    arm = lambda v, t: node.go(ARM, v, t * s, node.arm)
-    grip = lambda x, t=1.0: node.go([GRIP], [x], t * s, node.grip)
+    step = {'now': 'init'}
+
+    def arm(v, t, name):
+        step['now'] = name
+        print(f'[{name}]', ' '.join(f'{x:+.3f}' for x in v))
+        return node.go(ARM, v, t * s, node.arm)
+
+    def grip(x, t=1.0, name='grip', wait=True):
+        step['now'] = name
+        return node.go([GRIP], [x], t * s, node.grip, wait=wait)
+
     bag = None
     try:
         # 녹화 전 준비 자세
-        grip(a.grip_open); arm(P('ready', a.jitter), 2.0)
+        grip(a.grip_open, name='open')
+        v_ready = P('ready', a.jitter); meta['cmd_ready'] = [round(x, 4) for x in v_ready]
+        arm(v_ready, 2.0, 'ready')
         if a.record:
             bag_dir = os.path.join(OUT, ep_id)
             bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir] + a.topics,
@@ -136,24 +165,35 @@ def main():
             time.sleep(1.5)                                  # 구독 연결 대기
         node.pub_ep.publish(String(data=json.dumps(meta, ensure_ascii=False)))
         t_start = time.time()
-        arm(P(f'p{a.pos}_pre_grasp', a.jitter), 2.0)
-        arm(P(f'p{a.pos}_grasp'), 1.5)
-        grip(a.grip_close, 1.0)
-        arm(P(f'p{a.pos}_lift'), 2.0)
+        v_pre = P(f'p{a.pos}_pre_grasp', a.jitter); meta['cmd_pre'] = [round(x, 4) for x in v_pre]
+        arm(v_pre, 2.0, 'pre_grasp')
+        arm(P(f'p{a.pos}_grasp'), a.t_grasp, 'grasp')
+        meta['meas_grasp'] = node.snap()                     # 내려간 뒤 실제 위치(처짐·접촉 확인)
+        grip(a.grip_close, 1.0, name='close', wait=False)    # 물체에 막혀도 중단 안 함
+        time.sleep(0.3)
+        meta['grip_close_meas'] = node.snap().get(GRIP)
+        arm(P(f'p{a.pos}_lift'), 2.0, 'lift')
         time.sleep(2.0)                                      # 성공 판정 구간(2초 유지)
+        step['now'] = 'hold'
+        meta['grip_hold_meas'] = node.snap().get(GRIP)
+        print(f"[grip] 명령 {a.grip_close:+.4f} / 닫은 직후 {meta['grip_close_meas']} / 유지 끝 {meta['grip_hold_meas']}"
+              f"  (명령값 근처까지 닫혔으면 빈 손 의심)")
         meta['duration_s'] = round(time.time() - t_start, 2)
         if bag:
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15); bag = None
         ok = input('\n성공? (y=들어올린 채 유지 / n=실패 / 엔터=미확인): ').strip().lower()
         meta['result'] = {'y': 'success', 'n': 'fail'}.get(ok, 'unknown')
         # 원위치(녹화 밖)
-        arm(P(f'p{a.pos}_grasp'), 2.0); grip(a.grip_open); arm(P('ready'), 2.0)
+        arm(P(f'p{a.pos}_grasp'), 2.0, 'return_down'); grip(a.grip_open, name='release')
+        arm(P('ready'), 2.0, 'return_ready')
     except (RuntimeError, KeyboardInterrupt) as e:
         meta['result'] = 'aborted'; meta['reason'] = str(e) or 'Ctrl+C'
-        print(f'\n중단: {meta["reason"]}')
+        meta['fail_step'] = step['now']; meta['meas_at_fail'] = node.snap()
+        print(f'\n중단: [{step["now"]}] {meta["reason"]}  측정값 {meta["meas_at_fail"]}')
     finally:
         if bag:
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15)
+        if node.warn: meta['warn'] = node.warn
         meta['end'] = datetime.datetime.now().isoformat(timespec='seconds')
         with open(meta_path, 'a') as f:
             f.write(json.dumps(meta, ensure_ascii=False) + '\n')   # 실패·중단도 기록(분모 포함)
