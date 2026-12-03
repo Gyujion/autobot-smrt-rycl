@@ -11,9 +11,3 @@ __pycache__/
 .env
 .env.*
 !.env.example
-
-# Isaac extension native build
-/sim/exts/waffle.vopencr/bin/
-/twin/logs/
-/teleop/bags/
-/teleop/.venv/

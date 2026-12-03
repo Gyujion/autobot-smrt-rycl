@@ -1,6 +1,0 @@
-<library path="waffle_hardware">
-  <class name="waffle_hardware/OpenCRSystem" type="waffle_hardware::OpenCRSystem"
-         base_class_type="hardware_interface::SystemInterface">
-    <description>OpenCR board (turtlebot3_manipulation firmware) as one ros2_control system.</description>
-  </class>
-</library>
