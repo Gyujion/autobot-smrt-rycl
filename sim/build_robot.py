@@ -6,7 +6,7 @@ layout), then write the robot's physics values into their layers. Run it after c
 Layout (scenes reference waffle/waffle.usda; Physics variant physx by default):
   waffle.usda                    entry: base + variantSet Physics (none / physics / physx / mujoco)
   payloads/base.usda, robot.usda    hierarchy, robot schema
-  payloads/sensors.usda             sensor frames + IMU, LiDAR (LDS-03), D435 camera (color + aligned depth)
+  payloads/sensors.usda             sensor frames + IMU, LiDAR (LDS-03), D435 camera (color + aligned depth), Pi camera
   payloads/poses.usda               named poses (Isaac Robot Poser), hand-authored: kept across rebuilds
   payloads/geometries.usd, instances.usda, materials.usda   meshes and looks
   payloads/Physics/physics.usda     engine-neutral: joints, masses, drives, physics materials + bindings
@@ -105,19 +105,26 @@ LIDAR_TOPICS = ['/scan']
 # error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
 # RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
-# frame: ((fx, fy, cx, cy) in px at 640x480, [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera
-# prim per D435: the color stream and the depth aligned to it (realsense2_camera's align_depth result) come from the
-# same render product. The raw depth (/camera/depth/image_rect_raw) is left out: it would need a second render product
-# at the depth frame, and nothing subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with
-# 'ros:baseline_m') for stereo cuVSLAM.
-CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/camera/color/image_raw', 'rgb8', None),
-                                                  ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
-CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
-# The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles)
+# frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
+# [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera prim per D435: the color stream and
+# the depth aligned to it (realsense2_camera's align_depth result) come from the same render product. The raw depth
+# (/camera/depth/image_rect_raw) is left out: it would need a second render product at the depth frame, and nothing
+# subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with 'ros:baseline_m') for stereo cuVSLAM.
+# Pi camera: Camera Module v2 (IMX219) datasheet values, not measured: focal 3.04 mm on a 3.68 x 2.76 mm sensor, full
+# field of view binned to 640x480 -> fx = fy = 3.04 / 3.68 * 640 = 528.7 px, centred. Replace with the real
+# camera_info once the Pi runs a camera driver (none yet, 2026-12-03).
+CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.73),
+                                          [('/camera/color/image_raw', 'rgb8', None),
+                                           ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE),
+           'pi_camera_optical_frame': ('pi_camera', (528.7, 528.7, 320.0, 240.0),
+                                       [('/pi_camera/image_raw', 'rgb8', None)], {})}
+# The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
+# uses the same size and rate (2026-12-03)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
 # Image stamp -> delivery on the real D435, longer than /joint_states: 83 ms with the wrist D435 on the Pi bringup at
 # 15 fps (measure/bags/2026-12-02_152844_arm, one run on a poor Wi-Fi); at 30 fps it was 58 ms on the Pi and 35 ms on
-# the laptop (2026-11-29). waffle.sensors holds each frame this long, stamp kept.
+# the laptop (2026-11-29). waffle.sensors holds each frame this long, stamp kept. The Pi camera takes the same value
+# until its own delay is measured (same Pi, same Wi-Fi).
 CAMERA_LATENCY = 0.083  # s
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); gyro bias = datasheet initial tolerance (+-5 dps) taken as
@@ -184,8 +191,8 @@ def write_sensors(path):
     lidar.CreateAttribute('ros:topics', Sdf.ValueTypeNames.StringArray).Set(LIDAR_TOPICS)  # waffle.sensors
     w, h = CAMERA_SIZE
     # Camera frames are render viewpoints only: their TF comes from the URDF (robot_state_publisher, mode:=virtual)
-    for name, ((fx, fy, cx, cy), outputs, extra) in CAMERAS.items():
-        cam = UsdGeom.Camera.Define(st, frame(name).AppendChild(CAMERA_PRIM))
+    for name, (prim_name, (fx, fy, cx, cy), outputs, extra) in CAMERAS.items():
+        cam = UsdGeom.Camera.Define(st, frame(name).AppendChild(prim_name))
         cam.AddRotateXOp().Set(180.0)  # USD camera looks down -Z with +Y up; ROS optical frame is +Z forward, +Y down
         aperture = 20.955  # mm; any value works, focal length follows from fx
         # pixel pitch aperture / w; principal point as an aperture offset (omni.sensors.nv.camera's calibration script)
