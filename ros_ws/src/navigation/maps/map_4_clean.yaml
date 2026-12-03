@@ -1,8 +1,8 @@
 image: map_4_clean.pgm
 resolution: 0.02
 origin:
-- -0.638752526249962
-- -0.5749920828917122
+- -0.088752526249962
+- -0.024992082891712175
 - 0.0
 negate: 0
 occupied_thresh: 0.65
