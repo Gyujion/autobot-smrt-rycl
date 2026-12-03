@@ -121,11 +121,12 @@ CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.7
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
-# Image stamp -> delivery on the real D435, longer than /joint_states: 83 ms with the wrist D435 on the Pi bringup at
-# 15 fps (measure/bags/2026-12-02_152844_arm, one run on a poor Wi-Fi); at 30 fps it was 58 ms on the Pi and 35 ms on
-# the laptop (2026-11-29). waffle.sensors holds each frame this long, stamp kept. The Pi camera takes the same value
-# until its own delay is measured (same Pi, same Wi-Fi).
-CAMERA_LATENCY = 0.083  # s
+# Image stamp -> delivery on the real cameras, longer than /joint_states, per camera prim; waffle.sensors holds each
+# frame this long, stamp kept. D435: 97 ms with the wrist D435 on the Pi bringup at 15 fps, compressed image and
+# camera_info alike, p10-p90 within 10 ms (virtual-waffle-rmx52 camera_latency.py, 2026-12-03, Wi-Fi ping 7 ms; earlier
+# 83 ms on 12-02 on a poor Wi-Fi, 58 ms at 30 fps). Pi camera: its stamp is the node time after exposure and the ISP,
+# so the measured 14.5 ms leaves the capture out; it keeps the D435's old 83 ms until the capture delay is measured.
+CAMERA_LATENCY = {'d435': 0.097, 'pi_camera': 0.083}  # s
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); gyro bias = datasheet initial tolerance (+-5 dps) taken as
 # 3 sigma, drawn once per board power-on (the firmware's boot calibration removes it, as on the robot). Accelerometer
@@ -209,7 +210,7 @@ def write_sensors(path):
         prim.CreateAttribute('ros:frame_ids', Sdf.ValueTypeNames.StringArray).Set([f or name for _, _, f in outputs])
         prim.CreateAttribute('ros:resolution', Sdf.ValueTypeNames.Int2).Set(Gf.Vec2i(w, h))
         prim.CreateAttribute('ros:rate', Sdf.ValueTypeNames.Float).Set(CAMERA_RATE)
-        prim.CreateAttribute('ros:latency_s', Sdf.ValueTypeNames.Float).Set(CAMERA_LATENCY)
+        prim.CreateAttribute('ros:latency_s', Sdf.ValueTypeNames.Float).Set(CAMERA_LATENCY[prim_name])
         for attr, (kind, value) in extra.items():
             prim.CreateAttribute(attr, getattr(Sdf.ValueTypeNames, kind)).Set(value)
     for body in used:  # Define() made the bodies and their ancestors defs; they only add to base.usda
