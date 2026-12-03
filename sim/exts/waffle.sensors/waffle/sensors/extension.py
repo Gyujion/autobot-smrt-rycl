@@ -57,8 +57,10 @@ class Camera:
         f = cam.GetFocalLengthAttr().Get()
         aw, ah = cam.GetHorizontalApertureAttr().Get(), cam.GetVerticalApertureAttr().Get()
         fx, fy = f * w / aw, f * h / ah
-        # principal point: the image center moved by the aperture offset (in aperture units)
-        cx = w / 2 + (cam.GetHorizontalApertureOffsetAttr().Get() or 0.0) * w / aw
+        # principal point: the image center moved by the aperture offset (in aperture units). A positive horizontal
+        # offset moves the film right, so the axis lands left of centre; vertical (USD +Y up, image rows down): same sign.
+        # Checked against the render with a board (sim/checks/camera_board.py, 2026-12-03)
+        cx = w / 2 - (cam.GetHorizontalApertureOffsetAttr().Get() or 0.0) * w / aw
         cy = h / 2 + (cam.GetVerticalApertureOffsetAttr().Get() or 0.0) * h / ah
         self.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
         tx = -fx * (prim.GetAttribute('ros:baseline_m').Get() or 0.0) if prim.HasAttribute('ros:baseline_m') else 0.0
@@ -90,7 +92,7 @@ class Camera:
             self.product, self.annotators = None, {}
 
     def publish(self, now, stamp):
-        while self.held and self.held[0][0] <= now:
+        while self.held and self.held[0][0] <= now + 1e-6:  # the physics time sums 10 ms steps: 0.05 may be 0.0499...
             _, frames, held_stamp = self.held.popleft()
             self.job = self.worker.submit(self.convert, frames, held_stamp)
         if now < self.last + self.period - 1e-6:

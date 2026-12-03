@@ -198,12 +198,15 @@ def write_sensors(path):
         cam = UsdGeom.Camera.Define(st, frame(name).AppendChild(prim_name))
         cam.AddRotateXOp().Set(180.0)  # USD camera looks down -Z with +Y up; ROS optical frame is +Z forward, +Y down
         aperture = 20.955  # mm; any value works, focal length follows from fx
-        # pixel pitch aperture / w; principal point as an aperture offset (omni.sensors.nv.camera's calibration script)
+        # pixel pitch aperture / w; principal point as an aperture offset. Horizontal: a positive offset moves the
+        # film right, so the axis lands left of centre, hence -(cx - w/2); vertical (USD +Y up, image rows down): +.
+        # Checked with a board in the render (sim/checks/camera_board.py, 2026-12-03: the old +(cx - w/2) put the
+        # corners 2 (cx - w/2) = 4.6 px off in x on the Pi camera)
         focal = fx * aperture / w
         cam.CreateHorizontalApertureAttr(aperture)
         cam.CreateVerticalApertureAttr(focal * h / fy)
         cam.CreateFocalLengthAttr(focal)
-        cam.CreateHorizontalApertureOffsetAttr((cx - w / 2) * aperture / w)
+        cam.CreateHorizontalApertureOffsetAttr(-(cx - w / 2) * aperture / w)
         cam.CreateVerticalApertureOffsetAttr((cy - h / 2) * focal / fy)
         cam.CreateClippingRangeAttr(Gf.Vec2f(*CAMERA_CLIP))
         prim = cam.GetPrim()  # waffle.sensors publishes these
