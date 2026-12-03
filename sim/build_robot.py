@@ -125,8 +125,10 @@ CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
 # frame this long, stamp kept. D435: 97 ms with the wrist D435 on the Pi bringup at 15 fps, compressed image and
 # camera_info alike, p10-p90 within 10 ms (virtual-waffle-rmx52 camera_latency.py, 2026-12-03, Wi-Fi ping 7 ms; earlier
 # 83 ms on 12-02 on a poor Wi-Fi, 58 ms at 30 fps). Pi camera: its stamp is the node time after exposure and the ISP,
-# so the measured 14.5 ms leaves the capture out; it keeps the D435's old 83 ms until the capture delay is measured.
-CAMERA_LATENCY = {'d435': 0.097, 'pi_camera': 0.083}  # s
+# so 14 ms stamp -> arrival plus about 35 ms capture (the arm swinging in its picture against /joint_states,
+# virtual-waffle-rmx52 camera_capture_delay.py, 3 runs 29-40 ms on the tape position, +-15 ms over the methods; the same
+# method gives the D435 18-34 ms, so either its stamp is that late or the method leans that way) = 50 ms.
+CAMERA_LATENCY = {'d435': 0.097, 'pi_camera': 0.050}  # s
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); gyro bias = datasheet initial tolerance (+-5 dps) taken as
 # 3 sigma, drawn once per board power-on (the firmware's boot calibration removes it, as on the robot). Accelerometer
