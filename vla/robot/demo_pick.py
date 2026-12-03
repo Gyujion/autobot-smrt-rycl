@@ -48,7 +48,9 @@ class Demo(Node):
         self.arm = ActionClient(self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
         self.grip = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.pub_cmd = self.create_publisher(JointState, '/autobot/cmd', 10)
+        # TRANSIENT_LOCAL: 녹화기 연결이 늦어도 보낸 명령이 bag에 빠지지 않게(12/3 023 회차 4개 중 3개만 기록)
+        self.pub_cmd = self.create_publisher(JointState, '/autobot/cmd',
+                                             QoSProfile(depth=20, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.pub_ep = self.create_publisher(String, '/autobot/episode', latched)
 
     def cb(self, m):
