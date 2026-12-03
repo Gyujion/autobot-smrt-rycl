@@ -45,7 +45,7 @@ class Camera:
     """Renders only while someone subscribes (a render product costs ~10 fps): the publishers always exist, the render
     product is made on the first subscriber and dropped 2 s after the last one leaves."""
 
-    def __init__(self, prim, node, Image, CameraInfo):
+    def __init__(self, prim, node, Image, CameraInfo, image_qos):
         self.node, self.Image, self.CameraInfo, self.frame = node, Image, CameraInfo, prim.GetParent().GetName()
         self.path = str(prim.GetPath())
         w, h = prim.GetAttribute('ros:resolution').Get()
@@ -73,7 +73,7 @@ class Camera:
         for topic, encoding, frame in zip(topics, encodings, frames or [self.frame] * len(topics)):
             kind = 'distance_to_image_plane' if encoding in DEPTH else 'rgb'
             info = topic.rsplit('/', 1)[0] + '/camera_info'
-            self.outputs.append((kind, encoding, frame, node.create_publisher(Image, ns(topic), 10),
+            self.outputs.append((kind, encoding, frame, node.create_publisher(Image, ns(topic), image_qos),
                                  node.create_publisher(CameraInfo, ns(info), 10)))
 
     def render(self, on):
@@ -204,7 +204,7 @@ class SensorDriversExtension(omni.ext.IExt):
         try:
             import rclpy
             import rclpy.signals
-            from rclpy.qos import qos_profile_sensor_data
+            from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
             from rosgraph_msgs.msg import Clock
             from sensor_msgs.msg import CameraInfo, Image, LaserScan
         except ImportError as e:
@@ -213,7 +213,10 @@ class SensorDriversExtension(omni.ext.IExt):
         if not rclpy.ok():  # Kit owns SIGINT/SIGTERM: rclpy must not shut its context down under the app
             rclpy.init(signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)
         self.rclpy, self.node = rclpy, rclpy.create_node('isaac_sensor_drivers')
-        self.msgs = dict(Image=Image, CameraInfo=CameraInfo, LaserScan=LaserScan, qos=qos_profile_sensor_data)
+        # images: best effort, keep last 1, like the robot's cameras (robot.launch.py); camera_info stays reliable
+        image_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.msgs = dict(Image=Image, CameraInfo=CameraInfo, LaserScan=LaserScan, qos=qos_profile_sensor_data,
+                         image_qos=image_qos)
         self.clock, self.clock_pub = Clock(), self.node.create_publisher(Clock, ns('/clock'), 10)
         self.physics_sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
         self.timeline = omni.timeline.get_timeline_interface()
@@ -267,7 +270,7 @@ class SensorDriversExtension(omni.ext.IExt):
             if prim.GetTypeName() == 'OmniLidar':
                 self.drivers.append(Lidar(prim, self.node, m['LaserScan'], m['qos']))
             elif prim.IsA(UsdGeom.Camera):
-                self.drivers.append(Camera(prim, self.node, m['Image'], m['CameraInfo']))
+                self.drivers.append(Camera(prim, self.node, m['Image'], m['CameraInfo'], m['image_qos']))
             else:
                 continue
             print(f'[waffle.sensors] {prim.GetPath()} -> {[ns(t) for t in prim.GetAttribute("ros:topics").Get()]}', flush=True)
