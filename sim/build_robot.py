@@ -110,13 +110,13 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
 # the depth aligned to it (realsense2_camera's align_depth result) come from the same render product. The raw depth
 # (/camera/depth/image_rect_raw) is left out: it would need a second render product at the depth frame, and nothing
 # subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with 'ros:baseline_m') for stereo cuVSLAM.
-# Pi camera: Camera Module v2 (IMX219) datasheet values, not measured: focal 3.04 mm on a 3.68 x 2.76 mm sensor, full
-# field of view binned to 640x480 -> fx = fy = 3.04 / 3.68 * 640 = 528.7 px, centred. Replace with the real
-# camera_info once the Pi runs a camera driver (none yet, 2026-12-03).
+# Pi camera: the real camera_info at 640x480 from the full sensor (sensor_mode 1640:1232), checkerboard calibration
+# 2026-12-03 (ros2_ws/src/waffle_bringup/config/pi_camera.yaml): 65.5 x 51.5 deg (the datasheet's 3.04 mm gave 62 deg).
+# Its lens distortion (k1 0.131, k2 -0.211: at most ~6 px at the image edge) is not modelled; the sim camera is a pinhole.
 CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.73),
                                           [('/camera/color/image_raw', 'rgb8', None),
                                            ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE),
-           'pi_camera_optical_frame': ('pi_camera', (528.7, 528.7, 320.0, 240.0),
+           'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 322.32, 246.43),
                                        [('/pi_camera/image_raw', 'rgb8', None)], {})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
