@@ -166,7 +166,8 @@ def main():
             # 녹화기 로그는 ~/demos/<ep>.bag.log 에 남김(오류가 숨지 않게)
             bag_log = open(os.path.join(OUT, f'{ep_id}.bag.log'), 'w')
             bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir, '--topics'] + a.topics,
-                                   stdout=bag_log, stderr=subprocess.STDOUT, preexec_fn=os.setsid)
+                                   stdout=bag_log, stderr=subprocess.STDOUT, preexec_fn=os.setsid,
+                                   env=dict(os.environ, RCUTILS_LOGGING_BUFFERED_STREAM='0'))   # 로그 즉시 기록(구독 확인용)
             meta['bag'] = bag_dir
             t0 = time.time()                                 # 녹화 폴더 생성 대기(최대 5초)
             while not os.path.isdir(bag_dir) and bag.poll() is None and time.time() - t0 < 5:
@@ -176,7 +177,21 @@ def main():
                 if rc is None: os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15)   # 살아 있으면 정리
                 bag = None
                 raise RuntimeError(f'bag 시작 실패(exit={rc}), 로그: {bag_log.name}')
-            time.sleep(1.5)                                  # 구독 연결 대기(12/3: /joint_states 구독까지 약 0.8초)
+            # 모든 토픽 구독 완료까지 대기(최대 10초). 12/3: 고정 1.5초 대기로는 /joint_states가 약 1.4초 늦게 붙음
+            t0 = time.time(); ready = False
+            while time.time() - t0 < 10 and bag.poll() is None:
+                bag_log.flush()
+                with open(bag_log.name) as lf:
+                    if 'All requested topics are subscribed' in lf.read():
+                        ready = True; break
+                time.sleep(0.1)
+            if not ready:
+                with open(bag_log.name) as lf:
+                    subs = [l.split("'")[1] for l in lf if 'Subscribed to topic' in l and "'" in l]
+                missing = [t for t in a.topics if t not in subs]
+                raise RuntimeError(f'구독 안 된 토픽: {missing} (카메라 실행 확인), 로그: {bag_log.name}')
+            meta['bag_wait_s'] = round(time.time() - t0, 2)
+            time.sleep(0.3)
         node.pub_ep.publish(String(data=json.dumps(meta, ensure_ascii=False)))
         t_start = time.time()
         v_pre = P(f'p{a.pos}_pre_grasp', a.jitter); meta['cmd_pre'] = [round(x, 4) for x in v_pre]
