@@ -125,14 +125,15 @@ def start(context):
             # Raspberry Pi camera (Camera Module v2, CSI) through libcamera: /pi_camera/image_raw, camera_info,
             # image_raw/compressed. Same size and rate as the D435 and the Isaac pi_camera (sim/build_robot.py).
             # use_node_time: the sensor timestamp is the boot clock, not the ROS (system) time the TF and the other
-            # sensors use. No camera_info_url yet: the node publishes uncalibrated camera_info until one is calibrated.
+            # sensors use. camera_info from config/pi_camera.yaml (checkerboard calibration, 2026-12-03).
             Node(package='camera_ros', executable='camera_node', name='pi_camera', ros_arguments=['--log-level', 'warn'],
                  # format BGR888: libcamera's name for R, G, B bytes in memory, published as rgb8 like the sim (unset,
                  # libcamera picks XRGB8888 and the image goes out as bgra8)
-                 # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (62 deg wide, up to 41 fps), scaled to
+                 # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (65 deg wide, up to 41 fps), scaled to
                  # 640x480 by the ISP. Left on auto, libcamera picks the 640x480 mode, a centre crop 26.5 deg wide.
                  parameters=[{'camera': 0, 'format': 'BGR888', 'sensor_mode': '1640:1232', 'width': 640, 'height': 480,
                               'frame_id': 'pi_camera_optical_frame',
+                              'camera_info_url': 'file://' + str(Path(share('waffle_bringup')) / 'config/pi_camera.yaml'),
                               'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
                               'jpeg_quality': 80, 'use_node_time': True}]),
         ]
