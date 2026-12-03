@@ -1,17 +1,14 @@
-# Patrol waypoints for scripts/patrol.py, in the map frame (x, y in m, yaw in rad).
+# Patrol waypoints for scripts/patrol.py, in the map frame of the map nav2.launch.py loaded (x, y in m, yaw in rad).
 # Goes to autobot-smrt-rycl: ros_ws/src/navigation/config/waypoints.yaml
-#
-# For maps/arena (scripts/make_arena_map.py): the map frame is the drawing's, map (x, y) = drawing (mm) / 1000,
-# origin = lower left corner of the tape outline. Walls x 0.075..2.325, y 0.045..1.955; I1 x 1.575 up to y 0.46;
-# I2 x 0.82 down to y 1.545. Bins (entrances face -X, robot faces +X): can y 0.50, PET y 1.00, paper y 1.50, front
-# at x 2.105. The pickup spots are random, so only the bins are waypoints.
+# Read a point off rviz: Publish Point tool, then `ros2 topic echo /clicked_point`. Keep each point >= 0.25 m from
+# walls (footprint half-width 0.16 m + inflation). The values below are placeholders: replace them for each map.
 frame: map
 
-# start mark, facing +X (AMCL also starts here: nav2_params.yaml amcl initial_pose)
-initial_pose: {x: 0.55, y: 0.55, yaw: 0.0}
+# optional: sent as /initialpose before the patrol (same as rviz 2D Pose Estimate). Remove to set it in rviz.
+initial_pose: {x: 0.0, y: 0.0, yaw: 0.0}
 
 waypoints:
-  - {name: bin_can, x: 1.80, y: 0.50, yaw: 0.0}     # in front of the can bin, past I1's top
-  - {name: bin_pet, x: 1.80, y: 1.00, yaw: 0.0}
-  - {name: bin_paper, x: 1.80, y: 1.50, yaw: 0.0}
-  - {name: home, x: 0.55, y: 0.55, yaw: 0.0}        # back on the start mark
+  - {name: wp1, x: 0.5, y: 0.0, yaw: 0.0}
+  - {name: wp2, x: 0.5, y: 0.5, yaw: 1.5708}
+  - {name: wp3, x: 0.0, y: 0.5, yaw: 3.1416}
+  - {name: wp4, x: 0.0, y: 0.0, yaw: -1.5708}
