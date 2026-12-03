@@ -216,8 +216,16 @@ def main():
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15); bag = None
             meta['bag_ok'] = os.path.exists(os.path.join(bag_dir, 'metadata.yaml'))
             print(f"[record] {bag_dir}  bag_ok={meta['bag_ok']}")
-        ok = input('\n성공? (y=들어올린 채 유지 / n=실패 / 엔터=미확인): ').strip().lower()
-        meta['result'] = {'y': 'success', 'n': 'fail'}.get(ok, 'unknown')
+        # 이전에 남은 키 입력(엔터 두 번 등)을 버리고, y/n/u 중 하나를 입력할 때까지 다시 물음
+        # (12/3 030 회차: 앞 회차에서 남은 엔터가 먹혀 unknown으로 기록됨)
+        try:
+            import termios; termios.tcflush(sys.stdin, termios.TCIFLUSH)
+        except Exception:
+            pass
+        ok = ''
+        while ok not in ('y', 'n', 'u'):
+            ok = input('\n성공? (y=들어올린 채 유지 / n=실패 / u=미확인): ').strip().lower()
+        meta['result'] = {'y': 'success', 'n': 'fail', 'u': 'unknown'}[ok]
         # 원위치(녹화 밖)
         arm(P(f'p{a.pos}_grasp'), 2.0, 'return_down'); grip(a.grip_open, name='release')
         arm(P('ready'), 2.0, 'return_ready')
