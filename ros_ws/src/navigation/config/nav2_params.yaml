@@ -48,8 +48,10 @@ amcl:
     z_rand: 0.5
     z_short: 0.05
     scan_topic: scan
-    # the arena is 180 deg symmetric: always give /initialpose (rviz 2D Pose Estimate) before driving
-    set_initial_pose: false
+    # maps/arena (drawn from the layout) uses the drawing's frame: the start mark is (0.55, 0.55) facing +X.
+    # Place the robot there; anywhere else, give /initialpose (rviz 2D Pose Estimate) before driving.
+    set_initial_pose: true
+    initial_pose: {x: 0.55, y: 0.55, z: 0.0, yaw: 0.0}
 
 bt_navigator:
   ros__parameters:
