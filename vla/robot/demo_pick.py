@@ -107,6 +107,8 @@ def main():
     ap.add_argument('--grip-open', type=float, default=0.0189)
     ap.add_argument('--grip-close', type=float, default=-0.001,
                     help='캔 쥐었을 때 약 0.0009. 완전 닫힘(-0.0063)은 모터에 계속 힘이 걸림')
+    ap.add_argument('--held-gap', type=float, default=0.002,
+                    help='유지 끝 그리퍼 측정값 > grip_close + 이 값 이면 held(쥠). 12/3 캔: 쥠 0.0023~0.0026, 빈손 -0.001')
     ap.add_argument('--t-grasp', type=float, default=2.5,
                     help='pre_grasp→grasp 내려가는 시간(초, speed 적용 전). 12/3 이전 1.5')
     ap.add_argument('--topics', nargs='+', default=DEFAULT_TOPICS)
@@ -176,8 +178,10 @@ def main():
         time.sleep(2.0)                                      # 성공 판정 구간(2초 유지)
         step['now'] = 'hold'
         meta['grip_hold_meas'] = node.snap().get(GRIP)
-        print(f"[grip] 명령 {a.grip_close:+.4f} / 닫은 직후 {meta['grip_close_meas']} / 유지 끝 {meta['grip_hold_meas']}"
-              f"  (명령값 근처까지 닫혔으면 빈 손 의심)")
+        gh_ = meta['grip_hold_meas']
+        meta['grip_judge'] = 'unknown' if gh_ is None else ('held' if gh_ > a.grip_close + a.held_gap else 'empty')
+        print(f"[grip] 명령 {a.grip_close:+.4f} / 닫은 직후 {meta['grip_close_meas']} / 유지 끝 {gh_}"
+              f"  → 위치 판정: {meta['grip_judge']}")
         meta['duration_s'] = round(time.time() - t_start, 2)
         if bag:
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15); bag = None
