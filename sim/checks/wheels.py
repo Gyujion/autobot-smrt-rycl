@@ -7,6 +7,7 @@ board; no overshoot).
   source /opt/ros/lyrical/setup.bash
   ~/IsaacSim_venv/bin/python sim/checks/wheels.py
   LIFT=1 ~/IsaacSim_venv/bin/python sim/checks/wheels.py
+  SCENE=sim/on_the_box.usda ~/IsaacSim_venv/bin/python sim/checks/wheels.py
 """
 import math
 import os
@@ -31,10 +32,11 @@ m = omni.kit.app.get_app().get_extension_manager()
 m.add_path(f'{R}/sim/exts')
 for e in ('waffle.vopencr', 'waffle.sensors'):
     m.set_extension_enabled_immediate(e, True)
-omni.usd.get_context().open_stage(f'{R}/sim/scene.usda')
+SCENE = os.environ.get('SCENE', f'{R}/sim/scene.usda')
+omni.usd.get_context().open_stage(SCENE)
 stage = omni.usd.get_context().get_stage()
 RenderingManager.set_dt(0.01)
-base = next(p for p in Usd.PrimRange(stage.GetPrimAtPath('/World/Robot')) if p.GetName() == 'base_footprint')
+base = next(p for p in stage.Traverse() if p.HasAPI(UsdPhysics.ArticulationRootAPI))  # base_footprint
 if LIFT:
     robot = UsdGeom.Xformable(stage.GetPrimAtPath('/World/Robot'))
     op = next(o for o in robot.GetOrderedXformOps() if o.GetOpName() == 'xformOp:translate')
@@ -106,7 +108,7 @@ for q in ([0.0, 0.4428, 0.6461, -1.0888], [0.0, -1.7191, 1.2303, 0.7583]):  # re
     write(200, '5i2B', *goal, 1, 0)
     beat(500)
 c_arm, w_arm = com(), read(136, '2i')
-print(f"{'lifted' if LIFT else 'floor'}: arm out and back: body moved {np.round((c_arm - c_start) * 1e3, 1)} mm, "
+print(f"{Path(SCENE).name} {'lifted' if LIFT else ''}: arm out and back: body moved {np.round((c_arm - c_start) * 1e3, 1)} mm, "
       f"wheel ticks {np.subtract(w_arm, w_start)}", flush=True)
 trace = []
 write(150, '6i', 10, 0, 0, 0, 0, 0)  # 0.1 m/s
