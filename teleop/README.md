@@ -33,6 +33,25 @@ flowchart LR
     BOT -->|"/joint_states"| TEL
 ```
 
+## 처음 쓰는 PC에 필요한 것
+
+로봇 bringup을 Pi에서 돌리면 PC에는 teleop 노드만 뜬다. DYNAMIXEL SDK와 `ros_ws` 빌드는 필요 없다.
+
+| 모드 | 필요한 것 |
+| --- | --- |
+| 공통 | ROS 2 Lyrical, `numpy`. 로봇과 같은 `ROS_DOMAIN_ID` |
+| `wheel`·`all` | `ros-lyrical-joy`(`game_controller_node`), 게임패드 실물 |
+| `arm`·`all` | SO-101 리더 실물, `teleop/.venv`의 `ftservo-python-sdk`(Feetech SDK, "실물 리더로 teleop"의 준비 1번) |
+
+- 게임패드는 Xbox가 아니어도 된다. SDL2가 인식하는 패드면 쓸 수 있다. Xbox 패드는 USB로 꽂으면 커널 `xpad` 드라이버가 잡으므로 따로 설치할 것이 없다. Bluetooth로 붙이면 축 번호가 다를 수 있다. 인식과 축 값 확인은 "게임패드 주행" 절을 따른다.
+- `arm` 모드는 패드가 필요 없다.
+- DYNAMIXEL SDK(`dynamixel_sdk`)는 로봇 쪽 `ros_ws/src/hardware`만 쓴다. PC에서 `ros_ws`를 빌드하거나 bringup을 직접 띄울 때만 필요하다. 가상 봇(`mode:=virtual`)도 여기에 해당한다.
+- `ros_ws`를 빌드하지 않은 PC에서 `teleop.sh`를 실행하면 `ros_ws/install/setup.bash: No such file or directory`가 찍힌다. teleop 노드는 그래도 뜨므로 무시해도 된다.
+
+```bash
+sudo apt install ros-lyrical-joy
+```
+
 아래 명령은 모두 레포 루트 기준이다. `teleop.sh`는 ROS 2 source를 스스로 한다. 그 밖의 터미널(bringup 등)에서는 먼저 source한다.
 
 ```bash
