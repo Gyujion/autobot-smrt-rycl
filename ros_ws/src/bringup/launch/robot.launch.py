@@ -127,7 +127,10 @@ def start(context):
             # use_node_time: the sensor timestamp is the boot clock, not the ROS (system) time the TF and the other
             # sensors use. No camera_info_url yet: the node publishes uncalibrated camera_info until one is calibrated.
             Node(package='camera_ros', executable='camera_node', name='pi_camera', ros_arguments=['--log-level', 'warn'],
-                 parameters=[{'camera': 0, 'width': 640, 'height': 480, 'frame_id': 'pi_camera_optical_frame',
+                 # format BGR888: libcamera's name for R, G, B bytes in memory, published as rgb8 like the sim (unset,
+                 # libcamera picks XRGB8888 and the image goes out as bgra8)
+                 parameters=[{'camera': 0, 'format': 'BGR888', 'width': 640, 'height': 480,
+                              'frame_id': 'pi_camera_optical_frame',
                               'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
                               'jpeg_quality': 80, 'use_node_time': True}]),
         ]
