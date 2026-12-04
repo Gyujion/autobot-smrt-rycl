@@ -1,0 +1,5 @@
+# /mission/command (mission_fsm, server; chat.py, client): a natural-language order in English, e.g. "pick up the cans".
+string text
+---
+bool accepted       # false: not a task, or not understood (the FSM stays where it is)
+string reply        # what the FSM does with it

@@ -1,0 +1,7 @@
+# /manipulation/pick (vla_node, server; mission_fsm, client): grasp the object in front of the gripper.
+string category                    # can | pet | paper: the policy prompt
+---
+bool success                       # grasp judged by the gripper (effort or position)
+string message
+---
+string stage                       # e.g. reach, grasp, lift

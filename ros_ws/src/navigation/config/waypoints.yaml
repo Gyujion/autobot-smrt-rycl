@@ -1,17 +1,25 @@
-# Patrol waypoints for scripts/patrol.py, in the map frame (x, y in m, yaw in rad).
+# Waypoints for scripts/patrol.py (all, in order) and mission_fsm.py (bin_<category> = bins, the rest = PATROL loop), in the map frame (x, y in m, yaw in rad).
 # Goes to autobot-smrt-rycl: ros_ws/src/navigation/config/waypoints.yaml
 #
 # For maps/arena (scripts/make_arena_map.py): the map frame is the drawing's, map (x, y) = drawing (mm) / 1000,
 # origin = lower left corner of the tape outline. Walls x 0.075..2.325, y 0.045..1.955; I1 x 1.575 up to y 0.46;
-# I2 x 0.82 down to y 1.545. Bins (entrances face -X, robot faces +X): can y 0.50, PET y 1.00, paper y 1.50, front
-# at x 2.105. The pickup spots are random, so only the bins are waypoints.
+# I2 x 0.82 down to y 1.545. Bins (entrances face -X, robot faces +X): can y 0.50, PET y 1.00, carton y 1.50, front
+# at x 2.105. The pickup spots are random, so the waypoints are the bins and a patrol loop.
 frame: map
 
 # start mark, facing +X (AMCL also starts here: nav2_params.yaml amcl initial_pose)
 initial_pose: {x: 0.55, y: 0.55, yaw: 0.0}
 
 waypoints:
-  - {name: bin_can, x: 1.80, y: 0.50, yaw: 0.0}     # in front of the can bin, past I1's top
-  - {name: bin_pet, x: 1.80, y: 1.00, yaw: 0.0}
-  - {name: bin_paper, x: 1.80, y: 1.50, yaw: 0.0}
+  # bins E1 can, E2 PET, E3 carton (fixed): staging poses for NAV_TO_BIN, then a straight FSM dock to x 1.95 (bumper
+  # 8.6 cm from the bin; mission/README plan). E1 is staged at y 0.70, not its centre 0.50: there the body is 3 cm from
+  # I1's tip and an in-place turn hits it (0.243 m free, 0.264 m needed); from y 0.70 the arm reaches in at joint1 -30 deg.
+  - {name: bin_can, x: 1.80, y: 0.70, yaw: 0.0}     # E1 (bin centre y 0.50)
+  - {name: bin_pet, x: 1.80, y: 1.00, yaw: 0.0}     # E2
+  - {name: bin_carton, x: 1.80, y: 1.50, yaw: 0.0}  # E3
   - {name: home, x: 0.55, y: 0.55, yaw: 0.0}        # back on the start mark
+  # mission PATROL loop (mission_fsm.py drives the non-bin points in this order, lap after lap): >= 0.42 m from every
+  # wall (in-place turn needs 0.26 m), yaw toward the next point
+  - {name: patrol_1, x: 1.15, y: 0.60, yaw: 1.17}    # lower middle, then up past I1's top
+  - {name: patrol_2, x: 1.45, y: 1.30, yaw: -2.98}   # upper middle
+  - {name: patrol_3, x: 0.50, y: 1.15, yaw: -1.49}   # upper left, below I2; then back to home

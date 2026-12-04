@@ -1,0 +1,6 @@
+# /perception/inspect (vlm_node, server; mission_fsm, client): is a recyclable at the candidate, and which one.
+geometry_msgs/PoseStamped target   # candidate from /perception/recycling_candidates (map)
+---
+bool present
+string category                    # can | pet | carton | nothing (the bin waypoints are bin_<category>)
+geometry_msgs/PoseStamped pose     # object pose (map), refined

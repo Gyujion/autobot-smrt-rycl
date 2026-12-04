@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.8)
+project(waffle_mission)
+find_package(ament_cmake REQUIRED)
+
+install(PROGRAMS scripts/mission_fsm.py scripts/fake_servers.py scripts/dashboard.py scripts/chat.py scripts/command.py DESTINATION lib/${PROJECT_NAME})
+ament_package()

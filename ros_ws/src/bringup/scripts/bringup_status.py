@@ -20,6 +20,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 GREEN, YELLOW, RED, BOLD, RESET = '\033[32m', '\033[33m', '\033[31m', '\033[1m', '\033[0m'
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint', 'wheel_left_joint', 'wheel_right_joint']
+GRIPPER_OPEN = 0.0229  # model/waffle.srdf group_state "open" (gripper_left_joint, m): fully open
 WAIT_S = 120.0  # wall time: a GUI Isaac runs several times slower than real time
 RATE_S = 2.0  # wall seconds a topic is counted for its rate
 
@@ -78,7 +79,8 @@ class Status:
             self.topic('LiDAR', LaserScan, '/scan', sensor_qos=True)
             self.topic('camera color', CameraInfo, '/camera/wrist/color/camera_info', sensor_qos=True)
             self.topic('camera depth', CameraInfo, '/camera/wrist/aligned_depth_to_color/camera_info', sensor_qos=True)
-            self.topic('Pi camera', CameraInfo, '/camera/front/camera_info', sensor_qos=True)
+            if self.mode == 'hardware':  # Isaac has no Pi camera sensor (only its model)
+                self.topic('Pi camera', CameraInfo, '/camera/front/camera_info', sensor_qos=True)
         self.topic('odometry', Odometry, '/odom')
         self.check_controllers()
         if self.stow:
@@ -125,6 +127,26 @@ class Status:
         rclpy.spin_until_future_complete(self.node, result, timeout_sec=WAIT_S)
         code = result.result().result.error_code if result.result() is not None else None
         self.line(code == 0, 'arm to stow', '' if code == 0 else f'error code {code}')
+        self.open_gripper()
+
+    def open_gripper(self):
+        """Gripper fully open (SRDF group_state "open") with the bringup pose."""
+        client = ActionClient(self.node, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
+        if 'gripper_controller' in self.failed or not client.wait_for_server(timeout_sec=10.0):
+            self.line(False, 'gripper open', 'no gripper controller')
+            return
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = ['gripper_left_joint']
+        goal.trajectory.points = [JointTrajectoryPoint(positions=[GRIPPER_OPEN], time_from_start=Duration(sec=2))]
+        handle = client.send_goal_async(goal)
+        rclpy.spin_until_future_complete(self.node, handle, timeout_sec=WAIT_S)
+        if handle.result() is None or not handle.result().accepted:
+            self.line(False, 'gripper open', 'goal rejected')
+            return
+        result = handle.result().get_result_async()
+        rclpy.spin_until_future_complete(self.node, result, timeout_sec=WAIT_S)
+        code = result.result().result.error_code if result.result() is not None else None
+        self.line(code == 0, 'gripper open', f'{GRIPPER_OPEN} m' if code == 0 else f'error code {code}')
 
 
 def main():
