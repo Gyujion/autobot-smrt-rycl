@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- autobot: Fast DDS profile that ros_ws/start.sh sets (FASTDDS_DEFAULT_PROFILES_FILE) on the Pi and the PCs. The Pi runs one participant per node process;
+     the default maxInitialPeersRange 4 only reaches participant IDs 0-3 on the peer, so the 5th Pi process (the D435
+     after the Pi camera was added, 2026-12-03) was never found. SHM kept for PC-local traffic. -->
+<dds xmlns="http://www.eprosima.com">
+  <profiles>
+    <transport_descriptors>
+      <transport_descriptor>
+        <transport_id>udp_peers</transport_id>
+        <type>UDPv4</type>
+        <maxInitialPeersRange>64</maxInitialPeersRange>
+      </transport_descriptor>
+      <transport_descriptor>
+        <transport_id>shm</transport_id>
+        <type>SHM</type>
+      </transport_descriptor>
+    </transport_descriptors>
+    <participant profile_name="default" is_default_profile="true">
+      <rtps>
+        <userTransports>
+          <transport_id>udp_peers</transport_id>
+          <transport_id>shm</transport_id>
+        </userTransports>
+        <useBuiltinTransports>false</useBuiltinTransports>
+      </rtps>
+    </participant>
+  </profiles>
+</dds>
