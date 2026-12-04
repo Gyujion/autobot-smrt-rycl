@@ -1,4 +1,4 @@
-image: map_4_clean.pgm
+image: map_4.pgm
 resolution: 0.02
 origin:
 - -0.638752526249962
