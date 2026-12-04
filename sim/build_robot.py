@@ -105,6 +105,8 @@ LIDAR_TOPICS = ['/scan']
 # error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
 # RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
+# ros:jpeg_quality: the robot's compressed colour (config/d435.yaml 60, robot.launch.py Pi camera 80), so a policy sees the
+# same JPEG artefacts in the sim.
 # frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
 # [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera prim per D435: the color stream and
 # the depth aligned to it (realsense2_camera's align_depth result) come from the same render product. The raw depth
@@ -115,17 +117,21 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
 # Its lens distortion (k1 0.131, k2 -0.211: at most ~6 px at the image edge) is not modelled; the sim camera is a pinhole.
 CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.73),
                                           [('/camera/color/image_raw', 'rgb8', None),
-                                           ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE),
+                                           ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)],
+                                          {**DEPTH_NOISE, 'ros:jpeg_quality': ('Int', 60)}),
            'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 322.32, 246.43),
-                                       [('/pi_camera/image_raw', 'rgb8', None)], {})}
+                                       [('/pi_camera/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
-# Image stamp -> delivery on the real D435, longer than /joint_states: 83 ms with the wrist D435 on the Pi bringup at
-# 15 fps (measure/bags/2026-12-02_152844_arm, one run on a poor Wi-Fi); at 30 fps it was 58 ms on the Pi and 35 ms on
-# the laptop (2026-11-29). waffle.sensors holds each frame this long, stamp kept. The Pi camera takes the same value
-# until its own delay is measured (same Pi, same Wi-Fi).
-CAMERA_LATENCY = 0.083  # s
+# Image stamp -> delivery on the real cameras, longer than /joint_states, per camera prim; waffle.sensors holds each
+# frame this long, stamp kept. D435: 97 ms with the wrist D435 on the Pi bringup at 15 fps, compressed image and
+# camera_info alike, p10-p90 within 10 ms (virtual-waffle-rmx52 camera_latency.py, 2026-12-03, Wi-Fi ping 7 ms; earlier
+# 83 ms on 12-02 on a poor Wi-Fi, 58 ms at 30 fps). Pi camera: its stamp is the node time after exposure and the ISP,
+# so 14 ms stamp -> arrival plus about 35 ms capture (the arm swinging in its picture against /joint_states,
+# virtual-waffle-rmx52 camera_capture_delay.py, 3 runs 29-40 ms on the tape position, +-15 ms over the methods; the same
+# method gives the D435 18-34 ms, so either its stamp is that late or the method leans that way) = 50 ms.
+CAMERA_LATENCY = {'d435': 0.097, 'pi_camera': 0.050}  # s
 # ICM-20648 as the firmware configures it (gyro DLPF 51 Hz, accel 50 Hz): white noise = datasheet noise density x
 # sqrt(bandwidth) (0.015 dps/sqrt(Hz), 230 ug/sqrt(Hz)); gyro bias = datasheet initial tolerance (+-5 dps) taken as
 # 3 sigma, drawn once per board power-on (the firmware's boot calibration removes it, as on the robot). Accelerometer
@@ -195,12 +201,15 @@ def write_sensors(path):
         cam = UsdGeom.Camera.Define(st, frame(name).AppendChild(prim_name))
         cam.AddRotateXOp().Set(180.0)  # USD camera looks down -Z with +Y up; ROS optical frame is +Z forward, +Y down
         aperture = 20.955  # mm; any value works, focal length follows from fx
-        # pixel pitch aperture / w; principal point as an aperture offset (omni.sensors.nv.camera's calibration script)
+        # pixel pitch aperture / w; principal point as an aperture offset. Horizontal: a positive offset moves the
+        # film right, so the axis lands left of centre, hence -(cx - w/2); vertical (USD +Y up, image rows down): +.
+        # Checked with a board in the render (sim/checks/camera_board.py, 2026-12-03: the old +(cx - w/2) put the
+        # corners 2 (cx - w/2) = 4.6 px off in x on the Pi camera)
         focal = fx * aperture / w
         cam.CreateHorizontalApertureAttr(aperture)
         cam.CreateVerticalApertureAttr(focal * h / fy)
         cam.CreateFocalLengthAttr(focal)
-        cam.CreateHorizontalApertureOffsetAttr((cx - w / 2) * aperture / w)
+        cam.CreateHorizontalApertureOffsetAttr(-(cx - w / 2) * aperture / w)
         cam.CreateVerticalApertureOffsetAttr((cy - h / 2) * focal / fy)
         cam.CreateClippingRangeAttr(Gf.Vec2f(*CAMERA_CLIP))
         prim = cam.GetPrim()  # waffle.sensors publishes these
@@ -209,7 +218,7 @@ def write_sensors(path):
         prim.CreateAttribute('ros:frame_ids', Sdf.ValueTypeNames.StringArray).Set([f or name for _, _, f in outputs])
         prim.CreateAttribute('ros:resolution', Sdf.ValueTypeNames.Int2).Set(Gf.Vec2i(w, h))
         prim.CreateAttribute('ros:rate', Sdf.ValueTypeNames.Float).Set(CAMERA_RATE)
-        prim.CreateAttribute('ros:latency_s', Sdf.ValueTypeNames.Float).Set(CAMERA_LATENCY)
+        prim.CreateAttribute('ros:latency_s', Sdf.ValueTypeNames.Float).Set(CAMERA_LATENCY[prim_name])
         for attr, (kind, value) in extra.items():
             prim.CreateAttribute(attr, getattr(Sdf.ValueTypeNames, kind)).Set(value)
     for body in used:  # Define() made the bodies and their ancestors defs; they only add to base.usda
