@@ -1,7 +1,9 @@
-# /manipulation/pick (vla_node, server; mission_fsm, client): grasp the object in front of the gripper.
-string category                    # can | pet | paper: the policy prompt
+# /manipulation/pick (vla_node, server; mission_fsm, client): pick the object in front of the gripper.
+string category                    # can | pet | carton: the VLA's instruction is "pick up the <category>"
+geometry_msgs/PoseStamped target   # object pose (base_footprint), from /perception/recycling_pose
 ---
-bool success                       # grasp judged by the gripper (effort or position)
+bool success                       # grasped (gripper stopped short of closed) and lifted
 string message
 ---
-string stage                       # e.g. reach, grasp, lift
+string stage                       # reach | grasp | lift | check
+int32 step                         # action steps sent so far

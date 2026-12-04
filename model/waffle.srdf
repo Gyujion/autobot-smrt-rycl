@@ -33,6 +33,34 @@
         <joint name="joint3" value="-0.38"/>
         <joint name="joint4" value="1.43"/>
     </group_state>
+    <!-- INSPECT/REINSPECT close look (pose D, 12-03: floor 0.20-0.70 m ahead) -->
+    <group_state name="look" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="-1.11"/>
+        <joint name="joint3" value="1.01"/>
+        <joint name="joint4" value="0.27"/>
+    </group_state>
+    <!-- carrying to a bin: the observe pose G, inside the body at any joint1 (handoff_tools/arm_reach.py) -->
+    <group_state name="carry" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="-0.86"/>
+        <joint name="joint3" value="-0.38"/>
+        <joint name="joint4" value="1.43"/>
+    </group_state>
+    <!-- PLACE at a docked bin (robot x 1.95, bumper 8.6 cm from the bin): computed from the URDF, not taught yet -->
+    <group_state name="place" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="1.35"/>
+        <joint name="joint3" value="-0.45"/>
+        <joint name="joint4" value="-1.0"/>
+    </group_state>
+    <!-- E1 is docked at y 0.70, 0.20 m left of its centre: the arm reaches in at joint1 -30 deg -->
+    <group_state name="place_can" group="arm">
+        <joint name="joint1" value="-0.52"/>
+        <joint name="joint2" value="1.35"/>
+        <joint name="joint3" value="-0.9"/>
+        <joint name="joint4" value="-0.2"/>
+    </group_state>
     <group_state name="close" group="gripper">
         <joint name="gripper_left_joint" value="-0.0063"/>
     </group_state>

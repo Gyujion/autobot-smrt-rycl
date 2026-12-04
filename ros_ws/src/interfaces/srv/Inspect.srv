@@ -1,6 +1,7 @@
-# /perception/inspect (vlm_node, server; mission_fsm, client): is a recyclable at the candidate, and which one.
-geometry_msgs/PoseStamped target   # candidate from /perception/recycling_candidates (map)
+# /perception/inspect (vlm_node, server; mission_fsm, client): what is at the candidate, from the wrist camera.
+geometry_msgs/PoseStamped target   # candidate (map), from /perception/recycling_candidates
 ---
-bool present
-string category                    # can | pet | carton | nothing (the bin waypoints are bin_<category>)
-geometry_msgs/PoseStamped pose     # object pose (map), refined
+bool present                       # false: nothing (floor, noise) or the VLM is not sure
+string category                    # can | pet | carton (the bin waypoints are bin_<category>)
+float32 confidence                 # the VLM's probability of that answer, 0..1
+geometry_msgs/PoseStamped pose     # object pose (map), refined by the localizer when it sees it
