@@ -130,10 +130,10 @@ controller_server:
       reject_unit_path: false
 
     FollowPath:
-      # nav2.launch.py controller:= sets the plugin: rpp -> RPP, mppi -> rotation shim wrapping MPPI
+      # nav2.launch.py controller:= sets the plugin: mppi -> MPPI, mppi_shim -> rotation shim wrapping MPPI, rpp -> RPP
       plugin: "nav2_mppi_controller::MPPIController"
 
-      # --- rotation shim (mppi only) ---
+      # --- rotation shim (mppi_shim only) ---
       # turn in place when the path 0.3 m ahead is more than 0.6 rad (34 deg) off, hand over to MPPI below 0.2 rad;
       # checked on every replan, not once per goal, so a goal left to the side gets a turn too; the turn is
       # footprint-checked 1 s ahead in the local costmap; rotate_to_heading_angular_vel / max_angular_accel are shared
@@ -187,7 +187,7 @@ controller_server:
       az_max: 2.0
       vx_std: 0.1
       vy_std: 0.0
-      wz_std: 0.4
+      wz_std: 0.6
       vx_max: 0.18
       vx_min: -0.08
       vy_max: 0.0
@@ -264,14 +264,18 @@ controller_server:
         cost_weight: 5.0
         offset_from_furthest: 5
         threshold_to_consider: 0.5
+      # turns the robot toward the path once it is more than 0.5 rad (29 deg) off, before following it (what the
+      # rotation shim did); mode 1 takes the path ahead or behind, so with the path behind MPPI may back out
+      # (vx_min -0.08, PreferForward keeps forward the default) instead of turning in a corner; off within 0.3 m of
+      # the goal, where GoalCritic / GoalAngleCritic take over
       PathAngleCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 2.0
+        cost_weight: 6.0
         offset_from_furthest: 4
         threshold_to_consider: 0.3
-        max_angle_to_furthest: 1.0
-        mode: 0
+        max_angle_to_furthest: 0.5
+        mode: 1
 
 local_costmap:
   local_costmap:

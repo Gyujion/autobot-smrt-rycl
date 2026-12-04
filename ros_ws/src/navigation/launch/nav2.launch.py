@@ -1,4 +1,4 @@
-"""Nav2 on a saved map: ros2 launch waffle_navigation nav2.launch.py map:=<map.yaml> [controller:=rpp|mppi]
+"""Nav2 on a saved map: ros2 launch waffle_navigation nav2.launch.py map:=<map.yaml> [controller:=mppi|mppi_shim|rpp]
 [rviz:=true] [use_sim_time:=...]
 Goes to autobot-smrt-rycl: ros_ws/src/navigation/launch/nav2.launch.py
 
@@ -45,13 +45,15 @@ NODES = [('nav2_map_server', 'nav2_map_server::MapServer', 'map_server', []),
          ('nav2_collision_monitor', 'nav2_collision_monitor::CollisionMonitor', 'collision_monitor', []),
          ('nav2_bt_navigator', 'nav2_bt_navigator::BtNavigator', 'bt_navigator', [])]
 LIFECYCLE_NODES = [name for _, _, name, _ in NODES]
-# mppi runs inside the rotation shim: it turns in place toward the path (or the goal heading) before MPPI drives,
-# because MPPI alone turned a 45 deg start error at 0.03-0.13 rad/s while driving (27 cm off the path) and stood still
-# next to a goal 21 cm to its side (real robot bag 2026-12-04). MPPI's parameters are written under FollowPath in the
-# yaml and copied below FollowPath.primary_controller here.
+# mppi: MPPI alone; its PathAngleCritic turns the robot toward the path (nav2_params.yaml). mppi_shim: MPPI inside the
+# rotation shim, which turns in place first; in a bin corner (0.18 m from the bin, inside the 0.264 m turning circle)
+# the shim and MPPI took the heading in turns and the shim kept asking for a turn it could not make (bag 2026-12-04).
+# The shim reads its primary's parameters under FollowPath.primary_controller, copied there from FollowPath here.
 SHIM = 'nav2_rotation_shim_controller::RotationShimController'
+MPPI = 'nav2_mppi_controller::MPPIController'
 CONTROLLERS = {'rpp': ('nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController', None),
-               'mppi': (SHIM, 'nav2_mppi_controller::MPPIController')}
+               'mppi': (MPPI, None),
+               'mppi_shim': (SHIM, MPPI)}
 
 
 def start(context):
@@ -103,7 +105,7 @@ def generate_launch_description():
         DeclareLaunchArgument('map', description='map yaml, e.g. .../maps/map_4_clean.yaml'),
         DeclareLaunchArgument('params', default_value=PathJoinSubstitution(
             [FindPackageShare('waffle_navigation'), 'config', 'nav2_params.yaml'])),
-        DeclareLaunchArgument('controller', default_value='mppi', description='mppi (rotation shim + MPPI) or rpp'),
+        DeclareLaunchArgument('controller', default_value='mppi', description='mppi, mppi_shim (rotation shim + MPPI) or rpp'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='false'),
         OpaqueFunction(function=start),
