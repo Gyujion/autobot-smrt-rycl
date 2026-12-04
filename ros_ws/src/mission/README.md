@@ -1,39 +1,48 @@
 # mission (waffle_mission)
 
-미션 상태머신 `mission_fsm.py`와, 로봇 · 인지 · 팔 없이 FSM을 돌려 보는 가짜 서버 `fake_servers.py`.
-service · action 정의는 `ros_ws/src/interfaces`(`recycling_interfaces`)에 있다.
+미션 상태머신 `mission_fsm.py`, 로봇 · 인지 · 팔 없이 돌려 보는 가짜 세계 `fake_servers.py`, 모든 미션 노드를 띄우는
+`launch/mission.launch.py`. service · action 정의는 `ros_ws/src/interfaces`(`recycling_interfaces`).
+플로우차트와의 대조 · 남은 일: `docs/integration.md`.
 
 ```mermaid
 flowchart LR
-    FSM["mission_fsm.py"] -->|"navigate_to_pose"| NAV["Nav2<br/>(가짜: fake_servers)"]
-    CHAT["chat.py<br/>영어 명령"] -->|"/mission/command<br/>(키워드 해석)"| FSM
-    FSM -->|"/perception/inspect"| VLM["vlm_node<br/>(가짜: fake_servers)"]
-    FSM -->|"/manipulation/pick"| VLA["vla_node<br/>(가짜: fake_servers)"]
-    CAND["/perception/recycling_candidates"] --> FSM
-    FSM -->|"/cmd_vel (APPROACH)"| BR["diff_drive_controller"]
-    FSM -->|"/mission/state · /mission/fault"| MON["rviz · 모니터"]
+    CHAT["chat.py"] -->|"/mission/command · /mission/answer"| FSM["mission_fsm.py"]
+    FSM -->|"/mission/ask (CONFIRM)"| CHAT
+    FSM -->|"navigate_to_pose · spin"| NAV["Nav2"]
+    LOC["recycling_localizer"] -->|"/perception/recycling_candidates · recycling_pose"| FSM
+    FSM -->|"/perception/inspect"| VLM["vlm_node (SmolVLM2)"]
+    FSM -->|"/manipulation/pick"| VLA["vla_node (SmolVLA)"]
+    FSM -->|"/cmd_vel (APPROACH · DOCK · UNDOCK)"| BR["diff_drive_controller"]
+    FSM -->|"arm · gripper follow_joint_trajectory (프리셋)"| ARM["arm · gripper JTC"]
+    FSM -->|"/mission/state · /mission/fault"| MON["dashboard.py"]
 ```
 
-상태: INIT → PATROL → SCAN → GOTO_OBJECT → INSPECT (→ REINSPECT) → APPROACH → PICK → BIN → PLACE → PATROL.
+상태 (플로우차트 Mission FSM 페이지 + 수거함 도킹):
 
-**INIT 은 영어 명령을 기다린다.** `chat.py "pick up the cans"` 가 `/mission/command` 로 보내면 FSM 이 키워드로 해석하고
-(`command.py`), start 면 PATROL 로 넘어간다. VLM 은 명령 해석에 쓰지 않고 INSPECT(이미지 판별)에만 쓴다. 명령에 나온 종류만 집는다(INSPECT 에서 다른 종류는 그대로 두고
-PATROL). 종류를 말하지 않으면(`clean all`, `start`) can · pet · carton 전부. `stop` 은 어느 상태에서든 Nav2 목표를 취소하고
-INIT 으로 돌아가 다음 명령을 기다린다. 잡담이나 부정문(`Hello`, `Don't start yet`)은 거절한다.
+```
+INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ REINSPECT) → CONFIRM → APPROACH → PICK
+          └─주행 중 후보→ GOTO_OBJECT          → NAV_TO_BIN → DOCK → PLACE → VERIFY_PLACE → UNDOCK → PATROL(k)
+수거함 못 감(1회 재시도 후) · DOCK 실패 → PUT_DOWN → PATROL(k)      3 개 처리 · 웨이포인트 끝 · 막힘 → RETURN_HOME → DONE → INIT
+```
 
-**바퀴를 모는 노드는 한 번에 하나.** PATROL · GOTO_OBJECT · BIN 은 Nav2 가, APPROACH 는 FSM 이 `/cmd_vel` 을 직접 낸다
-(collision_monitor 를 거치지 않음). 그래서 APPROACH 는 (1) 돌고 있는 Nav2 목표를 취소하고 끝났다는 답을 기다린 뒤
-(2) Nav2 가 끝난 뒤에도 잠깐 내보내는 0 속도가 멈출 때까지(`/cmd_vel` 이 0.3 초 조용할 때까지) 기다렸다가 움직인다.
+- **INIT** 은 영어 명령을 기다린다(`chat.py "pick up the cans"`, 키워드 파서 `command.py`). 종류를 말하지 않으면 can · pet · carton 전부.
+  `stop` 은 어느 상태에서든 Nav2 · spin 을 취소하고 바퀴를 세운 뒤 INIT. 잡담 · 부정문은 거절.
+- **CONFIRM** 은 `/mission/ask`(latched)로 묻고 `/mission/answer` 를 기다린다. `chat.py` 는 질문이 걸려 있으면 다음 줄을 답으로 보낸다
+  (`yes` · `no` · `bottles first`). `--auto-confirm` 이면 묻지 않는다.
+- **바퀴를 모는 노드는 한 번에 하나.** APPROACH · DOCK · UNDOCK 은 FSM 이 `/cmd_vel` 을 직접 낸다(collision_monitor 안 거침).
+  들어가기 전에 Nav2 목표를 취소하고 끝났다는 답, 그리고 Nav2 의 0 속도 꼬리가 그칠 때까지 기다린다.
+- 물체 기억: `picked` · `skipped` · `ignored` · `place_failed` (+ 확인 전 `unknown`). picked + skipped 가 `--objects` 개면 끝.
+- 팔 프리셋(`model/waffle.srdf`): observe(순찰 · 탐색) · look(REINSPECT · APPROACH) · carry(운반) · place / place_can · stow(끝).
 
 | 파일 | 내용 |
 |---|---|
-| `scripts/mission_fsm.py` | 상태머신. 웨이포인트는 `waffle_navigation` 의 `config/waypoints.yaml` (`bin_<종류>` = 분리수거함, 나머지 = 순찰) |
-| `scripts/fake_servers.py` | 가짜 Nav2 · inspect · pick · 후보 위치. `/cmd_vel` 이 Nav2 와 겹치면 에러로 센다 |
-| `scripts/check_fsm.py` | 로봇 없이 FSM + 가짜 서버 자가 시험 (3 사이클, handoff 거리, 실패 경로 6 개) |
-| `scripts/dashboard.py` | 터미널 상태 대시보드 (아래) |
-| `scripts/check_dashboard.py` | 대시보드 자가 시험 (latched 상태 · 오류를 받아 그리는지) |
-| `scripts/chat.py` | 영어 명령을 FSM 에 보내고 답을 출력 (인자 없이 띄우면 한 줄씩 계속 입력) |
-| `scripts/command.py` | 명령 키워드 파서 (start / stop / none + 종류). `python3 command.py` = 자가 시험 |
+| `scripts/mission_fsm.py` | 상태머신. 웨이포인트 `waffle_navigation/config/waypoints.yaml` (`bin_<종류>` = 수거함 앞, `home` · `patrol_*` = 순찰) |
+| `scripts/fake_servers.py` | 가짜 세계: Nav2 · spin · TF · /odom · /scan(벽 레이캐스트) · 물체 3 개 · inspect · pick · 팔. `--no-nav` = 인지 · pick 만 |
+| `scripts/check_fsm.py` | 자가 시험 4 에피소드 (전체 3 개 수거, can 만 + yes 답, 잡담 · 주행 중 stop, 수거함 실패 → PUT_DOWN) |
+| `scripts/dashboard.py` · `check_dashboard.py` | 터미널 상태 대시보드와 그 자가 시험 |
+| `scripts/chat.py` | 명령 · 답 프롬프트 |
+| `scripts/command.py` | 키워드 파서 (`python3 command.py` = 자가 시험) |
+| `launch/mission.launch.py` | `fake:=all` 가짜 세계 / `fake:=ai` 실제 로봇 · Nav2 + 가짜 인지 · pick / `fake:=none` localizer · vlm_node · vla_node |
 
 <br>
 
@@ -84,21 +93,22 @@ ros2 run waffle_mission dashboard.py                                    # 시뮬
 
 ```bash
 source /opt/ros/lyrical/setup.bash && source ros_ws/install/setup.bash
-ROS_DOMAIN_ID=77 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 ros_ws/src/mission/scripts/check_fsm.py
+ROS_DOMAIN_ID=79 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST python3 ros_ws/src/mission/scripts/check_fsm.py
 ```
 
-`check_fsm: OK (...)` 가 나오면 통과. 맨 앞의 `[ERROR] ... still drives` 한 줄은 감시가 잡히는지 일부러 낸 것이다.
-명령도 시험한다: 잡담 거절, 대기 중 stop, `clean all` 로 3 사이클, 주행 중 stop, can 만 명령했을 때 PET 건너뛰기.
-**다른 사람이 같은 domain 에서 FSM 을 돌리고 있으면 서로 섞여 실패한다**(가짜 서버 · FSM 이 둘씩 된다). 남는 domain 을 쓴다.
+`check_fsm: OK (...)` 면 통과(약 1 분). **같은 domain 에 다른 FSM 이 돌고 있으면 섞여서 실패한다.** 남는 domain 을 쓴다.
 
-손으로 돌려 보기 (각각 다른 터미널, 모두 같은 `ROS_DOMAIN_ID` · `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`):
+손으로 (같은 `ROS_DOMAIN_ID` · `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, 터미널 셋):
 
 ```bash
-ros2 run waffle_mission fake_servers.py
-ros2 run waffle_mission mission_fsm.py ~/git/autobot-smrt-rycl/ros_ws/src/navigation/config/waypoints.yaml --handoff 0.3
+ros2 launch waffle_mission mission.launch.py fake:=all
+```
+```bash
+ros2 run waffle_mission dashboard.py
+```
+```bash
 ros2 run waffle_mission chat.py
 ```
-대시보드로 보려면 대시보드도 같은 domain 으로 띄운다: `ROS_DOMAIN_ID=77 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ros2 run waffle_mission dashboard.py`.
 
 <br>
 
@@ -161,8 +171,7 @@ export ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && unset ROS_STA
 | 1 | `$ISAAC_SIM_PYTHON sim/run_virtual.py scene` | Isaac Sim, 바닥 + 경기장(미로) 씬 `sim/scene.usda`. 초록 `[vopencr] SIM READY` 까지 |
 | 2 | `ros_ws/start.sh mode:=virtual` | 팀 Fast DDS 설정(`ros_ws/fastdds.xml`)으로 실물과 같은 bringup 을 가상 보드에 붙인다. 초록 `BRINGUP READY` 까지 |
 | 3 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/arena.yaml controller:=mppi use_sim_time:=true rviz:=true` | map_server + AMCL + Nav2(RPP) + rviz. **Cartographer 는 띄우지 않는다** |
-| 4 | `ros2 run waffle_mission fake_servers.py --no-nav --candidate 0.45 1.11 --ros-args -p use_sim_time:=true` | 가짜 인지 · 팔. Nav2 는 진짜를 쓰므로 `--no-nav`. 후보 = 씬의 `grasp_block` 위치 |
-| 5 | `ros2 run waffle_mission mission_fsm.py ~/git/autobot-smrt-rycl/ros_ws/src/navigation/config/waypoints.yaml --cycles 3 --handoff 0.3 --initial-pose 0.446 1.409 -1.53 --use-sim-time` | FSM. `--initial-pose` = 씬의 로봇 시작 자세(맵 좌표, 남쪽을 봄). INIT 에서 명령을 기다린다 |
+| 4 · 5 | `ros2 run waffle_mission fake_servers.py --no-nav --objects "can 0.45 1.11" --ros-args -p use_sim_time:=true` 와 `ros2 run waffle_mission mission_fsm.py ~/git/autobot-smrt-rycl/ros_ws/src/navigation/config/waypoints.yaml --objects 1 --initial-pose 0.446 1.409 -1.53 --use-sim-time` | 가짜 인지 · pick (Nav2 · 팔은 진짜) + FSM. 물체 = 씬의 `grasp_block`. `--initial-pose` = 씬의 로봇 시작 자세. 씬에 수거함 · 물체가 들어가면 `ros2 launch waffle_mission mission.launch.py fake:=ai use_sim_time:=true` 하나로 |
 | 6 | `ros2 run waffle_mission dashboard.py --ros-args -p use_sim_time:=true` | 터미널 상태 대시보드 |
 | 7 | `ros2 run waffle_mission chat.py` | 명령 프롬프트. `clean all` 을 치면 PATROL 로 넘어간다. `stop` 은 언제든 |
 
@@ -177,34 +186,18 @@ AMCL 기본 시작점(0.55, 0.55, 시작 마크)과 다르다. 그래서 FSM INI
 **0. 주행만 (FSM 전에)** — 터미널 1–3 만. rviz **2D Pose Estimate** 로 로봇 위치(맵 0.45, 1.41, 아래쪽 화살표)를 찍으면
 스캔(빨간 점)이 벽에 붙어야 한다. **Nav2 Goal** 로 시작 마크(0.55, 0.55) 근처를 찍어 도착하는지 본다.
 
-**1. 한 사이클 (터미널 4–6)** — `/mission/state` 가 아래 순서로 간다:
-
-| 상태 | 시뮬에서 보이는 것 |
-|---|---|
-| INIT | rviz 에서 로봇이 시작 자세로 옮겨지고 스캔이 벽에 붙는다 |
-| PATROL | Nav2 가 `home` (시작 마크) 로 간다 |
-| SCAN | 가짜 후보(0.45, 1.11) 를 받는다 |
-| GOTO_OBJECT | 큐브 쪽으로 가다가 **직선 0.3 m 남기고 Nav2 목표를 취소** 하고 선다 (출발하자마자 취소되면 버그) |
-| INSPECT | 가짜 답 `can` |
-| APPROACH | Nav2 의 0 속도가 그친 뒤 FSM 이 3 cm/s 로 1 초 직진 |
-| PICK | 가짜 성공 (팔은 안 움직인다) |
-| BIN | Nav2 가 `bin_can` (1.80, 0.50) 으로 간다 |
-| PLACE | 그리퍼가 열린다 (가상 팔은 진짜로 움직인다) |
-
-**2. 세 사이클** — 2 · 3 번째는 `pet` (1.80, 1.00), `carton` (1.80, 1.50) 함 앞으로 간다.
+**1. 한 물체 (터미널 4–7)** — `chat.py` 에 `clean all`, 질문이 오면 `yes`. `/mission/state` 가
+INIT → PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.45 m) → INSPECT → CONFIRM → APPROACH → PICK(가짜) → NAV_TO_BIN(carry 자세, `bin_can`)
+→ DOCK → PLACE(place_can 자세, 그리퍼 열기) → VERIFY_PLACE → UNDOCK → RETURN_HOME → DONE 로 간다.
 
 **통과 기준**
 
 - `/mission/fault` 가 비어 있다.
 - APPROACH 동안 로봇이 덜덜거리지 않는다 (Nav2 와 FSM 이 `/cmd_vel` 을 번갈아 내면 떨린다).
-- 세 함 모두 도착한다.
+- 수거함 앞에서 DOCK 이 `/scan` 앞 거리로 멈춘다 (시뮬 씬에 수거함이 없으면 DOCK_FAILED → PUT_DOWN).
 
 **예상되는 문제**
 
-- `bin_can` (1.80, 0.50): 벽 I1 끝과 가까워(약 23 cm) 몸체가 걸리거나 제자리 회전에서 충돌 예상. `bin can ABORTED` 같은
-  fault 가 나면 이것. 웨이포인트를 옮겨야 한다.
-- GOTO_OBJECT 는 지금 후보 위치 자체로 간다. 큐브는 3 cm 라 LiDAR(13.8 cm) 에 안 잡혀 경로가 나지만, 실물에서 높은
-  물체는 Nav2 가 목표를 거부한다 (물체 앞 정지 위치 계산이 필요).
 - 시뮬 미로는 2.24 × 1.89 m, 맵(도면) 은 2.25 × 1.91 m. 1 % 차이라 AMCL 에는 문제없다.
 - `sim/scene.usda` 의 `box_01–05` 는 다른 PC 경로(`/home/pa2/...`)를 가리켜 이 PC 에선 안 뜬다(경고만).
 - 설치된 Isaac Sim 이 6.1.0 이고 레포는 6.2.0 에서 확인했다. 에러가 나면 `sim/README.md` 의 `sim/checks/` 를 먼저 돌린다.

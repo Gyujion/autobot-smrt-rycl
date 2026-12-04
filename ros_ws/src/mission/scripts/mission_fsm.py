@@ -456,8 +456,9 @@ class MissionFSM(Node):
             return 'GOTO_OBJECT'
         if result in ('STOPPED', 'STALE'):
             return self.halt(result)
-        if result != 'SUCCEEDED':
+        if result != 'SUCCEEDED':  # flowchart: FAULT -> next waypoint, no SCAN here
             self.fault('NAV_FAILED', f'patrol leg {k + 1} {result}: skipping it')
+            return self.next_leg()
         return 'SCAN'
 
     def scan(self):
@@ -489,10 +490,12 @@ class MissionFSM(Node):
             r = self.robot() or (0.0, 0.0, 0.0)
             self.goal = min(seen.values(), key=lambda p: math.hypot(p[0] - r[0], p[1] - r[1]))
             return 'GOTO_OBJECT'
+        return self.next_leg()
+
+    def next_leg(self):
+        """Flowchart "계속 탐색?": the next waypoint, or home after the last lap."""
         self.leg += 1
-        if self.leg >= self.laps * len(self.patrol_points):
-            return 'RETURN_HOME'
-        return 'PATROL'
+        return 'RETURN_HOME' if self.leg >= self.laps * len(self.patrol_points) else 'PATROL'
 
     def goto_object(self):
         if not self.move_arm('observe'):
@@ -651,7 +654,7 @@ class MissionFSM(Node):
         self.grip(GRIPPER_OPEN)
         self.move_arm('observe')
         self.remember(*self.goal, self.category, 'place_failed')
-        return 'SCAN'
+        return 'PATROL'  # flowchart "3개 다 확인?": PATROL(k) checks it on entry (RETURN_HOME when done)
 
     def dock(self):
         if not self.take_wheels():

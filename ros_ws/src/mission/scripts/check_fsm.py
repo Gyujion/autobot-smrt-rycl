@@ -107,7 +107,18 @@ def main():
         time.sleep(0.05)
     assert fsm.waiting and fsm.history[-1] == 'INIT' and fake.active_goals == 0, (fsm.history, fake.active_goals)
 
-    print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk refused; stop while driving)')
+    # 4. the bin unreachable: one retry, PUT_DOWN, then PATROL(k) goes on (flowchart), the run still ends
+    fake.reset_world()
+    fake.fail, fsm.auto_confirm, fsm.history = {'bin'}, True, []  # episode 3's run still waits in INIT
+    call(fsm, orders, 'pick up the cans')
+    t.join(300.0)
+    h = fsm.history
+    assert not t.is_alive() and h.count('NAV_TO_BIN') == 2 and h[h.index('PUT_DOWN') + 1] == 'PATROL', h
+    assert ('can', 'place_failed') in [(o['category'], o['status']) for o in fsm.summary], fsm.summary
+    fake.fail = set()
+
+    print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk refused; stop while driving; '
+          f'bin unreachable: PUT_DOWN, patrol on)')
     executor.shutdown()
     spin.join(2.0)
     rclpy.try_shutdown()

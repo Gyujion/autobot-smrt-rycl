@@ -45,6 +45,7 @@ TAIL_FRAME = 'fake_nav'
 PLAN = 0.2          # s a new goal reports distance 0 (Nav2 before its planner's first path)
 CMD_SPEEDUP = 4.0   # the FSM's own driving goes this much faster here
 VIEW = 1.0          # m: objects the wrist camera sees
+BIN_X = 1.7         # m: a Nav2 goal past this is a bin staging pose (fail = {'bin'})
 LIDAR = (-0.0212, 0.0)  # base_scan in base_footprint
 # walls as segments (map, m): arena, I1, I2, bins E1-E3 (side and back walls; the 2.5 cm front lip is under the LiDAR)
 WALLS = [((0.075, 0.045), (2.325, 0.045)), ((2.325, 0.045), (2.325, 1.955)), ((2.325, 1.955), (0.075, 1.955)),
@@ -192,7 +193,7 @@ class FakeServers(Node):
                     self.cancel_left.append(left)
                     goal_handle.canceled()
                     return NavigateToPose.Result()
-                if 'nav' in self.fail:
+                if 'nav' in self.fail or ('bin' in self.fail and target.position.x > BIN_X):
                     goal_handle.abort()
                     return NavigateToPose.Result()
                 if left < 1e-3:

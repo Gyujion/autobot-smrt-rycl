@@ -64,6 +64,7 @@ D435 노드 이름은 `/camera` 그대로이고 토픽만 `/camera/wrist/...` �
 | `/perception/recycling_candidates` (PoseArray, map) | recycling_localizer | RELIABLE, last 1, VOLATILE | 위와 같음. 오래된 후보는 `header.stamp` 로 거른다 |
 | `/mission/state` (String) | mission_fsm | RELIABLE, last 1, **TRANSIENT_LOCAL** | rviz · 모니터를 늦게 켜도 현재 상태가 보인다 |
 | `/mission/fault` (String) | mission_fsm | RELIABLE, last 10, **TRANSIENT_LOCAL** | 늦게 붙어도 최근 오류 10 개 |
+| `/mission/ask` (String) | mission_fsm (CONFIRM) | RELIABLE, last 1, **TRANSIENT_LOCAL** | 늦게 띄운 chat.py 도 걸린 질문을 받는다. 빈 문자열 = 질문 없음 |
 
 구독 쪽은 발행과 같은 프로파일을 쓴다(TRANSIENT_LOCAL 토픽은 구독도 TRANSIENT_LOCAL 이어야 지난 값을 받는다).
 
@@ -80,4 +81,5 @@ LATEST = QoSProfile(depth=1)                                                    
 
 ## 5. 서비스 · 액션
 
-`/perception/inspect`, `/manipulation/pick`, `navigate_to_pose`, `follow_path`: 기본값(RELIABLE) 그대로 둔다.
+`/perception/inspect`, `/manipulation/pick`, `/mission/command`, `/mission/answer`, `navigate_to_pose`, `spin`, `follow_path`,
+`/arm_controller/follow_joint_trajectory`, `/gripper_controller/follow_joint_trajectory`: 기본값(RELIABLE) 그대로 둔다.
