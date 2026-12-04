@@ -114,12 +114,14 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
 # subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with 'ros:baseline_m') for stereo cuVSLAM.
 # Pi camera: the real camera_info at 640x480 from the full sensor (sensor_mode 1640:1232), checkerboard calibration
 # 2026-12-03 (ros2_ws/src/waffle_bringup/config/pi_camera.yaml): 65.5 x 51.5 deg (the datasheet's 3.04 mm gave 62 deg).
+# Since 2026-12-04 the camera hangs upside down and camera_ros turns the image 180 deg (orientation 180), so the
+# principal point is mirrored: cx' = 639 - cx, cy' = 479 - cy (pi_camera.yaml); the URDF optical frame stays upright.
 # Its lens distortion (k1 0.131, k2 -0.211: at most ~6 px at the image edge) is not modelled; the sim camera is a pinhole.
 CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.73),
                                           [('/camera/color/image_raw', 'rgb8', None),
                                            ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)],
                                           {**DEPTH_NOISE, 'ros:jpeg_quality': ('Int', 60)}),
-           'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 322.32, 246.43),
+           'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 316.68, 232.57),
                                        [('/pi_camera/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
