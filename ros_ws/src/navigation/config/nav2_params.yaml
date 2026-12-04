@@ -265,9 +265,9 @@ controller_server:
         offset_from_furthest: 5
         threshold_to_consider: 0.5
       # turns the robot toward the path once it is more than 0.5 rad (29 deg) off, before following it (what the
-      # rotation shim did); mode 1 takes the path ahead or behind, so with the path behind MPPI may back out
-      # (vx_min -0.08, PreferForward keeps forward the default) instead of turning in a corner; off within 0.3 m of
-      # the goal, where GoalCritic / GoalAngleCritic take over
+      # rotation shim did); off within 0.3 m of the goal, where GoalCritic / GoalAngleCritic take over. mode 0
+      # (forward): with mode 1 (either way) a goal behind the robot was reached by backing up 1 m at -0.03 m/s, as
+      # PreferForward only charges reverse speed (bag 2026-12-04); getting out of a bin corner is a backup step instead
       PathAngleCritic:
         enabled: true
         cost_power: 1
@@ -275,7 +275,7 @@ controller_server:
         offset_from_furthest: 4
         threshold_to_consider: 0.3
         max_angle_to_furthest: 0.5
-        mode: 1
+        mode: 0
 
 local_costmap:
   local_costmap:

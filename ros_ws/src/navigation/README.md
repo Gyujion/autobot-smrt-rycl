@@ -51,7 +51,7 @@ rviz에서 **2D Pose Estimate로 시작 위치를 먼저 찍는다**(경기장�
 |---|---|---|
 | 위치 추정 | AMCL (파티클 필터, 스캔 ↔ 지도 매칭) | 파티클 300–1000, 5 cm · 0.1 rad마다 갱신 |
 | 전역 경로 | Smac Planner 2D (코스트맵 위 A*) | 목표 허용 5 cm, unknown 칸 통과 안 함 |
-| 지역 제어 | MPPI (기본) / rotation shim + MPPI / Regulated Pure Pursuit | 0.18 m/s. 경로와 0.5 rad 넘게 틀어지면 PathAngleCritic이 먼저 방향을 맞춤 (경로가 뒤면 후진도 허용). `controller:=mppi_shim` · `rpp` |
+| 지역 제어 | MPPI (기본) / rotation shim + MPPI / Regulated Pure Pursuit | 0.18 m/s. 경로와 0.5 rad 넘게 틀어지면 PathAngleCritic이 먼저 제자리에서 방향을 맞춤 (전진 우선). `controller:=mppi_shim` · `rpp` |
 | 코스트맵 | LiDAR 장애물 + 인플레이션, 2.5 cm 격자 | 로봇 0.29 × 0.32 m, 여유 지역 12 cm / 전역 20 cm |
 | 안전 | collision_monitor + BT 재계획 | 1초 안 충돌 예상 시 감속 · 정지 |
 | 속도 제한 | velocity_smoother | 최대 0.18 m/s · 1.0 rad/s |
