@@ -8,6 +8,10 @@
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>waffle_navigation</exec_depend>
+  <exec_depend>recycling_perception</exec_depend>
+  <exec_depend>recycling_manipulation</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>action_msgs</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
