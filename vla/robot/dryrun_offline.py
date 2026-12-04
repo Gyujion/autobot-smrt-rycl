@@ -20,13 +20,13 @@ from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
-from adapter import ADAPTER, NAMES, adapt   # 어댑터 v0.2(vla_run 과 같은 검사)
+from adapter import ADAPTER, NAMES, adapt   # 어댑터(vla_run 과 같은 검사)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--ckpt', required=True, help='.../checkpoints/000300/pretrained_model')
-    ap.add_argument('--repo-id', default='local/autobot_can_v1')
+    ap.add_argument('--repo-id', default='local/autobot_can_v3')
     ap.add_argument('--root', required=True, help='LeRobot 데이터셋 폴더')
     ap.add_argument('--frames', type=int, nargs='+', default=[0, 30, 60, 90, 120], help='에피소드 안 프레임 번호')
     ap.add_argument('--seed', type=int, default=1000)
@@ -84,7 +84,7 @@ def main():
                     if isinstance(out, dict):
                         out = out['action']
                     chunk = out.squeeze(0).float().cpu().numpy()          # [T, 5] 원출력(역정규화 후)
-                    cmd, ok, reasons, notes = adapt(chunk, state)
+                    cmd, ok, reasons, notes = adapt(chunk, state, obs['task'])
                     gt = act[gi:min(gi + len(chunk), end)]                  # 같은 에피소드의 녹화 action
                     mae = np.abs(chunk[:len(gt)] - gt).mean(0)
                     rec.update(raw_shape=list(chunk.shape), raw_chunk=chunk.round(5).tolist(),
