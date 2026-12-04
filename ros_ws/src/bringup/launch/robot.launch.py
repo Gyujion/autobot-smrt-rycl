@@ -136,7 +136,10 @@ def start(context):
                  # libcamera picks XRGB8888 and the image goes out as bgra8)
                  # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (65 deg wide, up to 41 fps), scaled to
                  # 640x480 by the ISP. Left on auto, libcamera picks the 640x480 mode, a centre crop 26.5 deg wide.
+                 # orientation 180: the bracket hangs upside down under the plate since 2026-12-04 (model/waffle.urdf);
+                 # the sensor reads out flipped (hflip + vflip), so the image comes out upright at no CPU cost
                  parameters=[{'camera': 0, 'format': 'BGR888', 'sensor_mode': '1640:1232', 'width': 640, 'height': 480,
+                              'orientation': 180,
                               'frame_id': 'pi_camera_optical_frame',
                               'camera_info_url': 'file://' + str(Path(share('waffle_bringup')) / 'config/pi_camera.yaml'),
                               'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
