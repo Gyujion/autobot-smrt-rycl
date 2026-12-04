@@ -16,7 +16,7 @@ flowchart LR
 | 파일 | 내용 |
 |---|---|
 | `launch/cartographer.launch.py` | Cartographer 2D 매핑 (`rviz:=true`) |
-| `launch/nav2.launch.py` | 지도 하나로 map_server + AMCL + Nav2 + lifecycle_manager |
+| `launch/nav2.launch.py` | 지도 하나로 map_server + AMCL + planner · controller · behavior · velocity_smoother · collision_monitor · bt_navigator, lifecycle_manager 하나 |
 | `config/cartographer.lua` | 매핑 설정 (LiDAR 0.15–2.5 m, 2 cm 격자, odom 사용) |
 | `config/nav2_params.yaml` | Nav2 설정 (아래 표) |
 | `maps/` | 저장한 지도. `map_4` = 실험실 실측 |
