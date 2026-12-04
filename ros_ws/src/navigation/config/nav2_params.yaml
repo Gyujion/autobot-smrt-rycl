@@ -60,7 +60,7 @@ bt_navigator:
     odom_topic: odom
     bt_loop_duration: 10
     filter_duration: 0.3
-    default_server_timeout: 20
+    default_server_timeout: 100
     default_cancel_timeout: 50
     wait_for_service_timeout: 1000
     introspection_mode: "disabled"
@@ -182,7 +182,7 @@ controller_server:
       iteration_count: 1
       temperature: 0.3
       gamma: 0.015
-      visualize: true
+      visualize: false
       publish_optimal_trajectory: true
       regenerate_noises: true
       motion_model: "diff_drive"
@@ -481,7 +481,7 @@ collision_monitor:
     state_topic: "collision_monitor_state"
     transform_tolerance: 0.5
     source_timeout: 1.0
-    base_shift_correction: true
+    base_shift_correction: false
     stop_pub_timeout: 2.0
     polygons: ["FootprintApproach"]
     FootprintApproach:

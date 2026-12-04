@@ -3,8 +3,9 @@
 # Usage: ros_ws/src/navigation/scripts/record_nav.sh [costmap] [camera] [-- extra ros2 bag record args]
 #   (always)   sensors: /scan /odom /imu /joint_states /tf /tf_static
 #              localization: /map /initialpose /amcl_pose /particle_cloud
-#              planning: /goal_pose /plan /local_plan /optimal_trajectory (MPPI), the NavigateToPose action
-#              feedback/status (hidden topics), /behavior_tree_log
+#              planning: /goal_pose (rviz Nav2 Goal tool), /plan, /transformed_global_plan (the part the controller
+#              follows), MPPI optimal trajectory and RPP lookahead (matched by --regex: they sit under the controller
+#              node's name), the NavigateToPose action (--actions: goal, feedback, status, result), /behavior_tree_log
 #              velocity chain: /cmd_vel_nav -> /cmd_vel_smoothed -> /cmd_vel, /collision_monitor_state, /speed_limit
 #              logs: /rosout (planner/controller warnings and failures with their stamps)
 #   costmap    local and global costmaps + footprint (big: a full grid each update)
@@ -15,8 +16,7 @@
 source /opt/ros/lyrical/setup.bash
 topics=(/scan /odom /imu /joint_states /tf /tf_static
         /map /initialpose /amcl_pose /particle_cloud
-        /goal_pose /plan /local_plan /optimal_trajectory
-        /navigate_to_pose/_action/feedback /navigate_to_pose/_action/status /behavior_tree_log
+        /goal_pose /plan /transformed_global_plan /behavior_tree_log
         /cmd_vel_nav /cmd_vel_smoothed /cmd_vel /collision_monitor_state /speed_limit
         /rosout)
 name=nav extra=()
@@ -33,5 +33,5 @@ done
 dir=${BAG_DIR:-$HOME}
 out=$dir/${name}_$(date +%Y%m%d_%H%M%S)
 echo "recording ${#topics[@]} topics to $out (domain ${ROS_DOMAIN_ID:-0})"
-exec ros2 bag record -s mcap -o "$out" --storage-preset-profile zstd_fast -d 300 --include-hidden-topics \
-    "${extra[@]}" --topics "${topics[@]}"
+exec ros2 bag record -s mcap -o "$out" --storage-preset-profile zstd_fast -d 300 \
+    "${extra[@]}" --topics "${topics[@]}" --regex '.*(optimal_trajectory|lookahead).*' --actions /navigate_to_pose
