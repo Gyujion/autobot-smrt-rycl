@@ -4,7 +4,8 @@
 필요 자세: ready, p<N>_pre_grasp, p<N>_grasp, p<N>_lift   (N = 위치 번호)
 순서: 열기 → ready → pre_grasp → grasp → 닫기 → lift → 2초 유지 [녹화 끝] → 내려놓기 → 열기 → ready
 예)  동작만:  python3 ~/demo_pick.py --pos 1 --item can --dry
-     녹화  :  python3 ~/demo_pick.py --pos 1 --item can --cond normal --record
+     녹화  :  python3 ~/demo_pick.py --pos 1 --item can --pose upright --cond normal --record
+     누움  :  python3 ~/demo_pick.py --pos 11 --item can --pose lying --cond normal --record
 """
 import argparse, os, sys, json, time, random, signal, subprocess, datetime, threading, yaml
 import rclpy
@@ -100,6 +101,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pos', type=int, required=True, help='위치 번호(자세 이름 p<N>_...)')
     ap.add_argument('--item', choices=list(TASKS), default='can')
+    ap.add_argument('--pose', choices=['upright', 'lying'], default='upright',
+                    help='물체 자세(세움/누움). 변환기 --task-template 의 {pose}. 누움은 위치 번호를 따로(예: p11~) 저장')
     ap.add_argument('--cond', choices=['normal', 'crushed'], default='normal')
     ap.add_argument('--mode', choices=['practice', 'train', 'eval_unit', 'eval_full'], default='train')
     ap.add_argument('--record', action='store_true')
@@ -132,8 +135,8 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     meta_path = os.path.join(OUT, 'meta.jsonl')
     n = sum(1 for _ in open(meta_path)) if os.path.exists(meta_path) else 0
-    ep_id = f"{datetime.date.today():%m%d}_{a.item}_{a.cond}_p{a.pos}_{n:03d}"
-    meta = dict(episode=ep_id, mode=a.mode, item=a.item, cond=a.cond, pos=a.pos,
+    ep_id = f"{datetime.date.today():%m%d}_{a.item}_{a.pose}_{a.cond}_p{a.pos}_{n:03d}"
+    meta = dict(episode=ep_id, mode=a.mode, item=a.item, pose=a.pose, cond=a.cond, pos=a.pos,
                 task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record,
                 t_grasp=a.t_grasp, grip_open=a.grip_open, grip_close=a.grip_close,
                 start=datetime.datetime.now().isoformat(timespec='seconds'))

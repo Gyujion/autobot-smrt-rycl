@@ -7,10 +7,7 @@
 기록: <out>/<run_id>.jsonl (chunk마다 원출력·변환값·거부 사유·전송 여부·환경·입력 출처·모델)
       + /autobot/vla_log, /autobot/cmd 발행(파이에서 bag 녹화하면 함께 남음)
 
-어댑터 v0.1 (12/4, 오프라인 드라이런 결과 반영 → 새 버전):
-  - 관절: demo_pick 과 같은 한계(교집합 안쪽 0.03 rad) 밖이면 거부, 1스텝 이동 > 0.1 rad 거부
-  - 그리퍼: 원출력이 한계 ±0.0015 m 밖이면 거부. 명령은 2값으로 변환(원출력 < 0.010 → 닫기 -0.001, 아니면 열기 0.0189)
-    이유: action=next 정의에서 그리퍼 목표는 '캔에 막힌 측정값(약 0.0025)'이라 그대로 보내면 쥐는 힘이 거의 없음(추정)
+어댑터: adapter.py (v0.2 = v0.1 + 그리퍼 끝 높이 ≥ 0.152 m 검사). 내용은 adapter.py 머리말 참고.
 
 실행 환경: 노트북, ROS 2 Lyrical source 후 ~/git/team_project/autobot/.venv (Python 3.12, lerobot 0.7.0).
 예상 VRAM 약 1 GB. 추론 약 0.1 s/chunk.
@@ -43,44 +40,13 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
-ADAPTER = 'v0.1'
-ARM = ['joint1', 'joint2', 'joint3', 'joint4']
-GRIP = 'gripper_left_joint'
-NAMES = ARM + [GRIP]
-M = 0.03
-LIM = {'joint1': (-2.827 + M, 2.827 - M), 'joint2': (-1.791 + M, 1.571 - M),     # demo_pick.py 와 동일
-       'joint3': (-0.942 + M, 1.382 - M), 'joint4': (-1.500 + M, 2.042 - M),
-       GRIP: (-0.0063, 0.019)}
-GRIP_TOL = 0.0015
-GRIP_THR, GRIP_OPEN, GRIP_CLOSE = 0.010, 0.0189, -0.001
-MAX_STEP = 0.1
+from adapter import ADAPTER, ARM, GRIP, NAMES, GRIP_OPEN, adapt   # 어댑터 v0.2(같은 폴더 adapter.py)
+
 FPS = 15
 
 
 def dur(sec):
     return Duration(sec=int(sec), nanosec=int((sec % 1) * 1e9))
-
-
-def adapt(raw, state):
-    """raw [T,5] 원출력 → (cmd [T,5] 변환값, ok, 거부 사유, 메모)."""
-    cmd, reasons, notes, prev = raw.copy(), [], [], state
-    for t, a in enumerate(raw):
-        if not np.all(np.isfinite(a)):
-            reasons.append(f't{t} NaN/inf'); break
-        for i, n in enumerate(ARM):
-            lo, hi = LIM[n]
-            if not lo <= a[i] <= hi:
-                reasons.append(f't{t} {n}={a[i]:+.4f} 범위({lo:+.3f}~{hi:+.3f}) 밖')
-            if abs(a[i] - prev[i]) > MAX_STEP:
-                reasons.append(f't{t} {n} 이동 {abs(a[i] - prev[i]):.3f} > {MAX_STEP}')
-        lo, hi = LIM[GRIP]
-        if not lo - GRIP_TOL <= a[4] <= hi + GRIP_TOL:
-            reasons.append(f't{t} {GRIP}={a[4]:+.4f} 범위 밖(허용 ±{GRIP_TOL})')
-        cmd[t, 4] = GRIP_CLOSE if a[4] < GRIP_THR else GRIP_OPEN
-        prev = a
-    if cmd[0, 4] != cmd[-1, 4]:
-        notes.append(f'그리퍼 전환 {cmd[0, 4]:+.4f}→{cmd[-1, 4]:+.4f}')
-    return cmd, not reasons, reasons, notes
 
 
 class Runner(Node):

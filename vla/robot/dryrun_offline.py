@@ -20,30 +20,7 @@ from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
-NAMES = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
-# 어댑터 v0 한계(rad / m). ⚠ 12/1 URDF 기준값. 팀 URDF(model/waffle.urdf)·controllers.yaml 한계와 대조 필요(확인 필요)
-LIMITS = {'joint1': (-2.827, 2.827), 'joint2': (-1.791, 1.571), 'joint3': (-0.942, 1.382),
-          'joint4': (-1.791, 2.042), 'gripper_left_joint': (-0.0063, 0.019)}
-MARGIN = 0.03    # 관절 한계 안쪽 여유(rad). 그리퍼는 여유 없음
-MAX_STEP = 0.1   # 1스텝(1/15 s) 최대 이동량(rad), 관절만. 첫 스텝은 현재 측정값 기준
-
-
-def check(chunk, state):
-    """chunk [T,5], state [5] → (ok, reasons). 하나라도 걸리면 그 chunk는 전송하지 않음."""
-    reasons, prev = [], state
-    for t, a in enumerate(chunk):
-        if not np.all(np.isfinite(a)):
-            reasons.append(f't{t} NaN/inf')
-            break
-        for i, n in enumerate(NAMES):
-            lo, hi = LIMITS[n]
-            m = 0.0 if n.startswith('gripper') else MARGIN
-            if not (lo + m <= a[i] <= hi - m):
-                reasons.append(f't{t} {n}={a[i]:.4f} 범위 밖 [{lo + m:.4f}, {hi - m:.4f}]')
-            if i < 4 and abs(a[i] - prev[i]) > MAX_STEP:
-                reasons.append(f't{t} {n} 이동 {abs(a[i] - prev[i]):.3f} > {MAX_STEP}')
-        prev = a
-    return len(reasons) == 0, reasons
+from adapter import ADAPTER, NAMES, adapt   # 어댑터 v0.2(vla_run 과 같은 검사)
 
 
 def main():
@@ -107,11 +84,11 @@ def main():
                     if isinstance(out, dict):
                         out = out['action']
                     chunk = out.squeeze(0).float().cpu().numpy()          # [T, 5] 원출력(역정규화 후)
-                    ok, reasons = check(chunk, state)
+                    cmd, ok, reasons, notes = adapt(chunk, state)
                     gt = act[gi:min(gi + len(chunk), end)]                  # 같은 에피소드의 녹화 action
                     mae = np.abs(chunk[:len(gt)] - gt).mean(0)
                     rec.update(raw_shape=list(chunk.shape), raw_chunk=chunk.round(5).tolist(),
-                               command_t0=dict(zip(NAMES, chunk[0].round(5).tolist())),  # 변환값(첫 스텝)
+                               command_t0=dict(zip(NAMES, cmd[0].round(5).tolist())), adapter=ADAPTER, notes=notes,  # 변환값(첫 스텝)
                                ok=ok, n_reasons=len(reasons), reasons=reasons[:10],
                                latency_ms=round(lat, 1), mae_vs_recorded=mae.round(4).tolist())
                     n_ok += ok
