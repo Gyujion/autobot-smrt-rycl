@@ -6,7 +6,7 @@
 #   all              both
 #   (default)        real robot: gta_joy.py on the wall clock
 #   virtual          virtual bot (Isaac): gta_joy.py on use_sim_time. The leader stays the real one.
-# e.g. teleop/teleop.sh all --record
+# e.g. teleop/teleop.sh all   (record beside it: teleop/record.sh)
 # Ctrl+C stops every node this script started.
 cd "$(dirname "$0")/.."
 source /opt/ros/lyrical/setup.bash && source ros_ws/install/setup.bash

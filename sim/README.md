@@ -121,6 +121,7 @@ ROS 스택 없이 가상 OpenCR에 직접 붙는다. 각 1–3분, 한 번에 �
 | --- | --- |
 | `$ISAAC_SIM_PYTHON sim/checks/wheels.py` | 팔을 움직일 때 제자리 유지, 0.1 m/s 응답과 3초 주행 거리. `LIFT=1`: 바퀴 띄움 |
 | `$ISAAC_SIM_PYTHON sim/checks/grasp.py` | 3 cm 큐브를 잡아 들고 5초 유지. `CUBE_FRICTION=0.3`처럼 마찰을 바꿀 수 있다 |
+| `$ISAAC_SIM_PYTHON sim/checks/camera_board.py` | 두 카메라 앞에 체커보드를 놓고, 찾은 꼭짓점과 `camera_info` K로 투영한 위치의 차이 (2 px 안이면 OK, 2026-12-03 Pi 1.4 px, D435 0.7 px). ROS를 쓰니 `ROS_DOMAIN_ID`를 실물과 다르게 |
 | `$ISAAC_SIM_PYTHON sim/checks/arm_hold.py` | stow와 수평 자세를 위·아래에서 접근해 유지할 때 관절 오차와 전류 |
 | `$ISAAC_SIM_PYTHON sim/checks/board.py` | Stop → Play 뒤 목표 자세·바퀴 encoder 유지, torque off/on |
 

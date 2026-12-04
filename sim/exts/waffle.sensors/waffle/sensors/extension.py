@@ -16,12 +16,17 @@ Prim attributes:
   string[] ros:frame_ids  cameras only, optional: frame_id per topic (default: the parent Xform name)
   float    ros:baseline_m cameras only, optional: right stereo camera, camera_info P Tx = -fx * baseline
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
+  int      ros:jpeg_quality cameras only, optional (default 80): JPEG quality of <topic>/compressed for colour and IR
+Next to each image topic, as image_transport adds them on the robot: <topic>/compressed (colour, IR: JPEG; 16UC1 depth:
+PNG) and, for 16UC1 depth, <topic>/compressedDepth (PNG after the 12-byte compressed_depth_image_transport header).
+They are encoded only while subscribed.
 LiDAR range noise is the prim's own omni:sensor:Core:rangeAccuracyM (applied by RTX).
 frame_id is the parent Xform name (the URDF frame) unless ros:frame_ids says otherwise.
 The setting /exts/waffle.sensors/namespace (e.g. /twin, sim/run_virtual.py --shadow) prefixes every topic, /clock too,
 so a shadow in the real robot's ROS domain publishes beside the real drivers.
 """
 import math
+import struct
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
@@ -45,8 +50,10 @@ class Camera:
     """Renders only while someone subscribes (a render product costs ~10 fps): the publishers always exist, the render
     product is made on the first subscriber and dropped 2 s after the last one leaves."""
 
-    def __init__(self, prim, node, Image, CameraInfo):
+    def __init__(self, prim, node, Image, CameraInfo, CompressedImage, image_qos):
         self.node, self.Image, self.CameraInfo, self.frame = node, Image, CameraInfo, prim.GetParent().GetName()
+        self.CompressedImage = CompressedImage
+        self.jpeg = int(prim.GetAttribute('ros:jpeg_quality').Get()) if prim.HasAttribute('ros:jpeg_quality') else 80
         self.path = str(prim.GetPath())
         w, h = prim.GetAttribute('ros:resolution').Get()
         self.size, self.period = (int(w), int(h)), 1.0 / prim.GetAttribute('ros:rate').Get()
@@ -57,8 +64,10 @@ class Camera:
         f = cam.GetFocalLengthAttr().Get()
         aw, ah = cam.GetHorizontalApertureAttr().Get(), cam.GetVerticalApertureAttr().Get()
         fx, fy = f * w / aw, f * h / ah
-        # principal point: the image center moved by the aperture offset (in aperture units)
-        cx = w / 2 + (cam.GetHorizontalApertureOffsetAttr().Get() or 0.0) * w / aw
+        # principal point: the image center moved by the aperture offset (in aperture units). A positive horizontal
+        # offset moves the film right, so the axis lands left of centre; vertical (USD +Y up, image rows down): same sign.
+        # Checked against the render with a board (sim/checks/camera_board.py, 2026-12-03)
+        cx = w / 2 - (cam.GetHorizontalApertureOffsetAttr().Get() or 0.0) * w / aw
         cy = h / 2 + (cam.GetVerticalApertureOffsetAttr().Get() or 0.0) * h / ah
         self.k = [fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0]
         tx = -fx * (prim.GetAttribute('ros:baseline_m').Get() or 0.0) if prim.HasAttribute('ros:baseline_m') else 0.0
@@ -73,8 +82,11 @@ class Camera:
         for topic, encoding, frame in zip(topics, encodings, frames or [self.frame] * len(topics)):
             kind = 'distance_to_image_plane' if encoding in DEPTH else 'rgb'
             info = topic.rsplit('/', 1)[0] + '/camera_info'
-            self.outputs.append((kind, encoding, frame, node.create_publisher(Image, ns(topic), 10),
-                                 node.create_publisher(CameraInfo, ns(info), 10)))
+            packed = {'rgb8': ['compressed'], 'mono8': ['compressed'], '16UC1': ['compressed', 'compressedDepth']}
+            packed = [(mode, node.create_publisher(CompressedImage, ns(f'{topic}/{mode}'), image_qos))
+                      for mode in packed.get(encoding, [])]
+            self.outputs.append((kind, encoding, frame, node.create_publisher(Image, ns(topic), image_qos),
+                                 node.create_publisher(CameraInfo, ns(info), 10), packed))
 
     def render(self, on):
         import omni.replicator.core as rep
@@ -90,14 +102,15 @@ class Camera:
             self.product, self.annotators = None, {}
 
     def publish(self, now, stamp):
-        while self.held and self.held[0][0] <= now:
+        while self.held and self.held[0][0] <= now + 1e-6:  # the physics time sums 10 ms steps: 0.05 may be 0.0499...
             _, frames, held_stamp = self.held.popleft()
             self.job = self.worker.submit(self.convert, frames, held_stamp)
         if now < self.last + self.period - 1e-6:
             return
         # next frame one period after this one's slot, not after now: updates come every 10 ms, so 30 Hz is 30/40 ms
         self.last = now if now - self.last > 2 * self.period else self.last + self.period
-        if any(i.get_subscription_count() or p.get_subscription_count() for _, _, _, i, p in self.outputs):
+        if any(i.get_subscription_count() or p.get_subscription_count()
+               or any(c.get_subscription_count() for _, c in packed) for _, _, _, i, p, packed in self.outputs):
             self.last_sub = now
         self.render(now - self.last_sub < 2.0)
         if self.product is None or (self.held and self.job is not None and not self.job.done()):
@@ -108,7 +121,7 @@ class Camera:
 
     def convert(self, frames, stamp):
         """Worker thread: numpy and rclpy release the GIL, so this overlaps the next render."""
-        for kind, encoding, frame, image_pub, info_pub in self.outputs:
+        for kind, encoding, frame, image_pub, info_pub, packed in self.outputs:
             data = frames.get(kind)
             if data is None:
                 continue
@@ -130,12 +143,30 @@ class Camera:
             image_pub.publish(msg)
             info_pub.publish(self.CameraInfo(header=msg.header, width=w, height=h, distortion_model='plumb_bob',
                                              d=[0.0] * 5, k=self.k, r=[1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0], p=self.p))
+            for mode, pub in packed:
+                if pub.get_subscription_count():
+                    pub.publish(self.pack(mode, encoding, pixels, msg.header))
+
+    def pack(self, mode, encoding, pixels, header):
+        """CompressedImage as compressed_image_transport / compressed_depth_image_transport write it."""
+        import cv2
+        if encoding == '16UC1':
+            png = cv2.imencode('.png', pixels)[1].tobytes()
+            if mode == 'compressedDepth':  # ConfigHeader {int32 format (INV_DEPTH = 0); float depthParam[2]} + PNG
+                return self.CompressedImage(header=header, format='16UC1; compressedDepth png',
+                                            data=struct.pack('<iff', 0, 0.0, 0.0) + png)
+            return self.CompressedImage(header=header, format='16UC1; png compressed mono16', data=png)
+        img = cv2.cvtColor(pixels, cv2.COLOR_RGB2BGR) if encoding == 'rgb8' else pixels
+        data = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg])[1].tobytes()
+        target = 'bgr8' if encoding == 'rgb8' else 'mono8'
+        return self.CompressedImage(header=header, format=f'{encoding}; jpeg compressed {target}', data=data)
 
     def close(self):
         self.worker.shutdown(wait=True)
         self.render(False)
-        for _, _, _, image_pub, info_pub in self.outputs:
-            self.node.destroy_publisher(image_pub), self.node.destroy_publisher(info_pub)
+        for _, _, _, image_pub, info_pub, packed in self.outputs:
+            for pub in [image_pub, info_pub] + [c for _, c in packed]:
+                self.node.destroy_publisher(pub)
 
 
 class Lidar:
@@ -204,16 +235,20 @@ class SensorDriversExtension(omni.ext.IExt):
         try:
             import rclpy
             import rclpy.signals
-            from rclpy.qos import qos_profile_sensor_data
+            from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
             from rosgraph_msgs.msg import Clock
-            from sensor_msgs.msg import CameraInfo, Image, LaserScan
+            from sensor_msgs.msg import CameraInfo, CompressedImage, Image, LaserScan
         except ImportError as e:
             carb.log_error(f'[waffle.sensors] no rclpy ({e}): start Isaac from a shell that sourced /opt/ros/lyrical/setup.bash')
             return
         if not rclpy.ok():  # Kit owns SIGINT/SIGTERM: rclpy must not shut its context down under the app
             rclpy.init(signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)
         self.rclpy, self.node = rclpy, rclpy.create_node('isaac_sensor_drivers')
-        self.msgs = dict(Image=Image, CameraInfo=CameraInfo, LaserScan=LaserScan, qos=qos_profile_sensor_data)
+        # images: best effort, keep last 1, like the robot's cameras (robot.launch.py); camera_info stays reliable
+        image_qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.msgs = dict(Image=Image, CameraInfo=CameraInfo, CompressedImage=CompressedImage, LaserScan=LaserScan,
+                         qos=qos_profile_sensor_data,
+                         image_qos=image_qos)
         self.clock, self.clock_pub = Clock(), self.node.create_publisher(Clock, ns('/clock'), 10)
         self.physics_sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
         self.timeline = omni.timeline.get_timeline_interface()
@@ -267,7 +302,8 @@ class SensorDriversExtension(omni.ext.IExt):
             if prim.GetTypeName() == 'OmniLidar':
                 self.drivers.append(Lidar(prim, self.node, m['LaserScan'], m['qos']))
             elif prim.IsA(UsdGeom.Camera):
-                self.drivers.append(Camera(prim, self.node, m['Image'], m['CameraInfo']))
+                self.drivers.append(Camera(prim, self.node, m['Image'], m['CameraInfo'], m['CompressedImage'],
+                                           m['image_qos']))
             else:
                 continue
             print(f'[waffle.sensors] {prim.GetPath()} -> {[ns(t) for t in prim.GetAttribute("ros:topics").Get()]}', flush=True)

@@ -2,7 +2,7 @@
 both publish the SO-101 angles on /leader/joint_states.
 
   source /opt/ros/lyrical/setup.bash
-  python3 teleop.py [--tol 0.1] [--max-vel 1.0] [--record]
+  python3 teleop.py [--tol 0.1] [--max-vel 1.0]
 
 Engage gate: the arm stays where it is (stow at start) and gets no command until every mapped leader joint is within
 --tol of the arm's /joint_states. Until then the per-joint gap is printed; move the leader until it closes. The arm is
@@ -11,14 +11,11 @@ rate-limited to --max-vel; joints whose step would enter the keep-out (mapping.i
 Leader silent for 0.5 s, or jumping more than 0.3 rad between two messages -> disengage and hold; to go on, align
 again (now against wherever the arm is). The sim leader's Reset button does that alignment.
 
---record: ros2 bag (mcap) of the topics an imitation-learning dataset needs, in bags/teleop_<time>/, for the whole
-run. The arm commands are published only while engaged, so the engaged spans are the demonstrations.
+Recording is teleop/record.sh. The arm commands are published only while engaged, so the engaged spans are the
+demonstrations.
 """
 import argparse
-import signal
-import subprocess
 import time
-from pathlib import Path
 
 import numpy as np
 import rclpy
@@ -32,17 +29,11 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--tol', type=float, default=0.1, help='rad, engage when every arm joint gap is below this')
 parser.add_argument('--max-vel', type=float, default=1.0, help='rad/s per arm joint')
 parser.add_argument('--grip-vel', type=float, default=0.05, help='m/s, gripper finger')
-parser.add_argument('--record', action='store_true', help='ros2 bag the learning topics into bags/teleop_<time>/')
 args = parser.parse_args()
 
 LOST = 0.5          # s without a leader message -> disengage
 JUMP = 0.3          # rad, mapped leader change between two messages -> disengage (sim Reset, IK branch switch, glitch)
 HORIZON = 0.1       # s, time_from_start of each one-point trajectory (a few leader periods: smooth, still responsive)
-# Observation (camera, follower state), action (arm/gripper commands) and the leader itself. Color JPEG only (the
-# robot encodes it, compressed_image_transport): raw images over the robot's Wi-Fi starve /joint_states.
-RECORD_TOPICS = ['/joint_states', '/leader/joint_states', '/arm_controller/joint_trajectory',
-                 '/gripper_controller/joint_trajectory', '/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info',
-                 '/tf', '/tf_static']
 
 
 class Teleop:
@@ -124,26 +115,13 @@ class Teleop:
             self.log.warning('leader lost: disengaged, arm holds. Align again to continue.')
 
 
-bag = None
-if args.record:
-    out = Path(__file__).resolve().parents[1] / 'bags' / time.strftime('teleop_%Y%m%d_%H%M%S')
-    out.parent.mkdir(exist_ok=True)
-    # own process group: the terminal's Ctrl-C does not reach it, so it is stopped below and closes the bag cleanly
-    bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', str(out), '--topics', *RECORD_TOPICS],
-                           start_new_session=True)
-
 rclpy.init()
 node = rclpy.create_node('leader_teleop')
 Teleop(node)
-if bag is not None:
-    node.get_logger().info(f'recording {len(RECORD_TOPICS)} topics to {out}')
 try:
     rclpy.spin(node)
 except KeyboardInterrupt:
     pass
 finally:
-    if bag is not None:
-        bag.send_signal(signal.SIGINT)
-        bag.wait(timeout=10)
     node.destroy_node()
     rclpy.try_shutdown()

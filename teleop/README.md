@@ -8,13 +8,14 @@ teleop/
 ├── scripts/           teleop.sh가 띄우는 노드와 모듈
 ├── sim/               Isaac 시뮬 리더
 ├── model/             SO-101 URDF·mesh
-└── bags/              --record 녹화 결과 (git 제외)
+└── record.sh          녹화 스크립트 (bag은 ~/.ros/autobot_bags)
 ```
 
 | 파일 | 내용 |
 | --- | --- |
+| `record.sh` | teleop topic을 ros2 bag으로 녹화. `twin`·`parallel` 묶음 추가 |
 | `teleop.sh` | 주행(`wheel`, 기본)·팔(`arm`)·둘 다(`all`) teleop 노드를 한 번에 띄운다. 기본은 실물, `virtual`이면 가상 봇 |
-| `scripts/teleop.py` | `/leader/joint_states` → RMX52 `arm_controller`·`gripper_controller` 명령. 연결(engage) 판단, 속도 제한, `--record` 녹화 |
+| `scripts/teleop.py` | `/leader/joint_states` → RMX52 `arm_controller`·`gripper_controller` 명령. 연결(engage) 판단, 속도 제한 |
 | `scripts/mapping.py` | SO-101 관절각 → RMX52 관절각 변환, 관절 한계·충돌 금지 영역(`KEEP_OUT`, `FLOOR_Z`) |
 | `scripts/kin.py` | 두 팔의 FK (mapping, 시뮬 리더 IK가 쓴다) |
 | `scripts/leader_real.py` | 실물 SO-101 리더 encoder → `/leader/joint_states` |
@@ -30,6 +31,25 @@ flowchart LR
     REAL["leader_real.py<br/>STS3215 encoder (torque off)"] -->|"/leader/joint_states"| TEL
     TEL["teleop.py + mapping.py"] -->|"/arm_controller/joint_trajectory<br/>/gripper_controller/joint_trajectory"| BOT["waffle_bringup<br/>mode:=virtual 또는 hardware"]
     BOT -->|"/joint_states"| TEL
+```
+
+## 처음 쓰는 PC에 필요한 것
+
+로봇 bringup을 Pi에서 돌리면 PC에는 teleop 노드만 뜬다. DYNAMIXEL SDK와 `ros_ws` 빌드는 필요 없다.
+
+| 모드 | 필요한 것 |
+| --- | --- |
+| 공통 | ROS 2 Lyrical, `numpy`. 로봇과 같은 `ROS_DOMAIN_ID` |
+| `wheel`·`all` | `ros-lyrical-joy`(`game_controller_node`), 게임패드 실물 |
+| `arm`·`all` | SO-101 리더 실물, `teleop/.venv`의 `ftservo-python-sdk`(Feetech SDK, "실물 리더로 teleop"의 준비 1번) |
+
+- 게임패드는 Xbox가 아니어도 된다. SDL2가 인식하는 패드면 쓸 수 있다. Xbox 패드는 USB로 꽂으면 커널 `xpad` 드라이버가 잡으므로 따로 설치할 것이 없다. Bluetooth로 붙이면 축 번호가 다를 수 있다. 인식과 축 값 확인은 "게임패드 주행" 절을 따른다.
+- `arm` 모드는 패드가 필요 없다.
+- DYNAMIXEL SDK(`dynamixel_sdk`)는 로봇 쪽 `ros_ws/src/hardware`만 쓴다. PC에서 `ros_ws`를 빌드하거나 bringup을 직접 띄울 때만 필요하다. 가상 봇(`mode:=virtual`)도 여기에 해당한다.
+- `ros_ws`를 빌드하지 않은 PC에서 `teleop.sh`를 실행하면 `ros_ws/install/setup.bash: No such file or directory`가 찍힌다. teleop 노드는 그래도 뜨므로 무시해도 된다.
+
+```bash
+sudo apt install ros-lyrical-joy
 ```
 
 아래 명령은 모두 레포 루트 기준이다. `teleop.sh`는 ROS 2 source를 스스로 한다. 그 밖의 터미널(bringup 등)에서는 먼저 source한다.
@@ -52,11 +72,11 @@ teleop/teleop.sh [wheel|arm|all] [virtual] [teleop.py 인자]
 | `arm` | `leader_real.py`(실물 SO-101 리더) + `teleop.py` (팔) |
 | `all` | 위 둘 다 |
 | `virtual` | 가상 봇용. `gta_joy.py`가 sim 시간(`use_sim_time`)을 쓴다. 없으면 실물용(PC 시계). 팔 리더는 어느 쪽이든 실물 SO-101 |
-| 그 밖의 인자 | `teleop.py`로 넘긴다(`--record`, `--max-vel 0.3` 등) |
+| 그 밖의 인자 | `teleop.py`로 넘긴다(`--max-vel 0.3`, `--tol 0.05` 등) |
 
 ```bash
 teleop/teleop.sh                    # 실물 주행
-teleop/teleop.sh all --record       # 실물 주행 + 팔, 녹화
+teleop/teleop.sh all                # 실물 주행 + 팔
 teleop/teleop.sh all virtual        # 가상 봇 주행 + 팔 (실물 리더로)
 ```
 
@@ -161,23 +181,29 @@ teleop/teleop.sh arm
 python3 teleop/scripts/mapping.py
 ```
 
-## 녹화 (`--record`)
+## 녹화 (`record.sh`)
+
+teleop 노드는 publish만 하고, 녹화는 `record.sh`가 따로 한다. `teleop.sh`와 같은 domain의 다른 터미널에서 띄운다:
 
 ```bash
-teleop/teleop.sh arm --record           # 실물
-teleop/teleop.sh arm virtual --record   # 가상 봇 (실물 리더)
+teleop/record.sh                # 실물·가상 봇 teleop
+teleop/record.sh twin           # + Shadow mode sim 센서
+teleop/record.sh parallel       # + Parallel mode 비교 결과
 ```
 
-teleop이 도는 동안 학습용 topic을 ros2 bag(mcap)으로 `teleop/bags/teleop_<시각>/`에 남긴다(git 제외). Ctrl-C로 끝내면 bag도 닫힌다.
+bag은 레포 밖, 자기 PC의 `~/.ros/autobot_bags/teleop[_<묶음>]_<시각>/`에 쌓인다(`BAG_DIR`로 바꿀 수 있다). mcap, zstd 압축, 5분마다 파일을 나눈다. Ctrl-C로 끝내면 bag이 닫힌다. `ros2 bag record` 옵션은 `--` 뒤에 붙인다(예: `teleop/record.sh -- --start-paused`).
 
-| 역할 | topic |
-| --- | --- |
-| 관측 | `/camera/wrist/color/image_raw/compressed`(JPEG), `/camera/wrist/color/camera_info`, `/joint_states`, `/tf`, `/tf_static` |
-| 행동 | `/arm_controller/joint_trajectory`, `/gripper_controller/joint_trajectory` |
-| 리더 | `/leader/joint_states` |
+| 묶음 | 역할 | topic |
+| --- | --- | --- |
+| 항상 | 관측 | `/camera/wrist/color/image_raw/compressed`(JPEG), `/camera/wrist/color/camera_info`, `/joint_states`, `/odom`, `/imu`, `/scan`, `/tf`, `/tf_static` |
+| 항상 | 행동 | `/arm_controller/joint_trajectory`, `/gripper_controller/joint_trajectory`, `/cmd_vel` |
+| 항상 | 리더 | `/leader/joint_states` |
+| `twin` | sim 관측 | `/twin/camera/wrist/color/image_raw`(rgb8 640×480, 15 Hz), `/twin/camera/wrist/color/camera_info`, `/twin/scan` |
+| `parallel` | 비교 | `/twin/joint_states`, `/twin/error` (twin TF는 `/tf`에 있다) |
 
 - 팔 명령은 engage 동안에만 나가므로, 명령이 있는 구간이 시연 구간이다.
 - 이미지는 로봇이 JPEG로 압축한 topic만 받는다. raw나 depth를 Wi-Fi로 받으면 `/joint_states`가 밀린다.
+- `twin`: Shadow mode(`twin/README.md`)를 실물 domain에서 먼저 띄운다(`$ISAAC_SIM_PYTHON sim/run_virtual.py scene --headless --shadow`). twin stamp는 sim timeline 시각(0부터)이라 실물 topic과는 bag 수신 시각으로 맞춘다. 녹화가 구독하므로 sim LiDAR도 렌더링해 Isaac 부하가 늘고, 영상은 압축 전 약 14 MB/s(시간당 약 50 GB)다.
 
 ## 게임패드 주행 (`gta_joy.py`)
 
