@@ -48,8 +48,10 @@ amcl:
     z_rand: 0.5
     z_short: 0.05
     scan_topic: scan
-    # the arena is 180 deg symmetric: always give /initialpose (rviz 2D Pose Estimate) before driving
-    set_initial_pose: false
+    # maps/arena (drawn from the layout) uses the drawing's frame: the start mark is (0.55, 0.55) facing +X.
+    # Place the robot there; anywhere else, give /initialpose (rviz 2D Pose Estimate) before driving.
+    set_initial_pose: true
+    initial_pose: {x: 0.55, y: 0.55, z: 0.0, yaw: 0.0}
 
 bt_navigator:
   ros__parameters:
@@ -128,8 +130,8 @@ controller_server:
       reject_unit_path: false
 
     FollowPath:
-      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
-      # plugin: "nav2_mppi_controller::MPPIController"
+      # plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      plugin: "nav2_mppi_controller::MPPIController"
 
       # --- RPP ---
       desired_linear_vel: 0.15
@@ -139,7 +141,7 @@ controller_server:
       lookahead_time: 1.5
       use_velocity_scaled_lookahead_dist: false
       rotate_to_heading_angular_vel: 0.8
-      transform_tolerance: 0.1
+      transform_tolerance: 0.5
       min_approach_linear_velocity: 0.03
       approach_velocity_scaling_dist: 0.3
       use_collision_detection: true
@@ -265,6 +267,7 @@ local_costmap:
       publish_frequency: 2.0
       global_frame: odom
       robot_base_frame: base_link
+      transform_tolerance: 0.5
       rolling_window: true
       width: 2
       height: 2
@@ -301,6 +304,7 @@ global_costmap:
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_link
+      transform_tolerance: 0.5
       footprint: "[[0.08, 0.16], [0.08, -0.16], [-0.21, -0.16], [-0.21, 0.16]]"
       footprint_padding: 0.0
       resolution: 0.025
@@ -413,7 +417,7 @@ behavior_server:
     local_frame: odom
     global_frame: map
     robot_base_frame: base_link
-    transform_tolerance: 0.1
+    transform_tolerance: 0.5
     simulate_ahead_time: 1.0
     max_rotational_vel: 1.0
     min_rotational_vel: 0.3
@@ -475,7 +479,7 @@ collision_monitor:
     cmd_vel_in_topic: "cmd_vel_smoothed"
     cmd_vel_out_topic: "cmd_vel"
     state_topic: "collision_monitor_state"
-    transform_tolerance: 0.2
+    transform_tolerance: 0.5
     source_timeout: 1.0
     base_shift_correction: true
     stop_pub_timeout: 2.0
