@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 
@@ -62,6 +63,29 @@ constexpr int MAX_MISSES = 10;
 
 const std::array<const char *, 4> ARM = {"joint1", "joint2", "joint3", "joint4"};
 const rclcpp::Logger LOG = rclcpp::get_logger("waffle_hardware");
+
+// Gravity torque on joint2 and joint3 (N m, + pulls the joint toward +, i.e. the arm down in front). Their axes are
+// horizontal, so the arm is planar in its own vertical plane whatever joint1 is: x forward along the arm, z up, a
+// joint angle a turns (x, z) to (x cos a + z sin a, -x sin a + z cos a). Masses and centres of mass from
+// model/waffle.urdf (2026-12-04); link5 carries the fingers, the wrist bracket and the D435 (0.3044 kg together).
+constexpr double G = 9.81;
+constexpr double M3 = 0.1116, C3X = 0.00958, C3Z = 0.11128;  // link3 in its frame (joint2)
+constexpr double L3X = 0.024, L3Z = 0.128;  // joint3 in the link3 frame
+constexpr double M4 = 0.1043, C4X = 0.09924, C4Z = 0.0;  // link4 in its frame (joint3)
+constexpr double L4X = 0.124, L4Z = 0.0;  // joint4 in the link4 frame
+constexpr double M5 = 0.3044, C5X = 0.03937, C5Z = 0.02306;  // link5 and what it carries, in its frame (joint4)
+
+std::array<double, 2> gravity_torque(double q2, double q3, double q4)
+{
+  const auto x = [](double px, double pz, double a) {return px * std::cos(a) + pz * std::sin(a);};
+  const double a3 = q2 + q3, a4 = a3 + q4;
+  const double j4x = x(L3X, L3Z, q2) + x(L4X, L4Z, a3);  // joint4 forward of joint2
+  const double x3 = x(C3X, C3Z, q2);
+  const double x4 = x(L3X, L3Z, q2) + x(C4X, C4Z, a3);
+  const double x5 = j4x + x(C5X, C5Z, a4);
+  const double j3x = x(L3X, L3Z, q2);
+  return {G * (M3 * x3 + M4 * x4 + M5 * x5), G * (M4 * (x4 - j3x) + M5 * (x5 - j3x))};
+}
 }  // namespace
 
 class OpenCRSystem : public hardware_interface::SystemInterface
@@ -90,6 +114,10 @@ public:
     }
     profile_ = {std::stoi(p["joints_profile_acceleration"]), std::stoi(p["joints_profile_velocity"]),
       std::stoi(p["gripper_profile_acceleration"]), std::stoi(p["gripper_profile_velocity"])};
+    if (p.count("arm_sag_rad_per_nm")) {
+      std::istringstream(p["arm_sag_rad_per_nm"]) >> sag_[0] >> sag_[1];
+    }
+    RCLCPP_INFO(LOG, "arm sag compensation: joint2 %.4f, joint3 %.4f rad per N m", sag_[0], sag_[1]);
     port_.reset(dynamixel::PortHandler::getPortHandler(p["port"].c_str()));
     packet_ = dynamixel::PacketHandler::getPacketHandler(2.0);
     if (!port_->openPort() || !port_->setBaudRate(BAUD)) {
@@ -119,8 +147,9 @@ public:
       return CallbackReturn::ERROR;
     }
     // Hold the present pose: the controllers start from it.
-    for (const char * j : ARM) {
-      set_command(std::string(j) + "/position", present_joint(j));
+    const auto arm = arm_state();
+    for (size_t i = 0; i < ARM.size(); ++i) {
+      set_command(std::string(ARM[i]) + "/position", arm[i]);
     }
     set_command("gripper_left_joint/position", present_gripper());
     set_command("wheel_left_joint/velocity", 0.0);
@@ -176,9 +205,10 @@ public:
       set_state(w + "/velocity", get<int32_t>(WHEEL_VELOCITY + 4 * i) * VELOCITY_UNIT);
       set_state(w + "/effort", get<int32_t>(WHEEL_CURRENT + 4 * i) * CURRENT_UNIT);  // A, not N m
     }
+    const auto arm = arm_state();
     for (size_t i = 0; i < ARM.size(); ++i) {
       const std::string j = ARM[i];
-      set_state(j + "/position", present_joint(j));
+      set_state(j + "/position", arm[i]);
       set_state(j + "/velocity", get<int32_t>(PRESENT_VELOCITY + 4 * i) * VELOCITY_UNIT);
       set_state(j + "/effort", get<int16_t>(PRESENT_CURRENT + 2 * i) * CURRENT_UNIT);
     }
@@ -216,9 +246,15 @@ public:
     std::array<int32_t, 6> twist{};
     twist[0] = static_cast<int32_t>(std::lround((left + right) / 2.0 * 100));  // rounded: truncation lost ~0.5 cm/s
     twist[5] = static_cast<int32_t>(std::lround((right - left) / WHEEL_SEPARATION * 100));
+    std::array<double, 4> arm{};
+    for (size_t i = 0; i < ARM.size(); ++i) {
+      arm[i] = get_command(std::string(ARM[i]) + "/position");
+    }
+    // The servo goal sits above the commanded pose by the sag gravity will add there
+    const auto sag = arm_sag(arm);
     std::array<int32_t, 5> goal{};
     for (size_t i = 0; i < ARM.size(); ++i) {
-      goal[i] = to_tick(get_command(std::string(ARM[i]) + "/position"));
+      goal[i] = to_tick(arm[i] - sag[i]);
     }
     goal[4] = to_tick((get_command("gripper_left_joint/position") - GRIPPER_ZERO_M) / GRIPPER_M_PER_RAD);
     // Only changes go to the board: every goal write makes the firmware write the servos (a sync write for the
@@ -251,14 +287,28 @@ public:
 
 private:
   static int32_t to_tick(double rad) {return static_cast<int32_t>(std::lround(rad / TICK_TO_RAD + ZERO_TICK));}
-  double present_joint(const std::string & name) const
+  // Hidden sag: joint2 and joint3 bend under gravity behind their encoders (gear play and link flex), so the real arm
+  // sits below the pose the servos report, by sag_ (rad per N m) x the gravity torque. A tape from the floor to the
+  // fingertip at 12 poses (2026-12-04) put it 10-31 mm below the URDF + encoder pose; this model left 1.4 mm rms.
+  // The states report the real pose and the goals aim the servos above the commanded one, so TF, MoveIt and the
+  // camera frames see where the gripper is. The virtual board has no hidden sag: mode:=virtual leaves sag_ at 0.
+  // The torque is the empty arm's: a held object adds its own sag.
+  std::array<double, 4> arm_sag(const std::array<double, 4> & q) const
   {
+    const auto t = gravity_torque(q[1], q[2], q[3]);
+    return {0.0, sag_[0] * t[0], sag_[1] * t[1], 0.0};
+  }
+  std::array<double, 4> arm_state() const
+  {
+    std::array<double, 4> q{};
     for (size_t i = 0; i < ARM.size(); ++i) {
-      if (name == ARM[i]) {
-        return (get<int32_t>(PRESENT_POSITION + 4 * i) - ZERO_TICK) * TICK_TO_RAD;
-      }
+      q[i] = (get<int32_t>(PRESENT_POSITION + 4 * i) - ZERO_TICK) * TICK_TO_RAD;
     }
-    return 0.0;
+    const auto sag = arm_sag(q);  // at the encoder pose: the real one moves the sag by under 0.1 deg
+    for (size_t i = 0; i < ARM.size(); ++i) {
+      q[i] += sag[i];
+    }
+    return q;
   }
   double present_gripper() const
   {
@@ -400,6 +450,7 @@ private:
   std::array<int32_t, 5> sent_goal_{};
   std::array<int32_t, 6> sent_twist_{};
   std::array<int, 2> arm_profile_{};  // on the board: acceleration, velocity of joint1-4
+  std::array<double, 2> sag_{};  // hidden sag of joint2, joint3: rad per N m of gravity torque
 };
 
 }  // namespace waffle_hardware
