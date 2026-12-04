@@ -39,15 +39,22 @@ FAULTS = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 ACTIVE = (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING, GoalStatus.STATUS_CANCELING)
 # flowchart order: code, Korean name, what happens, who drives
 FLOW = [('INIT', '명령 대기', '시작 위치를 AMCL 에 보내고 영어 명령을 기다린다 (chat.py "clean all")', ''),
-        ('PATROL', '순찰', 'Nav2 로 다음 순찰 지점까지', 'nav'),
-        ('SCAN', '탐색', '물체 후보(/perception/recycling_candidates)를 기다린다', ''),
-        ('GOTO_OBJECT', '물체로 이동', 'Nav2 로 후보 근처까지 (handoff 거리에서 취소)', 'nav'),
+        ('PATROL', '순찰', 'Nav2 로 다음 순찰 지점까지 (가는 동안 후보가 보이면 멈춘다)', 'nav'),
+        ('SCAN', '탐색', '제자리 한 바퀴 (Nav2 spin), 후보(/perception/recycling_candidates)를 모은다', 'nav'),
+        ('GOTO_OBJECT', '물체로 이동', 'Nav2 로 후보 앞 0.45 m 까지', 'nav'),
         ('INSPECT', '확인', 'VLM 에 무엇인지 묻는다 (/perception/inspect)', ''),
-        ('APPROACH', '접근', 'Nav2 를 끝내고 FSM 이 /cmd_vel 로 직접 천천히', 'fsm'),
+        ('CONFIRM', '물어보기', '/mission/ask 로 묻고 chat.py 답을 기다린다', ''),
+        ('APPROACH', '접근', 'FSM 이 /cmd_vel 로 직접 천천히 (/perception/recycling_pose)', 'fsm'),
         ('PICK', '집기', 'VLA 로 집는다 (/manipulation/pick)', ''),
-        ('BIN', '분리수거함으로', 'Nav2 로 종류에 맞는 함 앞까지', 'nav'),
-        ('PLACE', '내려놓기', '그리퍼를 연다', '')]
-INFO = {code: (name, what) for code, name, what, _ in FLOW} | {'REINSPECT': ('재확인', '한 번 더 묻는다')}
+        ('NAV_TO_BIN', '수거함으로', 'Nav2 로 종류에 맞는 수거함 앞까지 (carry 자세)', 'nav'),
+        ('DOCK', '도킹', 'FSM 이 /cmd_vel 로 수거함 앞 거리까지', 'fsm'),
+        ('PLACE', '내려놓기', 'place 자세, 그리퍼 열기', ''),
+        ('VERIFY_PLACE', '확인', '들어갔는지 본다', ''),
+        ('UNDOCK', '물러나기', 'FSM 이 /cmd_vel 로 0.3 m 후진', 'fsm'),
+        ('RETURN_HOME', '복귀', 'Nav2 로 home, stow 자세', 'nav'),
+        ('DONE', '끝', '요약 내고 INIT 으로', '')]
+EXTRA = {'REINSPECT': ('재확인', 'look 자세로 한 번 더 묻는다'), 'PUT_DOWN': ('내려두기', '수거함에 못 가서 바닥에 둔다')}
+INFO = {code: (name, what) for code, name, what, _ in FLOW} | EXTRA
 MATCH_TOL = 0.05  # m: a LiDAR point this close to a map wall matches
 JUMP = 0.3  # m: a map->odom change this big is a re-initialisation, not a correction
 
@@ -209,7 +216,7 @@ class Dashboard(Node):
             lines += [' 현재  /mission/state 기다리는 중 (mission_fsm.py 가 돌고 있나?)', '']
 
         # Nav2 sends zero twists for a moment after its goal ends: only a moving command counts as the FSM driving
-        fsm_driving = state == 'APPROACH' and now - cmd_t < 0.5 and cmd != (0.0, 0.0)
+        fsm_driving = state in ('APPROACH', 'DOCK', 'UNDOCK') and now - cmd_t < 0.5 and cmd != (0.0, 0.0)
         if nav_active and fsm_driving:
             driver = s.red('⚠ Nav2 와 FSM 둘 다')
         elif nav_active:
@@ -244,9 +251,9 @@ class Dashboard(Node):
             lines.append(f" Nav2  {s.dim('목표 없음')}")
         lines.append(rule)
 
-        # flow: this cycle = since the last PATROL that followed a PLACE
-        start = max([i for i in range(1, len(transitions))
-                     if transitions[i][1] == 'PATROL' and transitions[i - 1][1] == 'PLACE'], default=0)
+        # flow: this cycle = since the last INIT or the last UNDOCK
+        start = max([i for i in range(len(transitions)) if transitions[i][1] == 'INIT'
+                     or (i and transitions[i - 1][1] == 'UNDOCK')], default=0)
         seen = {st for _, st in transitions[start:]}
         chips = []
         for code, *_, drives in FLOW:
@@ -256,8 +263,9 @@ class Dashboard(Node):
                 chips.append(s.green(f'✓{code}'))
             else:
                 chips.append(s.dim(code))
-            if code == 'INSPECT' and 'REINSPECT' in seen | {state}:
-                chips[-1] += (s.cur_nav(' ↻REINSPECT ') if state == 'REINSPECT' else s.green('↻'))
+            for extra, after in (('REINSPECT', 'INSPECT'), ('PUT_DOWN', 'NAV_TO_BIN')):
+                if code == after and extra in seen | {state}:
+                    chips[-1] += (s.cur_nav(f' ↻{extra} ') if state == extra else s.green('↻'))
         row, plain = ' 흐름  ', 7
         for i, chip in enumerate(chips):
             text = chip + ('' if i == len(chips) - 1 else s.dim(' › '))
@@ -266,7 +274,7 @@ class Dashboard(Node):
                 lines.append(row)
                 row, plain = '       ', 7
             row, plain = row + text, plain + size
-        lines += [row, f"       {s.dim('PLACE 다음은 PATROL (다음 사이클) · 실패하면 /mission/fault 내고 PATROL')}", rule]
+        lines += [row, f"       {s.dim('UNDOCK 다음은 PATROL (다음 물체) · 다 하면 RETURN_HOME · 실패하면 /mission/fault')}", rule]
 
         lines.append(f" 오류 {s.red(str(len(faults))) if faults else s.dim('없음')}")
         lines += [f'  {s.dim(clock(t))}  {s.red(text)}' for t, text in faults[-3:]]

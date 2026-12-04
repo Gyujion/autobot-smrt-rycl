@@ -36,6 +36,27 @@ def parse(text):
     return 'none', []
 
 
+
+_YES = r"\b(yes|yeah|yep|ok|okay|sure|go|do it|pick it|take it|correct|right)\b"
+_NO = r"\b(no|nope|skip|leave|don'?t|not that|ignore)\b"
+_FIRST = r"\b(first|instead|before|rather)\b"
+
+
+def parse_answer(text, asked):
+    """CONFIRM: the answer to "pick up this <asked>?" -> ('yes' | 'no' | 'redirect' | 'none', category for redirect).
+    redirect = "<another category> first": skip this one and go for that category next."""
+    t = re.sub(r"\b(can|could) (you|we|i|u|it)\b", ' ', text.lower())
+    cats = [c for c in CATEGORIES if re.search(_CATEGORY[c], t)]
+    other = [c for c in cats if c != asked]
+    if other and (re.search(_FIRST, t) or re.search(_NO, t)):
+        return 'redirect', other[0]
+    if re.search(_NO, t):
+        return 'no', ''
+    if re.search(_YES, t):
+        return 'yes', ''
+    return 'none', ''
+
+
 if __name__ == '__main__':
     ALL = list(CATEGORIES)
     cases = [('Start collecting the recyclables.', 'start', ALL), ('Please pick up only the cans.', 'start', ['can']),
@@ -49,4 +70,9 @@ if __name__ == '__main__':
              ('Get me a coffee', 'none', []), ('Hello robot', 'none', []), ("Don't stop", 'stop', [])]
     for text, intent, cats in cases:
         assert parse(text) == (intent, cats), (text, parse(text))
-    print(f'command: OK ({len(cases)} orders)')
+    answers = [('yes', 'can', ('yes', '')), ('ok, pick it', 'pet', ('yes', '')), ('no', 'can', ('no', '')),
+               ('skip it', 'can', ('no', '')), ('get the cans first', 'pet', ('redirect', 'can')),
+               ('no, the bottle instead', 'can', ('redirect', 'pet')), ('hmm', 'can', ('none', ''))]
+    for text, asked, want in answers:
+        assert parse_answer(text, asked) == want, (text, parse_answer(text, asked))
+    print(f'command: OK ({len(cases)} orders, {len(answers)} CONFIRM answers)')
