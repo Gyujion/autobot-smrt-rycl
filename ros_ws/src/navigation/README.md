@@ -21,6 +21,7 @@ flowchart LR
 | `config/nav2_params.yaml` | Nav2 설정 (아래 표) |
 | `maps/` | 저장한 지도. `map_4` = 실험실 실측 |
 | `scripts/clean_map.py` | Cartographer 지도를 얇고 닫힌 벽으로 정리 (`--align`: 벽을 x · y축에 맞춤) |
+| `scripts/record_nav.sh` | 주행 디버그 bag 녹화 (센서 · AMCL · 경로 · 속도 체인 · `/rosout`, `costmap` · `camera` 선택). `~/nav_<시각>/`에 저장 |
 
 ## 지도 만들기
 
