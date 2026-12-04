@@ -223,11 +223,14 @@ controller_server:
         enabled: true
         cost_power: 1
         cost_weight: 4.0
+      # GoalCritic and PathFollowCritic hand over at 0.3 m, the distance the path critics stop at: with both at 0.5 m
+      # the robot left the path for a straight line to the goal, 15 cm off at 0.3-0.5 m from it (2 cm before;
+      # bag 2026-12-04)
       GoalCritic:
         enabled: true
         cost_power: 1
         cost_weight: 5.0
-        threshold_to_consider: 0.5
+        threshold_to_consider: 0.3
       GoalAngleCritic:
         enabled: true
         cost_power: 1
@@ -263,7 +266,7 @@ controller_server:
         cost_power: 1
         cost_weight: 5.0
         offset_from_furthest: 5
-        threshold_to_consider: 0.5
+        threshold_to_consider: 0.3
       # turns the robot toward the path once it is more than 0.5 rad (29 deg) off, before following it (what the
       # rotation shim did); off within 0.3 m of the goal, where GoalCritic / GoalAngleCritic take over. mode 0
       # (forward): with mode 1 (either way) a goal behind the robot was reached by backing up 1 m at -0.03 m/s, as
@@ -325,8 +328,11 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_link
       transform_tolerance: 0.5
-      footprint: "[[0.08, 0.16], [0.08, -0.16], [-0.21, -0.16], [-0.21, 0.16]]"
-      footprint_padding: 0.0
+      # a circle of the half width + 1 cm, not the footprint: Smac 2D treats a cell as blocked only from the inscribed
+      # radius in, and the footprint's is 0.08 m (axle to the front edge), so plans ran 0.07-0.14 m from walls where the
+      # 0.32 m wide body cannot pass (bag 2026-12-04). Now cells closer than 0.17 m are blocked; turning room (0.264 m) is
+      # left to the inflation cost below and to MPPI, which checks the real footprint in the local costmap
+      robot_radius: 0.17
       resolution: 0.025
       track_unknown_space: true
       plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
@@ -349,7 +355,7 @@ global_costmap:
         map_subscribe_transient_local: true
       # wide, gentle slope so the planner keeps to the middle of open space: with 0.20 / 8 the cost was 0 past 0.20 m,
       # and the path ran 0.21 m past a box (inside the 0.264 m turning circle) though a 0.48 m gap was free beside it
-      # (real robot bag 2026-12-04); now 144 at 0.22 m, 104 at 0.30 m, 0 past 0.45 m
+      # (real robot bag 2026-12-04); with the 0.17 m radius: 206 at 0.22 m, 150 at 0.30 m, 0 past 0.45 m
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 4.0
