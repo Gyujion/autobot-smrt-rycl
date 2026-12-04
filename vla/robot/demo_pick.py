@@ -27,9 +27,9 @@ LIM = {'joint1': (-2.827 + M, 2.827 - M), 'joint2': (-1.791 + M, 1.571 - M),
        GRIP: (-0.0063, 0.019)}
 TASKS = {'can': 'pick up the can', 'pet': 'pick up the plastic bottle', 'paper': 'pick up the paper'}
 # 내일 카메라 위치가 바뀌면 --topics 로 바꿔서 실행
-DEFAULT_TOPICS = ['/camera/color/image_raw/compressed', '/camera/color/camera_info',
-                  '/camera/aligned_depth_to_color/image_raw/compressedDepth',
-                  '/camera/aligned_depth_to_color/camera_info',
+DEFAULT_TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info',
+                  '/camera/wrist/aligned_depth_to_color/image_raw/compressedDepth',
+                  '/camera/wrist/aligned_depth_to_color/camera_info',
                   '/joint_states', '/tf', '/tf_static', '/autobot/cmd', '/autobot/episode']
 POSE_FILE = os.path.expanduser('~/autobot_poses.yaml')
 OUT = os.path.expanduser('~/demos')

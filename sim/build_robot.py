@@ -107,11 +107,11 @@ LIDAR_TOPICS = ['/scan']
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
 # frame: ((fx, fy, cx, cy) in px at 640x480, [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera
 # prim per D435: the color stream and the depth aligned to it (realsense2_camera's align_depth result) come from the
-# same render product. The raw depth (/camera/depth/image_rect_raw) is left out: it would need a second render product
+# same render product. The raw depth (/camera/wrist/depth/image_rect_raw) is left out: it would need a second render product
 # at the depth frame, and nothing subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with
 # 'ros:baseline_m') for stereo cuVSLAM.
-CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/camera/color/image_raw', 'rgb8', None),
-                                                  ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
+CAMERAS = {'camera_color_optical_frame': ((606.29, 605.92, 323.38, 240.73), [('/camera/wrist/color/image_raw', 'rgb8', None),
+                                                  ('/camera/wrist/aligned_depth_to_color/image_raw', '16UC1', None)], DEPTH_NOISE)}
 CAMERA_PRIM = 'd435'  # the camera prim's name under its frame (what the viewport's camera list shows)
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
