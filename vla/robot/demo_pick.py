@@ -142,7 +142,13 @@ def main():
     ex = MultiThreadedExecutor(); ex.add_node(node)
     threading.Thread(target=ex.spin, daemon=True).start()
     for c in (node.arm, node.grip):
-        if not c.wait_for_server(timeout_sec=5): sys.exit('액션 서버 없음: bringup 확인')
+        if not c.wait_for_server(timeout_sec=15):
+            # 서버 대기 실패도 aborted로 기록(분모 포함). try 블록 밖이라 여기서 직접 기록
+            meta.update(result='aborted', reason='액션 서버 없음(15초)', fail_step='wait_server',
+                        end=datetime.datetime.now().isoformat(timespec='seconds'))
+            with open(meta_path, 'a') as f:
+                f.write(json.dumps(meta, ensure_ascii=False) + '\n')
+            rclpy.shutdown(); sys.exit('액션 서버 없음: bringup 확인 (aborted 기록함)')
 
     s = 1.0 / a.speed
     step = {'now': 'init'}
