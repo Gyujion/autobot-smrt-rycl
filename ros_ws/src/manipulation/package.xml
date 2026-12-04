@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>recycling_manipulation</name>
+  <version>0.1.0</version>
+  <description>vla_node: SmolVLA /manipulation/pick (worker process in the lerobot venv)</description>
+  <maintainer email="noreply@example.com">autobot</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>trajectory_msgs</exec_depend>
+  <exec_depend>recycling_interfaces</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
