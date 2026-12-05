@@ -55,14 +55,19 @@ class Worker:
         self.ready = self.read(300.0)
 
     def read(self, timeout):
-        box = []
-        t = threading.Thread(target=lambda: box.append(self.proc.stdout.readline()), daemon=True)
-        t.start()
-        t.join(timeout)
-        try:
-            return json.loads(box[0]) if box and box[0] else None
-        except json.JSONDecodeError:
-            return None
+        # 라이브러리가 stdout에 찍는 로그 줄(정책 로드 중 lerobot·transformers 경고 등)은 건너뛰고 JSON 줄만 응답으로 봄
+        end = time.monotonic() + timeout
+        while True:
+            box = []
+            t = threading.Thread(target=lambda: box.append(self.proc.stdout.readline()), daemon=True)
+            t.start()
+            t.join(max(0.0, end - time.monotonic()))
+            if not box or not box[0]:
+                return None
+            try:
+                return json.loads(box[0])
+            except json.JSONDecodeError:
+                continue
 
     def ask(self, request, timeout=5.0):
         with self.lock:
