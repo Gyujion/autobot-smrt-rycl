@@ -63,17 +63,43 @@ def sample(rng, arm, face, axis_x, phi_bin=(-30, 30)):
 FSM_X, FSM_Y = (0.20, 0.24), (-0.03, 0.03)
 
 
-def sample_fsm(rng, arm):
-    """smooth용 한 배치: 서 있는 종이팩, FSM 정지 자리 + yaw 무작위. → (c, R, 정보)"""
-    rejected = 0
-    for _ in range(200):
-        c = np.array([rng.uniform(*FSM_X), rng.uniform(*FSM_Y), FACES['z'][1] + 0.001])
+# --wide: 서 있는 종이팩 집기 가용 범위 전부(joint1 축에서 반지름 0.20~0.35 m, 정면 ±40°) 중 ready 자세 손목 카메라에
+# 종이팩이 통째로 보이는 곳. 좁은 FSM 자리만 쓰면 정책이 영상을 안 보고 가운데로 가는 동작만 외움(12-05 실물: 종이팩이 없어도 같은 동작)
+WIDE_R, WIDE_PHI = (0.20, 0.35), 40.0
+CAM_F, CAM_W, CAM_H, CAM_MARGIN = 615.0, 640, 480, 10   # D435 컬러 640x480(sim/exts/waffle.sensors)
+
+
+def in_view(arm, c):
+    """ready 자세 손목 카메라 화면 안에 종이팩 상자 꼭짓점 8개가 모두 들어오는지"""
+    M = arm.fk(T.READY, 'camera_color_optical_frame'); R, p = M[:3, :3], M[:3, 3]
+    for d in [np.array([dx, dy, dz]) for dx in (-.024, .024) for dy in (-.024, .024) for dz in (-c[2], T.CARTON[2] - c[2])]:
+        q = R.T @ (c + d - p)
+        if q[2] <= 0:
+            return False
+        u, v = CAM_W / 2 + CAM_F * q[0] / q[2], CAM_H / 2 + CAM_F * q[1] / q[2]
+        if not (CAM_MARGIN <= u < CAM_W - CAM_MARGIN and CAM_MARGIN <= v < CAM_H - CAM_MARGIN):
+            return False
+    return True
+
+
+def sample_fsm(rng, arm, wide=False):
+    """smooth용 한 배치: 서 있는 종이팩 + yaw 전 범위 무작위. wide 면 가용 범위 전부(카메라에 보이는 곳). → (c, R, 정보)"""
+    rejected, axis_x = 0, arm.fk([0, 0, 0, 0], 'link2')[0, 3]
+    for _ in range(400):
+        if wide:   # 면적에 고르게: 반지름은 제곱근으로 뽑음
+            r = np.sqrt(rng.uniform(WIDE_R[0] ** 2, WIDE_R[1] ** 2)); phi = np.radians(rng.uniform(-WIDE_PHI, WIDE_PHI))
+            c = np.array([axis_x + r * np.cos(phi), r * np.sin(phi), FACES['z'][1] + 0.001])
+            if c[0] < 0.11 or not in_view(arm, c):   # 차체 앞면 x 0.069: 종이팩 반경 3 cm + 1 cm 떨어뜨림
+                continue
+        else:
+            c = np.array([rng.uniform(*FSM_X), rng.uniform(*FSM_Y), FACES['z'][1] + 0.001])
         yaw = rng.uniform(-np.pi, np.pi); R = Rz(yaw)
         ok, why = T.smooth(arm, c, R, np.random.default_rng(rng.integers(1 << 31)), tries=10)
         if ok:
-            return c, R, dict(face='z', pose='upright', yaw_deg=round(float(np.degrees(yaw)), 1), yaw_rejected=rejected)
+            return c, R, dict(face='z', pose='upright', yaw_deg=round(float(np.degrees(yaw)), 1), yaw_rejected=rejected,
+                              phi_deg=round(float(np.degrees(np.arctan2(c[1], c[0] - axis_x))), 1))
         rejected += 1
-    raise RuntimeError(f'FSM 자리에서 집을 수 있는 배치를 못 찾음({why})')
+    raise RuntimeError(f'집을 수 있는 배치를 못 찾음({why})')
 
 
 BINS = [(-30 + 10 * i, -20 + 10 * i) for i in range(6)]          # 각도 6구간
@@ -154,6 +180,7 @@ def main():
     ap.add_argument('--per-pose', type=int, default=3, help='배치당 녹화 회차')
     ap.add_argument('--face', choices=list(FACES), help='이 자세만(z = 서 있음). 없으면 5개 고르게')
     ap.add_argument('--seed', type=int, default=0)
+    ap.add_argument('--wide', action='store_true', help='smooth: FSM 자리 대신 가용 범위 전부(카메라에 보이는 곳)')
     ap.add_argument('--style', choices=['scripted', 'smooth'], default='scripted', help='sim_teacher 시범 방식(smooth는 --face z)')
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/demos_sim'))
     ap.add_argument('--urdf', default=os.path.join(SIM, 'model/waffle.urdf'))
@@ -169,7 +196,7 @@ def main():
     logdir = os.path.join(a.out, 'collect_logs', time.strftime('%m%d_%H%M%S')); os.makedirs(logdir, exist_ok=True)
     for k, (face, phi_bin) in enumerate(plan_k):
         try:
-            c, R, info = sample_fsm(rng, arm) if a.style == 'smooth' else sample(rng, arm, face, axis_x, phi_bin)
+            c, R, info = sample_fsm(rng, arm, a.wide) if a.style == 'smooth' else sample(rng, arm, face, axis_x, phi_bin)
         except RuntimeError as e:                    # 이 구간에서 못 잡는 자세: 건너뜀
             print(f'[{k}] 건너뜀: {e}', flush=True); continue
         print(f'[{k}] {info} base ({c[0]:.3f}, {c[1]:+.3f}, {c[2]:.4f})', flush=True)
