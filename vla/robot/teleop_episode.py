@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""teleop_episode.py : 실물 SO-101 리더 teleop으로 SmolVLA 시범을 회차 단위로 녹화한다. 출력은 demo_pick 과 같은
+<out>/meta.jsonl + <out>/<episode>/ (bag) 이라 bag2lerobot.py 가 시뮬 시범과 함께 변환한다(--demos 시뮬 teleop).
+
+시작 조건을 미션 실행과 같게 맞춘다: 팔 SRDF ready, 그리퍼 열림(0.0229), 종이팩은 base 앞 x 0.20~0.24 m.
+그래서 리더 → teleop.py 사이에 문(gate)을 둔다. teleop.py 는 /leader_gated/joint_states 를 듣게 띄우고,
+이 스크립트가 /leader/joint_states 를 회차 중에만 넘긴다. 문을 닫으면 teleop.py 는 0.5 s 뒤 연결을 끊고(leader lost),
+그동안 이 스크립트가 팔을 ready 로 옮기고 그리퍼를 연다.
+
+한 회차:
+  Enter  → 문 닫힘, 팔 ready·그리퍼 열기 (팔을 먼저 리더로 종이팩 위쪽 빈 곳에 두면 안전)
+         → 종이팩을 표시한 자리에 놓음 → Enter → 문 열림, 녹화 시작
+         → 리더를 ready 모양에 맞추면 teleop 연결(engaged) = 에피소드 시작(/autobot/episode)
+         → 잡고 들어 1~2 s 유지 → s(성공) 또는 f(실패) + Enter = 녹화 끝
+         → 리더로 종이팩을 내려놓음 → 다음 회차 Enter. q + Enter = 끝
+에피소드 길이는 vla_node 가 실행하는 100 step(6.7 s) 안이 좋다. 넘으면 meta 에 long=true 로 남긴다.
+
+터미널 (모두 로봇과 같은 ROS_DOMAIN_ID, 같은 Fast DDS profile):
+  1) Pi : bringup (팀이 띄움)
+  2) PC : teleop/.venv/bin/python teleop/scripts/leader_real.py
+  3) PC : python3 teleop/scripts/teleop.py --max-vel 0.5 --ros-args -r leader/joint_states:=leader_gated/joint_states
+  4) PC : python3 vla/robot/teleop_episode.py --pose upright --out ~/autobot_data/teleop_carton
+"""
+import argparse, datetime, json, os, signal, subprocess, sys, threading, time, xml.etree.ElementTree as ET
+import numpy as np
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, DurabilityPolicy
+from builtin_interfaces.msg import Duration
+from control_msgs.action import FollowJointTrajectory
+from sensor_msgs.msg import JointState
+from std_msgs.msg import String
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.join(HERE, '..', '..')
+sys.path.insert(0, os.path.join(REPO, 'teleop', 'scripts'))
+import mapping   # noqa: E402  관절 이름, 충돌 금지 영역(is_safe)
+
+ARM, GRIP = mapping.ARM, mapping.ARM_GRIPPER
+READY = [float(ET.parse(os.path.join(REPO, 'model', 'waffle.srdf')).find(
+    f"group_state[@name='ready']/joint[@name='{j}']").get('value')) for j in ARM]
+GRIP_OPEN = 0.0229
+VLA_S = 100 / 15     # vla_node 한 번 실행 길이
+TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info', '/joint_states', '/tf',
+          '/tf_static', '/autobot/episode', '/leader/joint_states', '/arm_controller/joint_trajectory',
+          '/gripper_controller/joint_trajectory']   # depth·raw 영상은 빼: Pi Wi-Fi 로 받으면 /joint_states 가 밀림
+
+
+class Gate(Node):
+    def __init__(self):
+        super().__init__('teleop_episode')
+        self.open, self.joints, self.engaged_t = False, {}, None
+        self.fwd = self.create_publisher(JointState, '/leader_gated/joint_states', 10)
+        self.create_subscription(JointState, '/leader/joint_states', lambda m: self.open and self.fwd.publish(m), 10)
+        self.create_subscription(JointState, '/joint_states', lambda m: self.joints.update(zip(m.name, m.position)), 10)
+        self.create_subscription(JointTrajectory, '/arm_controller/joint_trajectory', self.on_cmd, 10)
+        self.pub_ep = self.create_publisher(String, '/autobot/episode',
+                                            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.arm = ActionClient(self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
+        self.grip = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
+        self.meta = None
+
+    def on_cmd(self, _):   # teleop.py 는 연결(engaged)된 동안에만 명령을 보냄 → 문을 연 뒤 첫 명령 = 시작
+        if self.open and self.engaged_t is None and self.meta is not None:
+            self.engaged_t = time.monotonic()
+            self.pub_ep.publish(String(data=json.dumps(self.meta, ensure_ascii=False)))
+            print('  engaged: 에피소드 시작. 잡고 들어 유지한 뒤 s 또는 f + Enter', flush=True)
+
+    def q(self):
+        return [self.joints.get(j) for j in ARM]
+
+    def move(self, client, names, pos, sec):
+        g = FollowJointTrajectory.Goal()
+        g.trajectory.joint_names = names
+        g.trajectory.points = [JointTrajectoryPoint(positions=pos, time_from_start=Duration(sec=int(sec), nanosec=int(sec % 1 * 1e9)))]
+        h = client.send_goal_async(g)
+        while not h.done(): time.sleep(0.02)
+        if not h.result().accepted:
+            return False
+        r = h.result().get_result_async()
+        while not r.done(): time.sleep(0.02)
+        return r.result().result.error_code == 0
+
+
+def path_safe(a, b, n=20):
+    """관절 공간 직선 a→b 위 자세가 모두 충돌 금지 영역 밖인지(teleop.py 와 같은 검사)"""
+    return all(mapping.is_safe(np.asarray(a) + s * (np.asarray(b) - np.asarray(a))) for s in np.linspace(0, 1, n))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--out', default='~/autobot_data/teleop_carton')
+    ap.add_argument('--item', default='carton', help='명령문 "pick up the {item}" (vla_node 와 같은 이름)')
+    ap.add_argument('--pose', choices=['upright', 'lying'], default='upright')
+    ap.add_argument('--cond', default='normal', help='조명·배경 등 조건 메모')
+    a = ap.parse_args()
+    out = os.path.expanduser(a.out); os.makedirs(out, exist_ok=True)
+    meta_path = os.path.join(out, 'meta.jsonl')
+
+    rclpy.init(); node = Gate()
+    ex = MultiThreadedExecutor(); ex.add_node(node)
+    threading.Thread(target=ex.spin, daemon=True).start()
+    for c in (node.arm, node.grip):
+        if not c.wait_for_server(timeout_sec=10):
+            sys.exit('arm/gripper action 서버 없음: bringup·ROS_DOMAIN_ID 확인')
+    print(f'ready {READY}, 그리퍼 열림 {GRIP_OPEN}. 출력 {out}')
+
+    while True:
+        if input('\n[Enter] 팔 ready 로 (q = 끝) ').strip() == 'q':
+            break
+        node.open = False; time.sleep(0.8)                   # teleop.py 가 leader lost 로 연결을 끊을 때까지
+        q = node.q()
+        if None in q:
+            print('/joint_states 없음'); continue
+        if not path_safe(q, READY):
+            print('지금 자세에서 ready 로 곧게 가면 차체·카메라에 닿음: 리더로 팔을 위쪽으로 옮긴 뒤 다시'); node.open = True; continue
+        if not (node.move(node.arm, ARM, READY, 3.0) and node.move(node.grip, [GRIP], [GRIP_OPEN], 1.0)):
+            print('ready·그리퍼 이동 실패'); continue
+        if input('종이팩을 표시한 자리에 놓고 [Enter] (r = 다시) ').strip() == 'r':
+            continue
+
+        n = sum(1 for _ in open(meta_path)) if os.path.exists(meta_path) else 0
+        ep = f"{datetime.date.today():%m%d}_{a.item}_{a.pose}_{a.cond}_teleop_{n:03d}"
+        bag_dir = os.path.join(out, ep)
+        if os.path.exists(bag_dir):
+            sys.exit(f'{bag_dir} 가 이미 있음(meta 기록 없는 회차): 옮기거나 지우고 다시')
+        meta = dict(episode=ep, mode='train', source='teleop', item=a.item, pose=a.pose, cond=a.cond, pos=0,
+                    task=f'pick up the {a.item}', cmd_ready=READY, grip_open=GRIP_OPEN, bag=bag_dir,
+                    start=datetime.datetime.now().isoformat(timespec='seconds'))
+        log = open(bag_dir + '.bag.log', 'w')
+        bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir, '--topics', *TOPICS],
+                               stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        t0 = time.time()
+        while time.time() - t0 < 10 and bag.poll() is None and 'All requested topics are subscribed' not in open(log.name).read():
+            time.sleep(0.1)
+        if bag.poll() is not None:
+            sys.exit(f'녹화기 종료, 로그 {log.name}')
+        node.meta, node.engaged_t = meta, None
+        node.open = True
+        print('녹화 중: 리더를 ready 모양에 맞추면 연결됨')
+        ans = ''
+        while ans not in ('s', 'f'):
+            ans = input('s = 성공, f = 실패 + Enter ').strip()
+        dur = None if node.engaged_t is None else round(time.monotonic() - node.engaged_t, 2)
+        os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=30)
+        meta.update(result='success' if ans == 's' and dur else 'fail', duration_s=dur, long=bool(dur and dur > VLA_S),
+                    end=datetime.datetime.now().isoformat(timespec='seconds'))
+        if dur is None:
+            meta['note'] = 'teleop 연결 전에 끝남'
+        node.meta = None
+        with open(meta_path, 'a') as f:
+            f.write(json.dumps(meta, ensure_ascii=False) + '\n')
+        print(f"  {ep}: {meta['result']}, {dur} s" + ('  (6.7 s 넘음: vla_node 가 끝까지 못 따라 함)' if meta['long'] else ''))
+        print('리더로 종이팩을 내려놓은 뒤 다음 회차')
+    node.open = True
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
