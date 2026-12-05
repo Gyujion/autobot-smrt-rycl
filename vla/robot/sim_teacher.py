@@ -178,7 +178,7 @@ def smooth(arm, c, R, rng, tries=40):
     """서 있는 종이팩용 '사람처럼' 시범(--style smooth): ready → (종이팩 뒤쪽 위 경유점) → grasp를 멈추지 않는 3차 스플라인
     하나로 잇고(joint1 회전과 하강이 함께), 쥔 뒤 짧게 멈췄다가 손끝을 수직으로 든다. 매번 무작위로:
     시작 자세(joint1 ±0.1, joint2 ±0.05 rad), pitch 33~41°, 쥐는 높이(윗면 25~40 mm 아래), 경유점(뒤 20~50 mm, 위 50~100 mm),
-    접근 2.2~3.2 s, 멈춤 0.2~0.4 s, 들기 80~120 mm(먼 위치는 손목을 세워, 최소 70 mm)·1.0~1.6 s.
+    접근 2.2~3.2 s(1.2 rad/s 넘으면 늘림, 최대 3.6 s), 멈춤 0.2~0.4 s, 들기 80~120 mm(먼 위치는 손목을 세워, 최소 70 mm)·1.0~1.6 s.
     vla_node는 100 step(15 Hz, 6.7 s)만 실행하므로 닫기(약 0.5~1 s)까지 합쳐 6 s 안에 들기를 끝냄. 경로 전체를 손·종이팩·바닥 충돌로 검사하고 통과한 것만 돌려줌.
     → (궤적 dict, q_grasp, q_lift, info) 또는 (None, 사유)"""
     from scipy.interpolate import CubicSpline
@@ -202,10 +202,15 @@ def smooth(arm, c, R, rng, tries=40):
             continue
         q_0 = np.array(READY) + [rng.uniform(-0.1, 0.1), rng.uniform(-0.05, 0.05), 0, 0]
         t1, t2 = rng.uniform(1.3, 1.9), rng.uniform(0.9, 1.3)
-        sp = CubicSpline([0, t1, t1 + t2], np.vstack([q_0, q_p, q_g]), bc_type='clamped')
-        ts = np.linspace(0, t1 + t2, int(round((t1 + t2) / 0.04)) + 1)[1:]   # 끝 시각을 정확히 포함
-        Q, QD = sp(ts), sp(ts, 1); QD[-1] = 0                                # 컨트롤러는 끝 속도 0이 아니면 거부
-        if np.abs(QD).max() > 1.2:               # 1/15 s에 0.08 rad 이하(어댑터 1스텝 0.1 rad 안)
+        for _ in range(2):                       # 빠르면 1.2 rad/s에 맞게 늘림(1/15 s에 0.08 rad, 어댑터 1스텝 0.1 rad 안)
+            sp = CubicSpline([0, t1, t1 + t2], np.vstack([q_0, q_p, q_g]), bc_type='clamped')
+            ts = np.linspace(0, t1 + t2, int(round((t1 + t2) / 0.04)) + 1)[1:]   # 끝 시각을 정확히 포함
+            Q, QD = sp(ts), sp(ts, 1); QD[-1] = 0                                # 컨트롤러는 끝 속도 0이 아니면 거부
+            k = np.abs(QD).max() / 1.2
+            if k <= 1:
+                break
+            t1, t2 = t1 * k * 1.02, t2 * k * 1.02
+        if k > 1 or t1 + t2 > 3.6:               # vla_node 6.7 s 안에 닫기·들기까지 끝나야 함
             why = '접근이 너무 빠름'; continue
         lims = np.array([LIM[j] for j in ARM])
         if (Q < lims[:, 0]).any() or (Q > lims[:, 1]).any():
