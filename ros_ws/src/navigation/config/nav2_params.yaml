@@ -393,7 +393,7 @@ planner_server:
       max_on_approach_iterations: 1000
       max_planning_time: 1.0
       cost_travel_multiplier: 2.0
-      use_final_approach_orientation: true
+      use_final_approach_orientation: false  # true: the path ends facing its approach and Nav2 succeeds ignoring the goal yaw (Isaac 2026-12-04: bin staging reached at -130 deg, DOCK failed)
       smoother:
         max_iterations: 1000
         w_smooth: 0.3
