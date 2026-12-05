@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """demo_pick.py : waypoint 자동 시범 1회 = 에피소드 1개 (+ 선택: ros2 bag 녹화)
 자세는 jog_arm.py로 저장한 ~/autobot_poses.yaml 사용
-필요 자세: ready, p<N>_pre_grasp, p<N>_grasp, p<N>_lift   (N = 위치 번호)
+필요 자세: ready, p<N>_grasp, p<N>_lift (+ 선택: p<N>_pre_grasp, 없으면 ready에서 바로 grasp)   (N = 위치 번호)
+시뮬 자동 교사(sim_teacher.py): --sim --moveit --auto 로 이 파일을 회차마다 실행
 순서: 열기 → ready → pre_grasp → grasp → 닫기 → lift → 2초 유지 [녹화 끝] → 내려놓기 → 열기 → ready
 예)  동작만:  python3 ~/demo_pick.py --pos 1 --item can --dry
      녹화  :  python3 ~/demo_pick.py --pos 1 --item can --pose upright --cond normal --record
@@ -13,6 +14,8 @@ from rclpy.node import Node
 from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.qos import QoSProfile, DurabilityPolicy
+from rclpy.parameter import Parameter
+from rclpy.duration import Duration as RDuration
 from std_msgs.msg import String
 from sensor_msgs.msg import JointState
 from control_msgs.action import FollowJointTrajectory
@@ -32,8 +35,8 @@ DEFAULT_TOPICS = ['/camera/color/image_raw/compressed', '/camera/color/camera_in
                   '/camera/aligned_depth_to_color/image_raw/compressedDepth',
                   '/camera/aligned_depth_to_color/camera_info',
                   '/joint_states', '/tf', '/tf_static', '/autobot/cmd', '/autobot/episode']
-POSE_FILE = os.path.expanduser('~/autobot_poses.yaml')
-OUT = os.path.expanduser('~/demos')
+POSE_FILE = '~/autobot_poses.yaml'
+OUT = '~/demos'
 
 
 def dur(sec):
@@ -41,13 +44,18 @@ def dur(sec):
 
 
 class Demo(Node):
-    def __init__(self):
-        super().__init__('demo_pick')
+    def __init__(self, sim=False, moveit=0.0):
+        # sim: Isaac /clock 기준으로 대기·시간 계산(실시간보다 느려도 동작 시간이 실물과 같게)
+        super().__init__('demo_pick', parameter_overrides=[Parameter('use_sim_time', value=sim)])
         self.meas = {}
         self.warn = []
         self.create_subscription(JointState, '/joint_states', self.cb, 10)
         self.arm = ActionClient(self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
         self.grip = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
+        self.moveit = moveit                     # > 0: 팔은 MoveIt(Pilz PTP)으로, 값 = 속도·가속도 배율
+        if moveit:
+            from moveit_msgs.action import MoveGroup
+            self.mg = ActionClient(self, MoveGroup, '/move_action')
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         # TRANSIENT_LOCAL: 녹화기 연결이 늦어도 보낸 명령이 bag에 빠지지 않게(12/3 023 회차 4개 중 3개만 기록)
         self.pub_cmd = self.create_publisher(JointState, '/autobot/cmd',
@@ -58,11 +66,46 @@ class Demo(Node):
         for n, p in zip(m.name, m.position):
             self.meas[n] = p
 
+    def now(self):
+        return self.get_clock().now().nanoseconds / 1e9
+
+    def wait(self, sec):
+        self.get_clock().sleep_for(RDuration(seconds=sec))
+
+    def plan_exec(self, names, pos):
+        """MoveIt move_group에 관절 목표를 보내 계획(Pilz PTP: 매번 같은 궤적)·실행. 충돌하는 목표는 계획 단계에서 거부"""
+        from moveit_msgs.action import MoveGroup
+        from moveit_msgs.msg import Constraints, JointConstraint
+        g = MoveGroup.Goal(); r = g.request
+        r.group_name, r.pipeline_id, r.planner_id = 'arm', 'pilz_industrial_motion_planner', 'PTP'
+        r.max_velocity_scaling_factor = r.max_acceleration_scaling_factor = self.moveit
+        r.allowed_planning_time, r.num_planning_attempts = 5.0, 1
+        r.start_state.is_diff = True
+        r.goal_constraints = [Constraints(joint_constraints=[
+            JointConstraint(joint_name=n, position=float(p), tolerance_above=1e-3, tolerance_below=1e-3, weight=1.0)
+            for n, p in zip(names, pos)])]
+        g.planning_options.plan_only = False
+        f = self.mg.send_goal_async(g)
+        deadline = self.now() + 30
+        while not f.done():
+            if self.now() > deadline: raise RuntimeError('MoveIt 응답 없음')
+            time.sleep(0.01)
+        gh = f.result()
+        if not gh.accepted: raise RuntimeError('goal 거부됨(move_group)')
+        rf = gh.get_result_async()
+        while not rf.done():
+            if self.now() > deadline: raise RuntimeError('MoveIt 시간 초과')
+            time.sleep(0.01)
+        code = rf.result().result.error_code.val
+        if code != 1:                             # 1 = SUCCESS. 계획 실패·충돌은 회차 중단(aborted)
+            raise RuntimeError(f'MoveIt 실패 error_code={code}')
+        return 0
+
     def snap(self):
         """현재 측정값(팔 4 + 그리퍼). 실패 분석용"""
         return {k: round(self.meas[k], 4) for k in ARM + [GRIP] if k in self.meas}
 
-    def go(self, names, pos, sec, client, wait=True):
+    def go(self, names, pos, sec, client, wait=True, settle=False):
         """wait=False: goal 전송 후 sec초만 기다리고 결과는 기다리지 않음(그리퍼 닫기용:
         물체에 막혀 목표까지 못 가도 시간 초과로 중단되지 않게)"""
         for n, p in zip(names, pos):            # 범위 검사: 밖이면 전송 안 함
@@ -72,23 +115,36 @@ class Demo(Node):
         js = JointState(); js.header.stamp = self.get_clock().now().to_msg()
         js.name = list(names); js.position = [float(p) for p in pos]
         self.pub_cmd.publish(js)                 # 보낸 명령을 bag에 남김
+        if self.moveit and client is self.arm:
+            return self.plan_exec(names, pos)
         g = FollowJointTrajectory.Goal()
         g.trajectory.joint_names = list(names)
         pt = JointTrajectoryPoint(); pt.positions = [float(p) for p in pos]; pt.time_from_start = dur(sec)
         g.trajectory.points = [pt]
         f = client.send_goal_async(g)
-        deadline = time.time() + sec + 5
+        deadline = self.now() + sec + 5
         while not f.done():
-            if time.time() > deadline: raise RuntimeError('goal 응답 없음')
+            if self.now() > deadline: raise RuntimeError('goal 응답 없음')
             time.sleep(0.01)
         gh = f.result()
         if not gh.accepted: raise RuntimeError('goal 거부됨(컨트롤러)')
         if not wait:
-            time.sleep(sec)
+            if not settle:
+                self.wait(sec)
+                return None
+            # settle: 그리퍼가 멈추면(물체에 닿거나 목표 도달) sec 전이라도 바로 다음 동작으로. 사람이 쥐자마자 드는 것처럼
+            end, last = self.now() + sec, None
+            self.wait(0.2)
+            while self.now() < end:
+                g = self.meas.get(GRIP)
+                if last is not None and g is not None and abs(g - last) < 2e-4:   # 50 ms에 0.2 mm 미만 = 멈춤
+                    break
+                last = g
+                self.wait(0.05)
             return None
         rf = gh.get_result_async()
         while not rf.done():
-            if time.time() > deadline: raise RuntimeError('goal 시간 초과')
+            if self.now() > deadline: raise RuntimeError('goal 시간 초과')
             time.sleep(0.01)
         r = rf.result().result
         if r.error_code != 0:                     # 중단하지 않고 경고만(meta에 남김)
@@ -117,14 +173,25 @@ def main():
     ap.add_argument('--t-grasp', type=float, default=2.5,
                     help='pre_grasp→grasp 내려가는 시간(초, speed 적용 전). 12/3 이전 1.5')
     ap.add_argument('--topics', nargs='+', default=DEFAULT_TOPICS)
+    ap.add_argument('--pose-file', default=POSE_FILE, help='자세 파일(시뮬·실물 분리용)')
+    ap.add_argument('--out', default=OUT, help='bag·meta.jsonl 저장 폴더')
+    ap.add_argument('--sim', action='store_true', help='Isaac Sim: use_sim_time + bag --use-sim-time')
+    ap.add_argument('--moveit', type=float, default=0.0, metavar='SCALE',
+                    help='팔을 MoveIt Pilz PTP로 이동(속도·가속도 배율, 예 0.3). 0 = 기존 직접 명령')
+    ap.add_argument('--smooth', action='store_true',
+                    help='닫기 1초를 다 기다리지 않고 그리퍼가 멈추는 즉시 lift(쥐자마자 드는 사람 손처럼)')
+    ap.add_argument('--auto', action='store_true', help='결과를 묻지 않고 grip_judge로 기록(held=success, 그 외 fail)')
     a = ap.parse_args()
+    if a.sim:  # 시뮬은 URDF 상한까지 열 수 있음(0.0229 = 예전 0.0262 열림 명령, 패드 간격 58.8 mm). 실물 한계는 그대로 0.019
+        LIM[GRIP] = (-0.0063, 0.0229)
+    pose_file, out = os.path.expanduser(a.pose_file), os.path.expanduser(a.out)
     if a.record and a.dry:
         sys.exit('--record 와 --dry 는 같이 쓸 수 없음')
 
-    poses = yaml.safe_load(open(POSE_FILE))
-    need = ['ready', f'p{a.pos}_pre_grasp', f'p{a.pos}_grasp', f'p{a.pos}_lift']
+    poses = yaml.safe_load(open(pose_file))
+    need = ['ready', f'p{a.pos}_grasp', f'p{a.pos}_lift']
     miss = [n for n in need if n not in poses]
-    if miss: sys.exit(f'{POSE_FILE}에 자세 없음: {miss}')
+    if miss: sys.exit(f'{pose_file}에 자세 없음: {miss}')
 
     def P(name, jit=0.0):
         p = poses[name]; v = [p[j] for j in ARM]
@@ -132,26 +199,30 @@ def main():
             v[0] += random.uniform(-jit, jit); v[1] += random.uniform(-jit, jit)
         return v
 
-    os.makedirs(OUT, exist_ok=True)
-    meta_path = os.path.join(OUT, 'meta.jsonl')
+    os.makedirs(out, exist_ok=True)
+    meta_path = os.path.join(out, 'meta.jsonl')
     n = sum(1 for _ in open(meta_path)) if os.path.exists(meta_path) else 0
     ep_id = f"{datetime.date.today():%m%d}_{a.item}_{a.pose}_{a.cond}_p{a.pos}_{n:03d}"
     meta = dict(episode=ep_id, mode=a.mode, item=a.item, pose=a.pose, cond=a.cond, pos=a.pos,
-                task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record,
+                task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record, sim=a.sim, moveit=a.moveit, smooth=a.smooth,
                 t_grasp=a.t_grasp, grip_open=a.grip_open, grip_close=a.grip_close,
                 start=datetime.datetime.now().isoformat(timespec='seconds'))
 
-    rclpy.init(); node = Demo()
+    rclpy.init(); node = Demo(a.sim, a.moveit)
     ex = MultiThreadedExecutor(); ex.add_node(node)
     threading.Thread(target=ex.spin, daemon=True).start()
-    for c in (node.arm, node.grip):
+    t0 = time.time()                                         # sim: 첫 /clock 전 now()=0 → deadline 계산이 틀어짐
+    while a.sim and node.now() == 0:
+        if time.time() - t0 > 10: sys.exit('/clock 없음: Isaac Play·run_virtual 확인')
+        time.sleep(0.1)
+    for c in (node.arm, node.grip) + ((node.mg,) if a.moveit else ()):
         if not c.wait_for_server(timeout_sec=15):
             # 서버 대기 실패도 aborted로 기록(분모 포함). try 블록 밖이라 여기서 직접 기록
             meta.update(result='aborted', reason='액션 서버 없음(15초)', fail_step='wait_server',
                         end=datetime.datetime.now().isoformat(timespec='seconds'))
             with open(meta_path, 'a') as f:
                 f.write(json.dumps(meta, ensure_ascii=False) + '\n')
-            rclpy.shutdown(); sys.exit('액션 서버 없음: bringup 확인 (aborted 기록함)')
+            rclpy.shutdown(); sys.exit('액션 서버 없음: bringup·move_group 확인 (aborted 기록함)')
 
     s = 1.0 / a.speed
     step = {'now': 'init'}
@@ -161,9 +232,9 @@ def main():
         print(f'[{name}]', ' '.join(f'{x:+.3f}' for x in v))
         return node.go(ARM, v, t * s, node.arm)
 
-    def grip(x, t=1.0, name='grip', wait=True):
+    def grip(x, t=1.0, name='grip', wait=True, settle=False):
         step['now'] = name
-        return node.go([GRIP], [x], t * s, node.grip, wait=wait)
+        return node.go([GRIP], [x], t * s, node.grip, wait=wait, settle=settle)
 
     bag = None
     try:
@@ -172,11 +243,12 @@ def main():
         v_ready = P('ready', a.jitter); meta['cmd_ready'] = [round(x, 4) for x in v_ready]
         arm(v_ready, 2.0, 'ready')
         if a.record:
-            bag_dir = os.path.join(OUT, ep_id)
+            bag_dir = os.path.join(out, ep_id)
             # Jazzy: 토픽은 위치 인자가 아니라 --topics 로 넘겨야 함(12/3 녹화 실패 원인)
             # 녹화기 로그는 ~/demos/<ep>.bag.log 에 남김(오류가 숨지 않게)
-            bag_log = open(os.path.join(OUT, f'{ep_id}.bag.log'), 'w')
-            bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir, '--topics'] + a.topics,
+            bag_log = open(os.path.join(out, f'{ep_id}.bag.log'), 'w')
+            bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir]
+                                   + (['--use-sim-time'] if a.sim else []) + ['--topics'] + a.topics,
                                    stdout=bag_log, stderr=subprocess.STDOUT, preexec_fn=os.setsid,
                                    env=dict(os.environ, RCUTILS_LOGGING_BUFFERED_STREAM='0'))   # 로그 즉시 기록(구독 확인용)
             meta['bag'] = bag_dir
@@ -204,23 +276,25 @@ def main():
             meta['bag_wait_s'] = round(time.time() - t0, 2)
             time.sleep(0.3)
         node.pub_ep.publish(String(data=json.dumps(meta, ensure_ascii=False)))
-        t_start = time.time()
-        v_pre = P(f'p{a.pos}_pre_grasp', a.jitter); meta['cmd_pre'] = [round(x, 4) for x in v_pre]
-        arm(v_pre, 2.0, 'pre_grasp')
+        t_start = node.now()
+        if f'p{a.pos}_pre_grasp' in poses:
+            v_pre = P(f'p{a.pos}_pre_grasp', a.jitter); meta['cmd_pre'] = [round(x, 4) for x in v_pre]
+            arm(v_pre, 2.0, 'pre_grasp')
         arm(P(f'p{a.pos}_grasp'), a.t_grasp, 'grasp')
         meta['meas_grasp'] = node.snap()                     # 내려간 뒤 실제 위치(처짐·접촉 확인)
-        grip(a.grip_close, 1.0, name='close', wait=False)    # 물체에 막혀도 중단 안 함
-        time.sleep(0.3)
+        grip(a.grip_close, 1.0, name='close', wait=False, settle=a.smooth)   # 물체에 막혀도 중단 안 함
+        if not a.smooth:
+            node.wait(0.3)
         meta['grip_close_meas'] = node.snap().get(GRIP)
         arm(P(f'p{a.pos}_lift'), 2.0, 'lift')
-        time.sleep(2.0)                                      # 성공 판정 구간(2초 유지)
+        node.wait(2.0)                                       # 성공 판정 구간(2초 유지)
         step['now'] = 'hold'
         meta['grip_hold_meas'] = node.snap().get(GRIP)
         gh_ = meta['grip_hold_meas']
         meta['grip_judge'] = 'unknown' if gh_ is None else ('held' if gh_ > a.grip_close + a.held_gap else 'empty')
         print(f"[grip] 명령 {a.grip_close:+.4f} / 닫은 직후 {meta['grip_close_meas']} / 유지 끝 {gh_}"
               f"  → 위치 판정: {meta['grip_judge']}")
-        meta['duration_s'] = round(time.time() - t_start, 2)
+        meta['duration_s'] = round(node.now() - t_start, 2)
         if bag:
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15); bag = None
             meta['bag_ok'] = os.path.exists(os.path.join(bag_dir, 'metadata.yaml'))
@@ -231,7 +305,7 @@ def main():
             import termios; termios.tcflush(sys.stdin, termios.TCIFLUSH)
         except Exception:
             pass
-        ok = ''
+        ok = ('y' if meta['grip_judge'] == 'held' else 'n') if a.auto else ''
         while ok not in ('y', 'n', 'u'):
             ok = input('\n성공? (y=들어올린 채 유지 / n=실패 / u=미확인): ').strip().lower()
         meta['result'] = {'y': 'success', 'n': 'fail', 'u': 'unknown'}[ok]

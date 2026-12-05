@@ -40,7 +40,8 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
-from adapter import ADAPTER, ARM, GRIP, NAMES, GRIP_OPEN, adapt   # 어댑터 v0.2(같은 폴더 adapter.py)
+import adapter
+from adapter import ARM, GRIP, NAMES, GRIP_OPEN, adapt   # 어댑터 v0.2(같은 폴더 adapter.py)
 
 FPS = 15
 
@@ -144,7 +145,12 @@ def main():
     ap.add_argument('--seed', type=int, default=1000)
     ap.add_argument('--fixed-noise', action='store_true', help='chunk마다 같은 시드(같은 초기 노이즈). 기본은 seed+chunk')
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/vla_runs'))
+    ap.add_argument('--adapter', choices=['can', 'paper'], default='can',
+                    help='paper: 종이팩 시뮬 정책 시험용(손끝 높이 하한·그리퍼 범위를 명령문별로, adapter.PROFILES)')
     a = ap.parse_args()
+    if a.adapter == 'paper':
+        adapter.use_profile(a.task)
+    ADAPTER = adapter.ADAPTER
 
     os.makedirs(a.out, exist_ok=True)
     run_id = f"vla_{datetime.datetime.now():%m%d_%H%M%S}"
