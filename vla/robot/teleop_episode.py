@@ -45,7 +45,7 @@ READY = [float(ET.parse(os.path.join(REPO, 'model', 'waffle.srdf')).find(
 GRIP_OPEN = 0.0225   # 상한 0.0229 바로 아래: 실물 그리퍼가 0.022908로 읽혀 controller 가 한계 초과 에러를 계속 냄(12-05)
 MAX_S = 10.0         # vla_node --steps 150(15 Hz) 안에 끝나야 실행 때 따라 할 수 있음
 HELD_A = 0.1         # vla_node 성공 판정과 같음: 쥔 뒤 그리퍼 전류 ≥ 0.1 A(물체에 막혀 멈춤)
-TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info', '/joint_states', '/tf',
+TOPICS = ['/joint_states', '/tf',
           '/tf_static', '/autobot/episode', '/leader/joint_states', '/leader_gated/joint_states', '/arm_controller/joint_trajectory',
           '/gripper_controller/joint_trajectory']   # depth·raw 영상은 빼: Pi Wi-Fi 로 받으면 /joint_states 가 밀림
 
@@ -107,6 +107,7 @@ def main():
     ap.add_argument('--item', default='carton', help='명령문 "pick up the {item}" (vla_node 와 같은 이름)')
     ap.add_argument('--pose', choices=['upright', 'lying'], default='upright')
     ap.add_argument('--cond', default='normal', help='조명·배경 등 조건 메모')
+    ap.add_argument('--camera', default='/camera/wrist', help='D435 topic 앞부분. feat/integration 이전 Pi bringup 은 /camera')
     a = ap.parse_args()
     out = os.path.expanduser(a.out); os.makedirs(out, exist_ok=True)
     meta_path = os.path.join(out, 'meta.jsonl')
@@ -143,13 +144,18 @@ def main():
                     start=datetime.datetime.now().isoformat(timespec='seconds'))
         log = open(bag_dir + '.bag.log', 'w')
         # stdin 을 주지 않음: ros2 bag record 의 키보드 조작(space = 일시정지)이 터미널 입력을 가져가 input()이 EOF 로 끝남(12-05)
-        bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir, '--topics', *TOPICS],
+        color = f'{a.camera}/color/image_raw/compressed'
+        bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir, '--topics', color,
+                                f'{a.camera}/color/camera_info', *TOPICS],
                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         t0 = time.time()
         while time.time() - t0 < 10 and bag.poll() is None and 'All requested topics are subscribed' not in open(log.name).read():
             time.sleep(0.1)
         if bag.poll() is not None:
             die(f'녹화기 종료, 로그 {log.name}')
+        if f"Subscribed to topic '{color}'" not in open(log.name).read():   # 영상 없는 bag 은 학습에 못 씀(12-05 실수: 000~019 전부)
+            os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=30); shutil.rmtree(bag_dir, ignore_errors=True)
+            die(f'{color} 없음: Pi 카메라 topic 이름 확인(옛 bringup 이면 --camera /camera)')
         node.meta, node.engaged_t = meta, None
         node.open = True
         print('녹화 중: 리더를 ready 모양에 맞추면 연결됨')
