@@ -75,6 +75,12 @@ STOW = {'joint1': 0.00013, 'joint2': -98.49847 + 3, 'joint3': 70.49233 - 3, 'joi
 # Frictions: estimates, not measured on this robot yet. PhysX has no rolling resistance on a sphere collider, so the
 # ball caster drag is a small sliding friction; "min" keeps it whatever the floor is, "max" gives the tyre at least
 # the floor's grip. Wheel experiment 2026-11-26 (0.1 m/s target): converter defaults 65 %, these values 99.9 %.
+# Finger collision: the URDF's three boxes per finger (pad, root_a, root_b) replaced in sim by the finger's own visual
+# meshes, split into convex pieces by PhysX (convexDecomposition). The boxes approximated the printed finger badly (root_a
+# stuck 10 mm past the pad face; a grasped carton popped out, 2026-12-05); MoveIt keeps the URDF boxes.
+FINGER_MESHES = {'gripper_left_link': ('rmx52_gripper_left_printed.stl', 'rmx52_gripper_left_pad.stl'),
+                 'gripper_right_link': ('rmx52_gripper_right_printed.stl', 'rmx52_gripper_right_pad.stl')}
+FINGER_HULLS = 16         # max convex pieces per finger
 MATERIALS = {'caster_ball': (0.1, 0.08, 'min'), 'wheel_rubber': (0.9, 0.8, 'max')}  # static, dynamic, combine
 BINDINGS = {'Geometry/base_footprint/caster_left_collision': 'caster_ball',
             'Geometry/base_footprint/caster_right_collision': 'caster_ball',
@@ -102,9 +108,12 @@ LIDAR_TOPICS = ['/scan']
 # 8.7 m (measure/, 2026-11-30); 0.02 (the datasheet's +-20 mm) gave sigma ~10 mm at any range. 0.003 aims at ~1.5 mm
 # for the working range; RTX keeps it constant with range, so far returns are quieter than real.
 # D435 depth noise (waffle.sensors): sigma(z) = k * z^2 with k = subpixel / (fx_IR * baseline), the stereo-matching
-# error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
-# RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
-DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
+# error of the IR pair (also for the aligned depth, a reprojection of the same measurement); fx_IR = 385 px, baseline
+# 50 mm. Subpixel 0.106 px (k 0.0055 /m): the real frame-to-frame std on a flat matte plane at 0.35-1.01 m, emitter on
+# (virtual-waffle-rmx52 depth_plane.py, 2026-12-05; was 0.08, a typical RealSense value). The real grows a little faster
+# (z^2.46): the sim is 0.2 mm high at 0.35 m and 0.6 mm low at 1.0 m. Not modelled: holes (none on that plane, 99.7-100 %
+# filled; dark, glossy and edges untested) and the real's fixed ripple, 1.6-3.8 mm RMS off the plane after averaging.
+DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.106 / (385.0 * 0.05))}
 # ros:jpeg_quality: the robot's compressed colour (config/d435.yaml 60, robot.launch.py Pi camera 80), so a policy sees the
 # same JPEG artefacts in the sim.
 # frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
@@ -125,7 +134,7 @@ CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.7
                                        [('/camera/front/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
-CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
+CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.001, 10.0)
 # Image stamp -> delivery on the real cameras, longer than /joint_states, per camera prim; waffle.sensors holds each
 # frame this long, stamp kept. D435: 97 ms with the wrist D435 on the Pi bringup at 15 fps, compressed image and
 # camera_info alike, p10-p90 within 10 ms (virtual-waffle-rmx52 camera_latency.py, 2026-12-03, Wi-Fi ping 7 ms; earlier
@@ -167,6 +176,62 @@ def frame_pose(frame):
         t.SetTranslateOnly(Gf.Vec3d(*[float(v) for v in (o.get('xyz', '0 0 0') if o is not None else '0 0 0').split()]))
         m, frame = m * t, joints[frame].find('parent').get('link')
     return frame, m
+
+
+def read_stl(path):
+    """STL (ascii or binary) → (points, triangle indices), vertices merged, in metres (the URDF meshes are mm)"""
+    import struct
+    import numpy as np
+    b = path.read_bytes()
+    if b[:5] == b'solid' and b'facet' in b[:300]:
+        v = np.array([[float(x) for x in ln.split()[1:4]] for ln in b.decode(errors='ignore').splitlines()
+                      if ln.strip().startswith('vertex')])
+    else:
+        n = struct.unpack('<I', b[80:84])[0]
+        v = np.frombuffer(b[84:84 + n * 50], dtype=np.dtype([('n', '<3f4'), ('v', '<9f4'), ('a', '<u2')]))['v']
+        v = v.reshape(-1, 3).astype(float)
+    pts, idx = np.unique(np.round(v * 0.001, 7), axis=0, return_inverse=True)
+    return pts, idx.reshape(-1)
+
+
+def finger_hulls():
+    """Finger collision from the visual meshes (FINGER_MESHES): box colliders off, one guide Mesh per finger with
+    convexDecomposition. Engine-neutral part in physics.usda, the PhysX decomposition settings in physx.usda."""
+    import numpy as np
+    full = Usd.Stage.Open(str(OUT / 'waffle.usda'))
+    links = {p.GetName(): p.GetPath() for p in full.Traverse() if p.GetName() in FINGER_MESHES}
+    boxes = {name: [c.GetPath() for c in Usd.PrimRange(full.GetPrimAtPath(path)) if c.HasAPI(UsdPhysics.CollisionAPI)]
+             for name, path in links.items()}
+    st = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physics.usda'))
+    for name, path in links.items():
+        for box in boxes[name]:
+            UsdPhysics.CollisionAPI.Apply(st.OverridePrim(box)).CreateCollisionEnabledAttr(False)
+        P, I = [], []
+        for f in FINGER_MESHES[name]:
+            pts, idx = read_stl(URDF.parent / 'meshes' / 'open_manipulator_x' / f)
+            I.append(idx + sum(len(p) for p in P)); P.append(pts)
+        P, I = np.vstack(P), np.concatenate(I)
+        mesh = UsdGeom.Mesh.Define(st, path.AppendChild('finger_hull_collision'))
+        mesh.CreatePointsAttr([Gf.Vec3f(*p) for p in P])
+        mesh.CreateFaceVertexCountsAttr([3] * (len(I) // 3))
+        mesh.CreateFaceVertexIndicesAttr(I.tolist())
+        mesh.CreatePurposeAttr(UsdGeom.Tokens.guide)
+        UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+        UsdPhysics.MeshCollisionAPI.Apply(mesh.GetPrim()).CreateApproximationAttr(UsdPhysics.Tokens.convexDecomposition)
+        for p in path.GetPrefixes():  # Define() made the ancestors defs; they only add to base.usda
+            st.GetPrimAtPath(p).SetSpecifier(Sdf.SpecifierOver)
+    # The fingers never touch each other: the printed roots met at pad gap ~21 mm (joint +0.7 mm, current cap) where the
+    # real gripper closes to 15 mm (joint -6.1 mm, 2026-12-05), so the joint limit ends the close as on the robot.
+    UsdPhysics.FilteredPairsAPI.Apply(st.OverridePrim(links['gripper_left_link'])).CreateFilteredPairsRel().SetTargets(
+        [links['gripper_right_link']])
+    st.GetRootLayer().Save()
+    px = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physx.usda'))
+    for path in links.values():
+        cd = PhysxSchema.PhysxConvexDecompositionCollisionAPI.Apply(px.OverridePrim(path.AppendChild('finger_hull_collision')))
+        cd.CreateMaxConvexHullsAttr(FINGER_HULLS)
+        cd.CreateHullVertexLimitAttr(64)
+        cd.CreateShrinkWrapAttr(True)
+    px.GetRootLayer().Save()
 
 
 def write_sensors(path):
@@ -311,6 +376,7 @@ try:
         mat.attributes['inputs:metallic'].default = metallic
         mat.attributes['inputs:roughness'].default = roughness
     looks.Save()
+    finger_hulls()
     write_sensors(OUT / 'payloads' / 'sensors.usda')
     base = Sdf.Layer.FindOrOpen(str(OUT / 'payloads' / 'base.usda'))
     base.subLayerPaths.append('./sensors.usda')
