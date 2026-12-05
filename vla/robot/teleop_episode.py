@@ -42,7 +42,7 @@ import mapping   # noqa: E402  관절 이름, 충돌 금지 영역(is_safe)
 ARM, GRIP = mapping.ARM, mapping.ARM_GRIPPER
 READY = [float(ET.parse(os.path.join(REPO, 'model', 'waffle.srdf')).find(
     f"group_state[@name='ready']/joint[@name='{j}']").get('value')) for j in ARM]
-GRIP_OPEN = 0.0229
+GRIP_OPEN = 0.0225   # 상한 0.0229 바로 아래: 실물 그리퍼가 0.022908로 읽혀 controller 가 한계 초과 에러를 계속 냄(12-05)
 VLA_S = 100 / 15     # vla_node 한 번 실행 길이
 TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info', '/joint_states', '/tf',
           '/tf_static', '/autobot/episode', '/leader/joint_states', '/arm_controller/joint_trajectory',
