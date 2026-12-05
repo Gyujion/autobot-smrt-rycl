@@ -12,6 +12,9 @@ drivers", open the scene, Play. Start Isaac from a shell that sourced ROS 2 Lyri
   --shadow: digital shadow of the real robot instead (twin/README.md): no virtual OpenCR; waffle.shadow makes the
   asset follow the real /joint_states and /odom, the sensors publish under /twin. Start it in the real robot's ROS
   domain: source ~/autobot_env first.
+  --carton X Y Z QW QX QY QZ: world pose written to /World/carton in USD before Play (no teleport while playing), and
+  its live pose published on /sim/carton_pose (geometry_msgs/PoseStamped, world) for scripted demos
+  (vla/robot/sim_teacher.py).
 """
 import argparse
 import time
@@ -26,6 +29,8 @@ parser.add_argument('--fast', action='store_true',
 parser.add_argument('--shadow', action='store_true', help='follow the real robot (waffle.shadow), sensors under /twin')
 parser.add_argument('--command-delay', type=float, default=0.0, metavar='S',
                     help='servo setpoints applied this late (s): the Wi-Fi and Pi link of the real robot, ~0.025')
+parser.add_argument('--carton', type=float, nargs=7, metavar=('X', 'Y', 'Z', 'QW', 'QX', 'QY', 'QZ'),
+                    help='carton world pose before Play; its live pose goes out on /sim/carton_pose')
 args = parser.parse_args()
 scene = Path(args.scene) if args.scene.endswith('.usda') else HERE / f'{args.scene}.usda'
 if not scene.is_file():
@@ -68,6 +73,23 @@ try:
     # less for the awake robot (USD prims keep their authored poses while playing)
     from isaacsim.core.simulation_manager import SimulationManager
     SimulationManager.enable_fabric(True)
+    carton = None
+    if args.carton:
+        from pxr import Gf, UsdGeom
+        xf = UsdGeom.Xformable(omni.usd.get_context().get_stage().GetPrimAtPath('/World/carton'))
+        x, y, z, qw, qx, qy, qz = args.carton
+        for op in xf.GetOrderedXformOps():
+            if op.GetOpName() == 'xformOp:translate':
+                op.Set(Gf.Vec3d(x, y, z))
+            elif op.GetOpName() == 'xformOp:orient':
+                op.Set(Gf.Quatf(qw, qx, qy, qz))
+        import rclpy
+        import rclpy.signals
+        from geometry_msgs.msg import PoseStamped
+        if not rclpy.ok():  # Kit owns SIGINT/SIGTERM
+            rclpy.init(signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)
+        carton_node = rclpy.create_node('isaac_carton')
+        carton = {'pub': carton_node.create_publisher(PoseStamped, '/sim/carton_pose', 1), 'body': None, 'n': 0}
     timeline = omni.timeline.get_timeline_interface()
     timeline.play()
     t_wall = time.monotonic()
@@ -77,6 +99,18 @@ try:
         # the board clock (waffle.vopencr): unlike the timeline's time it does not go back on Stop -> Play
         sim_t = settings.get('/waffle/sim_time')  # the shadow has no board: the timeline's time
         sim_t, wall_t = float(sim_t if sim_t is not None else timeline.get_current_time()), time.monotonic() - t_wall
+        if carton is not None:
+            carton['n'] += 1
+            if carton['n'] % 20 == 0:  # every 0.2 s of physics, read only
+                from isaacsim.core.experimental.prims import RigidPrim
+                carton['body'] = carton['body'] or RigidPrim('/World/carton')
+                pos, quat = (a.numpy()[0] for a in carton['body'].get_world_poses())
+                msg = PoseStamped()
+                msg.header.frame_id = 'world'
+                msg.header.stamp.sec, msg.header.stamp.nanosec = int(sim_t), int(sim_t % 1 * 1e9)
+                msg.pose.position.x, msg.pose.position.y, msg.pose.position.z = map(float, pos)
+                msg.pose.orientation.w, msg.pose.orientation.x, msg.pose.orientation.y, msg.pose.orientation.z = map(float, quat)
+                carton['pub'].publish(msg)
         ahead = sim_t - wall_t
         if ahead > 0 and not args.fast:  # at most real time by default: people watch on the wall clock
             time.sleep(ahead)

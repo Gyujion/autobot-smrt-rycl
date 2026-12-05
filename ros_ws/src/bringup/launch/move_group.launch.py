@@ -1,4 +1,4 @@
-"""MoveIt move_group (OMPL) for the arm, on the robot_description that robot.launch.py publishes.
+"""MoveIt move_group (OMPL, Pilz) for the arm, on the robot_description that robot.launch.py publishes.
 Against the Isaac virtual robot (robot.launch.py mode:=virtual) pass use_sim_time:=true."""
 import os
 from pathlib import Path
@@ -18,7 +18,8 @@ def generate_launch_description():
     config = (MoveItConfigsBuilder('waffle_rmx52', package_name='waffle_bringup')
               .robot_description(file_path=Path(share('waffle_description')) / 'urdf/waffle.urdf.xacro')
               .robot_description_semantic(file_path=config_dir / 'waffle.srdf')
-              .planning_pipelines(pipelines=['ompl'])
+              .planning_pipelines(pipelines=['ompl', 'pilz_industrial_motion_planner'])  # Pilz PTP: sim_teacher.py
+              .pilz_cartesian_limits()
               .to_moveit_configs().to_dict())
     config['publish_robot_description_semantic'] = True
     # MoveIt keeps controller callbacks alive during shutdown: keep their plugin loaded until rclcpp has destroyed them.
