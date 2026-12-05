@@ -25,7 +25,7 @@ import argparse, datetime, json, os, shutil, signal, subprocess, sys, threading,
 import numpy as np
 import rclpy
 from rclpy.action import ActionClient
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from builtin_interfaces.msg import Duration
@@ -45,7 +45,7 @@ READY = [float(ET.parse(os.path.join(REPO, 'model', 'waffle.srdf')).find(
 GRIP_OPEN = 0.0225   # 상한 0.0229 바로 아래: 실물 그리퍼가 0.022908로 읽혀 controller 가 한계 초과 에러를 계속 냄(12-05)
 VLA_S = 100 / 15     # vla_node 한 번 실행 길이
 TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info', '/joint_states', '/tf',
-          '/tf_static', '/autobot/episode', '/leader/joint_states', '/arm_controller/joint_trajectory',
+          '/tf_static', '/autobot/episode', '/leader/joint_states', '/leader_gated/joint_states', '/arm_controller/joint_trajectory',
           '/gripper_controller/joint_trajectory']   # depth·raw 영상은 빼: Pi Wi-Fi 로 받으면 /joint_states 가 밀림
 
 
@@ -105,7 +105,7 @@ def main():
     meta_path = os.path.join(out, 'meta.jsonl')
 
     rclpy.init(); node = Gate()
-    ex = MultiThreadedExecutor(); ex.add_node(node)
+    ex = SingleThreadedExecutor(); ex.add_node(node)   # MultiThreaded 는 CPU 50 %·중계가 수백 ms 밀려 팔이 툭툭 끊김(12-05)
     threading.Thread(target=ex.spin, daemon=True).start()
     for c in (node.arm, node.grip):
         if not c.wait_for_server(timeout_sec=10):
