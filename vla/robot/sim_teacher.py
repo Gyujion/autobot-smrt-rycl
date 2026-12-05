@@ -22,7 +22,7 @@ from scipy.optimize import least_squares
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
 # 시작 자세 = SRDF look: 미션 FSM이 APPROACH 끝에 팔을 여기로 보낸 뒤 /manipulation/pick(vla_node)을 부름(feat/integration).
-# 종이팩은 base_footprint 앞 x 0.22 m에 오고, 이 자세에서 손목 카메라 화면 아래쪽에 보임
+# look = (0, -0.62, -0.58, 1.9): 12-05 GUI로 정한 자세. 종이팩(base 앞 x 0.22 m)은 손목 카메라 화면 위쪽, 전방 ±30°까지 보임
 READY = [float(ET.parse(os.path.join(HERE, '..', '..', 'model', 'waffle.srdf')).find(
     f"group_state[@name='look']/joint[@name='{j}']").get('value')) for j in ARM]
 # joint3 하한 -0.87: 핸드오프 "joint3은 -0.87보다 더 내리지 않음"
