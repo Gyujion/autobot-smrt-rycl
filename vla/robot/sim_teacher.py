@@ -21,10 +21,10 @@ from scipy.optimize import least_squares
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
-# 시작 자세 = SRDF look: 미션 FSM이 APPROACH 끝에 팔을 여기로 보낸 뒤 /manipulation/pick(vla_node)을 부름(feat/integration).
-# look = (0, -0.62, -0.58, 1.9): 12-05 GUI로 정한 자세. 종이팩(base 앞 x 0.22 m)은 손목 카메라 화면 위쪽, 전방 ±30°까지 보임
+# 시작 자세 = SRDF ready: 미션 FSM이 APPROACH(look으로 접근)를 끝내면 팔을 여기로 옮기고 그리퍼를 연 뒤 /manipulation/pick(vla_node)을 부름.
+# ready = (0, -0.62, -0.58, 1.9): 12-05 GUI로 정한 자세. 종이팩(base 앞 x 0.22 m)이 손목 카메라 화면 위쪽에 가리지 않고 보임
 READY = [float(ET.parse(os.path.join(HERE, '..', '..', 'model', 'waffle.srdf')).find(
-    f"group_state[@name='look']/joint[@name='{j}']").get('value')) for j in ARM]
+    f"group_state[@name='ready']/joint[@name='{j}']").get('value')) for j in ARM]
 # joint3 하한 -0.87: 핸드오프 "joint3은 -0.87보다 더 내리지 않음"
 LIM = {'joint1': (-2.797, 2.797), 'joint2': (-1.761, 1.541), 'joint3': (-0.87, 1.352), 'joint4': (-1.47, 2.012)}
 CARTON = np.array([0.048, 0.035, 0.115])  # sim/assets/chocoemon, 원점 = 중심 (로컬 x, y, z)

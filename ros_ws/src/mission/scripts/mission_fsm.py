@@ -629,6 +629,10 @@ class MissionFSM(Node):
             self.fault('NO_VLA', 'no /manipulation/pick')
             self.remember(*self.goal, self.category, 'place_failed')
             return 'SCAN'
+        # VLA 시작 조건 = 시범의 시작 조건: 팔 ready(손목 카메라가 0.22 m 물체를 가리지 않고 봄), 그리퍼 열림
+        if not self.move_arm('ready'):
+            return 'INIT'
+        self.grip(GRIPPER_OPEN)
         goal = Pick.Goal(category=self.category, target=self.object or PoseStamped())
         handle = self.wait(self.picker.send_goal_async(goal), 10.0)
         result = self.wait(handle.get_result_async(), 120.0) if handle and handle.accepted else None
@@ -779,7 +783,7 @@ def load(path):
     return spec.get('frame', 'map'), patrol, bins, point(initial) if initial else None
 
 
-ARM_PRESETS = ('observe', 'look', 'carry', 'place', 'place_can', 'stow')
+ARM_PRESETS = ('observe', 'look', 'ready', 'carry', 'place', 'place_can', 'stow')
 
 
 def main():
