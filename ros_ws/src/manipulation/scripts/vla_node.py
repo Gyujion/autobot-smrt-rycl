@@ -10,7 +10,8 @@ vla_worker.py는 VLA 가상환경의 Python으로 실행된다. 다음 관절 �
 /arm_controller/joint_trajectory(joint1..4)와 /gripper_controller/joint_trajectory(gripper_left_joint)에
 점 하나짜리 JointTrajectory로 발행한다. --steps 스텝을 실행하거나 취소되면 정지한다.
 시간 제한은 성공한 집기 중 가장 오래 걸린 시간의 약 1.5~2배로 설정한다(SESSION_HANDOFF 3.4).
-파지 판정: 그리퍼가 완전히 닫힌 위치에서 GRASP_MARGIN 이상 남은 채 멈추면 물체를 잡았다고 본다.
+파지 판정: 그리퍼가 완전히 닫힌 위치에서 GRASP_MARGIN 이상 남은 채 멈추고, 그리퍼 전류(/joint_states effort)가
+HELD_A 이상이면 물체를 잡았다고 본다.
 서보가 전류 제한 모드로 동작하므로 물체에 닿으면 멈춘다.
 작업 문장은 학습 데이터 템플릿인 "pick up the <item name>"을 사용한다.
 """
@@ -40,6 +41,7 @@ JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
 LIMITS = [(-2.827, 2.827), (-2.1, 1.5708), (-0.9425, 1.55), (-1.5, 2.042), (-0.018, 0.0225)]
 CLOSED = -0.0063  # 단위 m, 그리퍼가 완전히 닫히는 위치
 GRASP_MARGIN = 0.003  # 완전히 닫힌 위치까지 남은 거리(m): 이만큼 남으면 물체를 잡은 것으로 판단
+HELD_A = 0.1  # 단위 A. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 열림·빈손으로 끝까지 닫힘은 0.02 A 이하(12-05 teleop·시뮬)
 ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'carton': 'carton'}  # vla/robot/demo_pick.py의 --item 항목
 HZ = 15.0
 
@@ -78,7 +80,7 @@ class VlaNode(Node):
     def __init__(self, worker, steps):
         super().__init__('vla_node')
         self.worker, self.steps = worker, steps
-        self.image = self.joints = None
+        self.image = self.joints = self.grip_current = None
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.arm = self.create_publisher(JointTrajectory, '/arm_controller/joint_trajectory', QoSProfile(depth=1))
         self.gripper = self.create_publisher(JointTrajectory, '/gripper_controller/joint_trajectory', QoSProfile(depth=1))
@@ -89,6 +91,8 @@ class VlaNode(Node):
         pos = dict(zip(msg.name, msg.position))
         if all(j in pos for j in JOINTS):
             self.joints = [pos[j] for j in JOINTS]
+        if JOINTS[4] in pos and len(msg.effort) == len(msg.name):
+            self.grip_current = msg.effort[msg.name.index(JOINTS[4])]
 
     def send(self, target):
         dt = Duration(sec=0, nanosec=int(1e9 / HZ * 1.5))  # 다음 스텝보다 약간 길게 지정하여 궤적점 사이에서 멈추지 않도록 함
@@ -137,12 +141,14 @@ class VlaNode(Node):
         fb.stage = 'check'
         goal_handle.publish_feedback(fb)
         gripper = self.joints[4]
-        held = gripper > CLOSED + GRASP_MARGIN and gripper < 0.012  # 열린 채로 남은 것이 아니라 물체에 걸려 닫힘이 멈춘 상태
+        # 위치 상한(0.012)으로 보면 35 mm 면을 가볍게 쥔 경우(약 12 mm)를 놓침: 물체에 막혀 멈췄는지는 전류로 봄
+        current = self.grip_current
+        held = gripper > CLOSED + GRASP_MARGIN and current is not None and current >= HELD_A
         if held:
             goal_handle.succeed()
         else:
             goal_handle.abort()
-        return Pick.Result(success=held, message=f'gripper at {gripper * 1000:.1f} mm ({"holding" if held else "empty"})')
+        return Pick.Result(success=held, message=f'gripper at {gripper * 1000:.1f} mm, {current} A ({"holding" if held else "empty"})')
 
 
 def main():

@@ -13,7 +13,7 @@
          → 리더를 ready 모양에 맞추면 teleop 연결(engaged) = 에피소드 시작(/autobot/episode)
          → 잡고 들어 1~2 s 유지 → s(성공) 또는 f(실패) + Enter = 녹화 끝
          → 리더로 종이팩을 내려놓음 → 다음 회차 Enter. q + Enter = 끝
-10 s 넘거나 쥔 뒤 그리퍼가 12 mm 이상(vla_node 가 실패로 판정)이면 s 를 눌러도 fail 로 기록해 학습에서 빠진다.
+10 s 넘거나 끝에 그리퍼 전류가 0.1 A 미만(vla_node 가 빈손으로 판정)이면 s 를 눌러도 fail 로 기록해 학습에서 빠진다.
 
 터미널 (모두 로봇과 같은 ROS_DOMAIN_ID, 같은 Fast DDS profile):
   1) Pi : bringup (팀이 띄움)
@@ -44,7 +44,7 @@ READY = [float(ET.parse(os.path.join(REPO, 'model', 'waffle.srdf')).find(
     f"group_state[@name='ready']/joint[@name='{j}']").get('value')) for j in ARM]
 GRIP_OPEN = 0.0225   # 상한 0.0229 바로 아래: 실물 그리퍼가 0.022908로 읽혀 controller 가 한계 초과 에러를 계속 냄(12-05)
 MAX_S = 10.0         # vla_node --steps 150(15 Hz) 안에 끝나야 실행 때 따라 할 수 있음
-GRIP_HELD = 0.012    # vla_node 성공 판정: 쥔 뒤 그리퍼 < 0.012
+HELD_A = 0.1         # vla_node 성공 판정과 같음: 쥔 뒤 그리퍼 전류 ≥ 0.1 A(물체에 막혀 멈춤)
 TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info', '/joint_states', '/tf',
           '/tf_static', '/autobot/episode', '/leader/joint_states', '/leader_gated/joint_states', '/arm_controller/joint_trajectory',
           '/gripper_controller/joint_trajectory']   # depth·raw 영상은 빼: Pi Wi-Fi 로 받으면 /joint_states 가 밀림
@@ -56,13 +56,19 @@ class Gate(Node):
         self.open, self.joints, self.engaged_t = False, {}, None
         self.fwd = self.create_publisher(JointState, '/leader_gated/joint_states', 10)
         self.create_subscription(JointState, '/leader/joint_states', lambda m: self.open and self.fwd.publish(m), 10)
-        self.create_subscription(JointState, '/joint_states', lambda m: self.joints.update(zip(m.name, m.position)), 10)
+        self.create_subscription(JointState, '/joint_states', self.on_js, 10)
+        self.current = None
         self.create_subscription(JointTrajectory, '/arm_controller/joint_trajectory', self.on_cmd, 10)
         self.pub_ep = self.create_publisher(String, '/autobot/episode',
                                             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.arm = ActionClient(self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
         self.grip = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
         self.meta = None
+
+    def on_js(self, m):
+        self.joints.update(zip(m.name, m.position))
+        if GRIP in m.name and len(m.effort) == len(m.name):
+            self.current = m.effort[m.name.index(GRIP)]
 
     def on_cmd(self, _):   # teleop.py 는 연결(engaged)된 동안에만 명령을 보냄 → 문을 연 뒤 첫 명령 = 시작
         if self.open and self.engaged_t is None and self.meta is not None:
@@ -156,11 +162,11 @@ def main():
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=30)
             if ans not in ('s', 'f'):
                 shutil.rmtree(bag_dir, ignore_errors=True)
-        grip = node.joints.get(GRIP)
+        grip, cur = node.joints.get(GRIP), node.current
         why = [w for w, bad in (('연결 전에 끝남', dur is None), (f'{dur} s > {MAX_S:.0f} s', dur and dur > MAX_S),
-                                (f'그리퍼 {grip * 1000:.1f} mm ≥ 12 (덜 쥠)', grip is not None and grip >= GRIP_HELD)) if bad]
+                                (f'그리퍼 전류 {cur} A < {HELD_A} (안 쥠)', cur is None or cur < HELD_A)) if bad]
         meta.update(result='success' if ans == 's' and not why else 'fail', duration_s=dur,
-                    grip_end=None if grip is None else round(grip, 4), end=datetime.datetime.now().isoformat(timespec='seconds'))
+                    grip_end=None if grip is None else round(grip, 4), grip_current=cur, end=datetime.datetime.now().isoformat(timespec='seconds'))
         if ans == 's' and why:
             meta['note'] = ', '.join(why)
         node.meta = None
