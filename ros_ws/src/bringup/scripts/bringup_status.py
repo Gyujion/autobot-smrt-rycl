@@ -20,7 +20,8 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 GREEN, YELLOW, RED, BOLD, RESET = '\033[32m', '\033[33m', '\033[31m', '\033[1m', '\033[0m'
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint', 'wheel_left_joint', 'wheel_right_joint']
-GRIPPER_OPEN = 0.0229  # model/waffle.srdf group_state "open" (gripper_left_joint, m): fully open
+GRIPPER_OPEN = 0.0225  # model/waffle.srdf group_state "open" (gripper_left_joint, m): just below the 0.0229 limit,
+                       # the real gripper reads 0.022908 fully open and the limiter then logs out of limits every second
 WAIT_S = 120.0  # wall time: a GUI Isaac runs several times slower than real time
 RATE_S = 2.0  # wall seconds a topic is counted for its rate
 

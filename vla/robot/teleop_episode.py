@@ -2,7 +2,7 @@
 """teleop_episode.py : 실물 SO-101 리더 teleop으로 SmolVLA 시범을 회차 단위로 녹화한다. 출력은 demo_pick 과 같은
 <out>/meta.jsonl + <out>/<episode>/ (bag) 이라 bag2lerobot.py 가 시뮬 시범과 함께 변환한다(--demos 시뮬 teleop).
 
-시작 조건을 미션 실행과 같게 맞춘다: 팔 SRDF ready, 그리퍼 열림(0.0229), 종이팩은 base 앞 x 0.20~0.24 m.
+시작 조건을 미션 실행과 같게 맞춘다: 팔 SRDF ready, 그리퍼 열림(0.0225), 종이팩은 base 앞 x 0.20~0.24 m.
 그래서 리더 → teleop.py 사이에 문(gate)을 둔다. teleop.py 는 /leader_gated/joint_states 를 듣게 띄우고,
 이 스크립트가 /leader/joint_states 를 회차 중에만 넘긴다. 문을 닫으면 teleop.py 는 0.5 s 뒤 연결을 끊고(leader lost),
 그동안 이 스크립트가 팔을 ready 로 옮기고 그리퍼를 연다.

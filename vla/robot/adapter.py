@@ -54,8 +54,8 @@ def fk(q):
 # 종이팩 시뮬 정책(paper_sim_v1)용 시험 설정. 기본은 위의 캔 v0.2 그대로이고, use_profile()로만 바뀜.
 # 높이 하한 = 학습 데이터 action의 손끝 최저(서 있음 0.062, 누움 0.023 m)에서 약간 아래. 그리퍼는 시뮬 정책이 0.0229까지
 # 열라고 내므로 범위 검사만 넓히고, 실물 열림 명령은 팀 한계 0.0189 그대로(2값: 원출력 < 0.018 → 닫기)
-PROFILES = {'paper-upright': dict(ee_z_min=0.055, grip_hi=0.0229, grip_thr=0.018),
-            'paper-lying': dict(ee_z_min=0.020, grip_hi=0.0229, grip_thr=0.018)}
+PROFILES = {'paper-upright': dict(ee_z_min=0.055, grip_hi=0.0225, grip_thr=0.018),
+            'paper-lying': dict(ee_z_min=0.020, grip_hi=0.0225, grip_thr=0.018)}
 
 
 def use_profile(task):

@@ -36,8 +36,8 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 HERE = Path(__file__).resolve().parent
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
-# model/waffle.urdf의 관절 한계
-LIMITS = [(-2.827, 2.827), (-2.1, 1.5708), (-0.9425, 1.55), (-1.5, 2.042), (-0.018, 0.0229)]
+# model/waffle.urdf의 관절 한계. 그리퍼 상한만 0.0225(SRDF open): 실물이 0.0229 끝에서 0.022908로 읽혀 한계 초과 에러
+LIMITS = [(-2.827, 2.827), (-2.1, 1.5708), (-0.9425, 1.55), (-1.5, 2.042), (-0.018, 0.0225)]
 CLOSED = -0.0063  # 단위 m, 그리퍼가 완전히 닫히는 위치
 GRASP_MARGIN = 0.003  # 완전히 닫힌 위치까지 남은 거리(m): 이만큼 남으면 물체를 잡은 것으로 판단
 ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'carton': 'carton'}  # vla/robot/demo_pick.py의 --item 항목

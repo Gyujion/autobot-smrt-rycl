@@ -29,7 +29,7 @@ ARM_GRIPPER = 'gripper_left_joint'
 # here. ponytail: the gripper is a two-point linear map; measure the leader trigger's closed/open angles and replace.
 TRIM = np.zeros(4)
 LEADER_GRIPPER_RANGE = (0.0, 1.5)       # rad, leader jaw closed / open
-ARM_GRIPPER_RANGE = (-0.0063, 0.0229)   # m, turtlebot URDF gripper range: the closed stop / srdf open (finger
+ARM_GRIPPER_RANGE = (-0.0063, 0.0225)   # m, turtlebot URDF gripper range: the closed stop / srdf open (finger
                                         # position since 2026-11-30; the old -0.010 / 0.0262 shifted by -3.3 mm)
 STOW = np.array([0.0, -1.7191, 1.2303, 0.7583])  # rad, waffle.srdf group_state stow
 
