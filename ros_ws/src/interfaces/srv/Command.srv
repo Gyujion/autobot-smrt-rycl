@@ -1,5 +1,5 @@
-# /mission/command (mission_fsm, server; chat.py, client): a natural-language order in English, e.g. "pick up the cans".
+# /mission/command(mission_fsm 서버, chat.py 클라이언트): 영어 자연어 명령. 예: "pick up the cans".
 string text
 ---
-bool accepted       # false: not a task, or not understood (the FSM stays where it is)
-string reply        # what the FSM does with it
+bool accepted       # false: 작업이 아니거나 해석 불가(FSM은 현재 상태 유지)
+string reply        # 명령에 대한 FSM의 처리 설명

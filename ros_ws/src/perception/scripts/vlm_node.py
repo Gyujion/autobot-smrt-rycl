@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""vlm_node (flowchart, PC GPU): /perception/inspect, what is at a candidate, from the wrist camera.
+"""vlm_node(플로우차트, PC GPU): 손목 카메라로 후보 위치의 물체를 판별하는 /perception/inspect 서버.
 
     ros2 run recycling_perception vlm_node.py --python <VLM venv python> [--ros-args -p use_sim_time:=true]
 
-Goes to autobot-smrt-rycl: ros_ws/src/perception/scripts/vlm_node.py. On a request the newest wrist colour image is
-cropped around the target (map pose projected with the TF and camera_info; the whole image if it is not in view) and
-SmolVLM2 (vlm_worker.py, in the VLM venv's Python, one JSON line each way) scores can / plastic bottle / carton /
-nothing. Reply: present = the best label is not "nothing"; category can | pet | carton; confidence = its probability
-(the FSM holds and REINSPECTs below 0.7, SESSION_HANDOFF 3.4); pose = the localizer's candidate within 0.15 m of the
-target, else the target. Inference only on request (the model is too heavy to run on every frame).
+저장 위치: autobot-smrt-rycl/ros_ws/src/perception/scripts/vlm_node.py.
+요청 시 TF와 camera_info로 map 목표 위치를 투영하여 최신 손목 컬러 영상을 대상 주변으로 자른다.
+대상이 시야 밖이면 전체 영상을 사용한다. SmolVLM2가 can / plastic bottle / carton / nothing을 평가한다.
+vlm_worker.py는 VLM 가상환경의 Python으로 실행하며 JSON 한 줄씩 주고받는다.
+응답: present는 최상위 라벨이 "nothing"이 아닐 때 true, category는 can | pet | carton,
+confidence는 해당 확률(FSM은 0.7 미만이면 판단을 보류하고 REINSPECT, SESSION_HANDOFF 3.4).
+pose는 localizer가 검출한 목표에서 0.15 m 이내 후보를 사용하고, 없으면 요청 목표를 그대로 사용한다.
+모델이 무거워 매 프레임 실행하지 않고 요청이 있을 때만 추론한다.
 """
 import argparse
 import base64
@@ -17,6 +19,7 @@ import math
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -33,8 +36,8 @@ from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
 CATEGORY = {'can': 'can', 'plastic bottle': 'pet', 'carton': 'carton'}
-CROP = 160  # px half side of the crop around the target
-TIMEOUT = 20.0  # s for one answer (four label passes)
+CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
+TIMEOUT = 20.0  # 응답 한 번의 제한 시간(s)(라벨 4개를 각각 평가)
 
 
 def quat_matrix(q):
@@ -70,7 +73,7 @@ class Worker:
             self.proc.stdin.flush()
             reply = self.read(TIMEOUT)
             if reply is None:
-                self.proc.kill()  # a late line would be read as the next answer
+                self.proc.kill()  # 늦게 도착한 줄을 다음 요청의 응답으로 잘못 읽을 수 있음
             return reply
 
 
@@ -82,15 +85,14 @@ class VlmNode(Node):
         self.candidates = None
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
-        self.create_subscription(CompressedImage, '/camera/wrist/color/image_raw/compressed',
-                                 lambda m: setattr(self, 'image', m), qos_profile_sensor_data)
+        # color 는 요청 동안만 구독: 구독자가 없으면 Pi 가 Wi-Fi 로 보내지 않음(PATROL · SCAN · APPROACH 는 depth 만)
         self.create_subscription(CameraInfo, '/camera/wrist/color/camera_info', lambda m: setattr(self, 'info', m), 10)
         self.create_subscription(PoseArray, '/perception/recycling_candidates',
                                  lambda m: setattr(self, 'candidates', m), 1)
         self.create_service(Inspect, '/perception/inspect', self.inspect, callback_group=ReentrantCallbackGroup())
 
     def crop_box(self, target, image):
-        """Pixel box around the target in the image, None if it cannot be projected."""
+        """영상에서 대상 주변의 픽셀 영역을 반환. 투영할 수 없으면 None."""
         info = self.info
         if info is None:
             return None
@@ -110,8 +112,21 @@ class VlmNode(Node):
         return [int(max(0, u - CROP)), int(max(0, v - CROP)), int(min(info.width, u + CROP)),
                 int(min(info.height, v + CROP))]
 
+    def fresh_image(self, timeout=3.0):
+        """color 를 잠깐 구독해 지금 이후의 영상 한 장을 받음. 없으면 None."""
+        self.image = None
+        sub = self.create_subscription(CompressedImage, '/camera/wrist/color/image_raw/compressed',
+                                       lambda m: setattr(self, 'image', m), qos_profile_sensor_data)
+        end = time.monotonic() + timeout
+        try:
+            while self.image is None and time.monotonic() < end:
+                time.sleep(0.02)
+        finally:
+            self.destroy_subscription(sub)
+        return self.image
+
     def inspect(self, request, response):
-        image = self.image
+        image = self.fresh_image()
         response.pose = request.target
         if image is None:
             self.get_logger().warning('no wrist image')

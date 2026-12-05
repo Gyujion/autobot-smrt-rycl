@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Self-check: dashboard.py gets the latched /mission/state and /mission/fault and draws them, and its localisation
-lines: a synthetic 2 x 2 m room map, a scan from (1.0, 1.0) and the TF saying so -> ~100 % match; the same scan
-while the TF says 10 cm off -> lower; and the odometry error from driven metres and map->odom corrections.
+"""자가 검증: dashboard.py가 보존된 /mission/state·/mission/fault를 받아 화면과 위치 추정 지표를 표시하는지 확인.
+2 × 2 m 가상 방에서 (1.0, 1.0)의 스캔과 같은 위치의 TF는 약 100% 일치해야 한다.
+같은 스캔에 TF만 10 cm 어긋나게 하면 일치율이 낮아져야 한다.
+오도메트리 오차는 주행 거리와 map->odom 보정량으로 확인한다.
 
     source ros_ws/install/setup.bash && ROS_DOMAIN_ID=77 python3 ros_ws/src/mission/scripts/check_dashboard.py
 """
@@ -24,7 +25,7 @@ from dashboard import FAULTS, LATCHED, Dashboard
 
 
 def room(res=0.02):
-    """2 x 2 m room, 2 cm walls, as an OccupancyGrid at origin (0, 0)."""
+    """원점 (0, 0)에 놓인 2 × 2 m 방을 OccupancyGrid로 표현. 벽 두께는 2 cm."""
     n = int(2.0 / res)
     g = np.zeros((n, n), np.int8)
     g[0, :] = g[-1, :] = g[:, 0] = g[:, -1] = 100
@@ -36,7 +37,7 @@ def room(res=0.02):
 
 
 def scan_from(x, y, frame='base_scan'):
-    """LaserScan of the room seen from (x, y), yaw 0."""
+    """(x, y)에서 yaw 0으로 바라본 방의 LaserScan."""
     msg = LaserScan()
     msg.header.frame_id = frame
     msg.angle_min, msg.angle_increment, msg.range_min, msg.range_max = 0.0, 2 * math.pi / 360, 0.12, 3.0
@@ -64,7 +65,7 @@ def main():
     pub = rclpy.create_node('check_dashboard_pub')
     state = pub.create_publisher(String, '/mission/state', LATCHED)
     fault = pub.create_publisher(String, '/mission/fault', FAULTS)
-    state.publish(String(data='INIT'))  # before the dashboard exists: latched, must still arrive
+    state.publish(String(data='INIT'))  # 대시보드 생성 전에 발행: 보존된 메시지가 나중에도 전달되어야 함
     dash = Dashboard()
     executor = MultiThreadedExecutor()
     executor.add_node(pub)
@@ -80,13 +81,13 @@ def main():
 
     screen = '\n'.join(dash.render(100, 40))
     print(screen)
-    assert [st for _, st in dash.transitions][0] == 'INIT', dash.transitions  # the latched one
+    assert [st for _, st in dash.transitions][0] == 'INIT', dash.transitions  # 보존된 메시지
     assert '현재  접근  APPROACH' in screen
     assert ' APPROACH ' in screen and '✓PATROL' in screen and '✓INSPECT↻' in screen and '✓INIT' in screen
     assert 'BIN: test fault' in screen and '오류 1' in screen
     assert '진행중' in screen and 'Nav2  목표 없음' in screen
 
-    # localisation: map + scan + TF map->base_scan
+    # 위치 추정: 지도 + 스캔 + map->base_scan TF
     maps = pub.create_publisher(OccupancyGrid, '/map', LATCHED)
     scans = pub.create_publisher(LaserScan, '/scan', qos_profile_sensor_data)
     static = StaticTransformBroadcaster(pub)
@@ -97,7 +98,7 @@ def main():
         time.sleep(0.3)
     time.sleep(0.6)
     good = dash.match
-    static.sendTransform(tf('map', 'base_scan', 1.1, 1.0))  # TF 10 cm off from where the scan was taken
+    static.sendTransform(tf('map', 'base_scan', 1.1, 1.0))  # 스캔을 측정한 위치에서 TF를 10 cm 어긋나게 설정
     time.sleep(0.3)
     for _ in range(4):
         scans.publish(scan_from(1.0, 1.0))
@@ -106,7 +107,7 @@ def main():
     off = dash.match
     assert good and good[0] > 95 and good[1] < 0.02, good
     assert off and off[0] < 70 and off[1] > 0.02, off
-    # odometry error: 2 m driven, AMCL moved map->odom 6 cm in small steps (+ one 0.5 m re-initialisation, left out)
+    # 오도메트리 오차: 2 m 주행 중 AMCL이 map->odom을 조금씩 총 6 cm 보정(0.5 m 재초기화 한 번은 제외)
     for i in range(21):
         o = Odometry()
         o.pose.pose.position.x = 0.1 * i
@@ -118,7 +119,7 @@ def main():
     assert abs(dash.odom_m - 2.0) < 1e-6 and abs(dash.correction_m - 0.06) < 1e-6, (dash.odom_m, dash.correction_m)
     assert '스캔-지도 일치' in screen and '오차 3.0 %' in screen, screen
     print(f'check_dashboard: OK (match {good[0]:.0f} % on the spot, {off[0]:.0f} % 10 cm off; odometry error 3.0 %)')
-    executor.shutdown()  # then join: a spin thread still running when Python exits aborts it (rclpy, exit -6)
+    executor.shutdown()  # 이후 join: Python 종료 시 spin 스레드가 실행 중이면 프로세스가 비정상 종료됨(rclpy, 종료 코드 -6)
     spin.join()
     rclpy.try_shutdown()
 

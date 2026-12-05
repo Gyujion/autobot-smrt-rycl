@@ -1,39 +1,43 @@
 #!/usr/bin/env python3
-"""mission_fsm (flowchart): the recycling mission, SESSION_HANDOFF 4 with the 12-04 decisions.
+"""mission_fsm(플로우차트): SESSION_HANDOFF 4와 12월 4일 결정 사항을 반영한 재활용품 수거 미션.
 
     ros2 run waffle_mission mission_fsm.py <waypoints.yaml> [--objects 3] [--laps 1] [--auto-confirm]
         [--initial-pose X Y YAW] [--scan-time 5] [--arm-pose observe|none] [--use-sim-time]
 
-Goes to autobot-smrt-rycl: ros_ws/src/mission/scripts/mission_fsm.py. waypoints.yaml (waffle_navigation): bin_<category>
-= NAV_TO_BIN staging poses, the rest = the PATROL loop. Without a robot: fake_servers.py is a small world for all of it.
+저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/mission_fsm.py.
+waypoints.yaml(waffle_navigation)의 bin_<category>는 NAV_TO_BIN 준비 위치, 나머지는 PATROL 순찰 경로이다.
+로봇 없이 실행할 때는 fake_servers.py가 전체 동작을 위한 가상 환경을 제공한다.
 
-INIT          start pose to AMCL (once), wait for an order (chat.py -> /mission/command, keywords: command.py)
-PATROL(k)     arm to observe (standing still: stow is outside the footprint), Nav2 to waypoint k; a new candidate
-              seen CONFIRM_HITS times in a row at one spot cancels the goal -> GOTO_OBJECT; arrival -> SCAN
-SCAN          spin in place (Nav2 behavior "spin") while collecting candidates; nearest new one -> GOTO_OBJECT; none ->
-              PATROL(k+1) while waypoints are left in --laps laps, else RETURN_HOME; all --objects handled -> RETURN_HOME
-GOTO_OBJECT   Nav2 to STANDOFF m in front of the candidate, facing it -> INSPECT
-INSPECT       VLM (/perception/inspect): nothing -> ignored, SCAN; not ordered -> skipped, SCAN; unsure (< HOLD) ->
-              REINSPECT; sure -> CONFIRM
-REINSPECT     arm to look, ask again: the same three outcomes, unsure again -> fault UNKNOWN_OBJECT, SCAN
-CONFIRM       /mission/ask "pick up the <category>?", answer on /mission/answer (chat.py): yes -> APPROACH, no ->
-              skipped, SCAN; "<other category> first" -> skipped, that category next; --auto-confirm says yes
-APPROACH      Nav2 ended, /cmd_vel quiet, then the FSM drives: turn to the object and creep until it is PICK_X ahead
-              (/perception/recycling_pose); LiDAR closer than STOP_RANGE ahead stops it -> PICK
-PICK          /manipulation/pick (VLA); failed: arm to observe, APPROACH again, twice -> fault PICK_FAILED, SCAN
-NAV_TO_BIN    arm to carry, Nav2 to bin_<category>; failed twice -> PUT_DOWN (on the floor, place_failed) -> SCAN
-DOCK          the FSM drives straight on until the LiDAR sees the bin's back wall at DOCK_RANGE (bumper 8.6 cm off)
-PLACE         arm to place (place_can at E1), gripper open, arm to carry
-VERIFY_PLACE  (ponytail: the D435 check of the bin from the look pose is not written yet: recorded as picked)
-UNDOCK        the FSM backs UNDOCK_M straight out (odometry) -> PATROL(k), or RETURN_HOME when done or stalled
-RETURN_HOME   arm to carry, Nav2 home, arm to stow -> DONE -> INIT (the next order)
+INIT          시작 자세를 AMCL에 한 번 전달하고 명령 대기(chat.py -> /mission/command, 키워드: command.py)
+PATROL(k)     정지 상태에서 팔을 observe로 이동(stow는 몸체 영역 밖), Nav2로 k번째 웨이포인트까지 이동.
+              같은 위치의 새 후보가 CONFIRM_HITS번 연속 보이면 목표 취소 -> GOTO_OBJECT, 도착하면 SCAN
+SCAN          Nav2의 spin 동작으로 제자리 회전하며 후보 수집. 가장 가까운 새 후보 -> GOTO_OBJECT.
+              후보가 없고 --laps 바퀴 안에 남은 점이 있으면 PATROL(k+1), 없거나 --objects 처리 완료면 RETURN_HOME
+GOTO_OBJECT   후보 앞 STANDOFF m까지 후보를 향해 Nav2로 이동 -> INSPECT
+INSPECT       VLM(/perception/inspect): 없음 -> ignored, SCAN / 명령 외 분류 -> skipped, SCAN /
+              확신 부족(< HOLD) -> REINSPECT / 확신 충분 -> CONFIRM
+REINSPECT     팔을 look으로 옮겨 재판별. 위와 같은 결과 처리, 다시 확신 부족이면 UNKNOWN_OBJECT 오류 -> SCAN
+CONFIRM       /mission/ask로 "pick up the <category>?" 질문, /mission/answer(chat.py)로 응답 수신.
+              yes -> APPROACH / no -> skipped, SCAN / "<다른 분류> first" -> 건너뛰고 그 분류 우선.
+              --auto-confirm이면 yes로 처리
+APPROACH      Nav2 종료 및 /cmd_vel 무수신 확인 후 FSM 직접 주행. 물체를 향해 회전하고 전방 PICK_X까지 저속 접근
+              (/perception/recycling_pose). 전방 LiDAR 거리가 STOP_RANGE보다 가까우면 정지 -> PICK
+PICK          /manipulation/pick(VLA). 실패 시 팔을 observe로 옮겨 APPROACH 재시도, 두 번 실패하면 PICK_FAILED -> SCAN
+NAV_TO_BIN    팔을 carry로 옮기고 Nav2로 bin_<category> 이동. 두 번 실패하면 PUT_DOWN(바닥에 놓고 place_failed) -> SCAN
+DOCK          LiDAR에서 수거함 뒷벽까지 DOCK_RANGE가 될 때까지 FSM 직진(범퍼 간격 8.6 cm)
+PLACE         팔을 place(E1은 place_can)로 이동, 그리퍼 열기, 팔을 carry로 이동
+VERIFY_PLACE  미구현(ponytail): look 자세에서 D435로 수거함을 확인하는 기능이 없어 picked로 기록
+UNDOCK        오도메트리 기준 UNDOCK_M만큼 직선 후진 -> PATROL(k), 완료 또는 진행 정체 시 RETURN_HOME
+RETURN_HOME   팔을 carry로 옮겨 Nav2로 home 복귀, 팔을 stow로 이동 -> DONE -> INIT(다음 명령 대기)
 
-Any state: a stop order cancels Nav2 and the FSM's own driving and goes to INIT; /scan or /odom silent for STALE s
-while driving -> fault SENSOR_STALE, INIT; no successful place for T_PROG s (CONFIRM waits not counted) -> stalled:
-no new candidates, RETURN_HOME. Only one node drives the wheels at a time: before the FSM drives (APPROACH, DOCK,
-UNDOCK) the Nav2 goal is cancelled and its zero /cmd_vel tail has stopped (QUIET s).
-Memory: every candidate that INSPECT saw, with its category and status (ignored / skipped / picked / place_failed /
-unknown); a candidate within SAME m of a remembered one is that one. Topics and QoS: docs/qos.md.
+모든 상태에서 정지 명령은 Nav2와 FSM 직접 주행을 취소하고 INIT으로 전환한다.
+주행 중 /scan 또는 /odom 수신이 STALE초 끊기면 SENSOR_STALE 오류 후 INIT으로 간다.
+T_PROG초 동안 놓기 성공이 없으면 진행 정체로 판단한다(CONFIRM 대기는 제외).
+진행 정체 시 새 후보를 받지 않고 RETURN_HOME으로 간다.
+바퀴 제어 주체는 한 번에 하나뿐이다. FSM 직접 주행(APPROACH, DOCK, UNDOCK) 전에 Nav2 목표를 취소하고
+종료 후 남는 0 속도 /cmd_vel도 QUIET초 동안 수신되지 않을 때까지 기다린다.
+기억: INSPECT한 모든 후보의 분류와 상태(ignored / skipped / picked / place_failed / unknown)를 저장한다.
+기억한 후보와 SAME m 이내인 후보는 같은 물체로 본다. 토픽과 QoS는 docs/qos.md 참고.
 """
 import argparse
 import math
@@ -72,25 +76,26 @@ from command import CATEGORIES, parse, parse_answer
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 FAULTS = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 LATEST = QoSProfile(depth=1)
-QUIET = 0.3            # s without anyone's /cmd_vel before the FSM drives
-GRIPPER_OPEN = 0.0229  # SRDF "open"
-ARM_TIME = 3.0         # s per preset move
-CONFIRM_HITS = 3       # localizer outputs in a row at one spot before PATROL stops for it
-SAME = 0.25            # m: a candidate this close to a remembered object is that object
-STANDOFF = 0.45        # m from the object to base_footprint for INSPECT (pose G sees the floor 0.20-1.0 m ahead)
-HOLD = 0.7             # VLM probability under which INSPECT holds (SESSION_HANDOFF 3.4)
-PICK_X = 0.22          # m ahead of base_footprint where APPROACH stops the object (VLA demo distance; tune)
-STOP_RANGE = 0.12      # m: APPROACH stops if the LiDAR sees anything closer ahead
-DOCK_RANGE = 0.371     # m LiDAR -> bin back wall when the bumper is 8.6 cm off (0.086 + 0.195 deep + 0.090)
+QUIET = 0.3            # FSM 주행 전 어떤 노드에서도 /cmd_vel이 오지 않아야 하는 시간(s)
+GRIPPER_OPEN = 0.0229  # SRDF의 "open" 자세
+ARM_TIME = 3.0         # 프리셋 자세로 이동하는 시간(s)
+CONFIRM_HITS = 3       # PATROL을 멈추기 위해 같은 위치의 후보가 연속 검출되어야 하는 횟수
+SAME = 0.25            # 단위 m: 기억한 물체와 이 거리 이내인 후보는 같은 물체로 판단
+STANDOFF = 0.45        # INSPECT 시 물체와 base_footprint 사이 거리(m)(G 자세에서 전방 0.20~1.0 m 바닥 관측 가능)
+HOLD = 0.7             # INSPECT에서 판단을 보류하는 VLM 확률 임계값(SESSION_HANDOFF 3.4)
+PICK_X = 0.22          # APPROACH 종료 시 물체의 base_footprint 전방 거리(m)(VLA 시연 거리, 조정 필요)
+STOP_RANGE = 0.12      # 단위 m: LiDAR가 전방에서 이보다 가까운 물체를 보면 APPROACH 정지
+DOCK_RANGE = 0.371     # 범퍼 간격 8.6 cm일 때 LiDAR에서 수거함 뒷벽까지 거리(m)(0.086 + 깊이 0.195 + 0.090)
 UNDOCK_M = 0.30
-STALE = 2.0            # s without /scan or /odom while driving
-T_PROG = 240.0         # s without a successful place -> stalled
+SPIN_S = 30.0          # SCAN에서 Nav2 회전에 허용하는 시간(s)(한 바퀴에 약 10초)
+STALE = 2.0            # 주행 중 /scan 또는 /odom 수신이 끊긴 상태를 허용하는 시간(s)
+T_PROG = 240.0         # 성공적으로 놓기를 완료하지 못한 채 이 시간(s)이 지나면 진행 정체로 판단
 RESULT = {GoalStatus.STATUS_SUCCEEDED: 'SUCCEEDED', GoalStatus.STATUS_ABORTED: 'ABORTED',
           GoalStatus.STATUS_CANCELED: 'CANCELED'}
 
 
 def srdf_pose(name):
-    """{joint: rad} of an arm group_state in model/waffle.srdf (installed with waffle_bringup)."""
+    """model/waffle.srdf의 팔 group_state를 {관절: rad}로 반환(waffle_bringup과 함께 설치)."""
     srdf = minidom.parse(str(Path(get_package_share_directory('waffle_bringup')) / 'config/waffle.srdf'))
     state = next(g for g in srdf.getElementsByTagName('group_state') if g.getAttribute('name') == name)
     return {j.getAttribute('name'): float(j.getAttribute('value')) for j in state.getElementsByTagName('joint')}
@@ -106,7 +111,7 @@ class MissionFSM(Node):
         super().__init__('mission_fsm')
         self.frame, self.patrol_points, self.bins, self.initial_pose = frame, patrol, bins, initial_pose
         self.n_objects, self.laps, self.scan_time, self.auto_confirm = objects, laps, scan_time, auto_confirm
-        self.arm_poses = arm_poses or {}  # name -> {joint: rad}; empty: the arm is left alone (tests)
+        self.arm_poses = arm_poses or {}  # 이름 -> {관절: rad}; 비어 있으면 팔을 제어하지 않음(테스트용)
         self.nav_timeout, self.approach_timeout = nav_timeout, approach_timeout
         g = ReentrantCallbackGroup()
         self.nav = ActionClient(self, NavigateToPose, 'navigate_to_pose', callback_group=g)
@@ -139,10 +144,10 @@ class MissionFSM(Node):
         self.new_episode()
 
     def new_episode(self):
-        """Memory, counters and targets of one run (an order starts it, DONE ends it)."""
+        """한 번의 미션에 대한 기억·카운터·목표를 초기화(명령으로 시작하여 DONE으로 종료)."""
         self.leg = 0
         self.targets, self.priority = list(CATEGORIES), None
-        self.memory = []  # dicts: x, y, category, status
+        self.memory = []  # 딕셔너리 항목: x, y, category, status
         self.candidates, self.object, self.object_t, self._seen = None, None, 0.0, None
         self.track, self.hits = None, 0
         self.goal = self.category = None
@@ -151,7 +156,7 @@ class MissionFSM(Node):
         self.question, self.answer = None, None
         self.arm_at, self.last_place, self.confirm_wait = None, time.monotonic(), 0.0
 
-    # --- plumbing -------------------------------------------------------------------------------------------------
+    # --- 공통 연결 및 입출력 -------------------------------------------------------------------------------------
     def pose(self, x, y, yaw=0.0):
         p = PoseStamped()
         p.header.frame_id = self.frame
@@ -161,7 +166,7 @@ class MissionFSM(Node):
         return p
 
     def robot(self):
-        """(x, y, yaw) of base_footprint in the map, None without TF."""
+        """map 좌표계에서 base_footprint의 (x, y, yaw). TF가 없으면 None."""
         try:
             t = self.tf.lookup_transform(self.frame, 'base_footprint', Time())
         except Exception:
@@ -215,7 +220,7 @@ class MissionFSM(Node):
         self.cmd_vel.publish(t)
 
     def front_range(self, half_angle=0.09):
-        """Nearest LiDAR return within +-half_angle of straight ahead (m), inf without a scan."""
+        """정면에서 ±half_angle 범위 안의 가장 가까운 LiDAR 측정 거리(m). 스캔이 없으면 inf."""
         s = self.laser
         if s is None:
             return math.inf
@@ -226,7 +231,7 @@ class MissionFSM(Node):
                 best = min(best, r)
         return best
 
-    # --- remembered objects ---------------------------------------------------------------------------------------
+    # --- 물체 기억 ----------------------------------------------------------------------------------------------
     def known(self, x, y):
         return next((o for o in self.memory if math.hypot(o['x'] - x, o['y'] - y) < SAME), None)
 
@@ -239,7 +244,7 @@ class MissionFSM(Node):
         self.get_logger().info(f'object ({x:.2f}, {y:.2f}) {category or "?"}: {status}')
 
     def handled(self):
-        """Objects that count toward --objects: picked, skipped, place_failed (ignored ones are no objects)."""
+        """--objects 개수에 포함되는 상태: picked, skipped, place_failed(ignored는 물체로 세지 않음)."""
         return sum(o['status'] in ('picked', 'skipped', 'place_failed') for o in self.memory)
 
     def stalled(self):
@@ -251,7 +256,7 @@ class MissionFSM(Node):
             return []
         return [(p.position.x, p.position.y) for p in c.poses if not self.known(p.position.x, p.position.y)]
 
-    # --- orders ---------------------------------------------------------------------------------------------------
+    # --- 명령 처리 ----------------------------------------------------------------------------------------------
     def on_command(self, request, response):
         intent, categories = parse(request.text)
         response.accepted = intent in ('start', 'stop')
@@ -281,7 +286,7 @@ class MissionFSM(Node):
             self.answer = (verdict, category)
         return response
 
-    # --- Nav2 -----------------------------------------------------------------------------------------------------
+    # --- Nav2 연동 ----------------------------------------------------------------------------------------------
     def nav_start(self, goal):
         if not self.nav.wait_for_server(timeout_sec=10.0):
             self.fault('NAV_FAILED', 'no navigate_to_pose server')
@@ -296,13 +301,13 @@ class MissionFSM(Node):
         return True
 
     def on_nav_feedback(self, msg):
-        # straight line from the robot to the goal: Nav2's distance_remaining is 0 until its planner has a path
+        # 로봇에서 목표까지 직선거리 사용: Nav2의 distance_remaining은 플래너가 경로를 만들기 전까지 0
         p = msg.feedback.current_pose.pose.position
         self.distance = math.hypot(self.goal_xy[0] - p.x, self.goal_xy[1] - p.y)
 
     def drive(self, goal, watch=False):
-        """SUCCEEDED, CANDIDATE (watch: a new candidate confirmed, goal cancelled), STOPPED, STALE, TIMEOUT, or
-        Nav2's result."""
+        """SUCCEEDED, CANDIDATE(감시 중 새 후보가 확인되어 목표 취소), STOPPED, STALE, TIMEOUT
+        또는 Nav2의 결과를 반환."""
         if not self.nav_start(goal):
             return 'REJECTED'
         end = time.monotonic() + self.nav_timeout
@@ -327,7 +332,7 @@ class MissionFSM(Node):
         return RESULT.get(status, f'STATUS_{status}')
 
     def watch_candidates(self):
-        """True once the same new candidate has been seen CONFIRM_HITS times in a row (sets self.goal)."""
+        """같은 새 후보가 CONFIRM_HITS번 연속 관측되면 True를 반환하고 self.goal을 설정."""
         c = self.candidates
         if c is None or c is self._seen:
             return False
@@ -367,7 +372,7 @@ class MissionFSM(Node):
         return True
 
     def take_wheels(self):
-        """Before the FSM drives: Nav2 ended and its zero tail over."""
+        """FSM 직접 주행 전 대기: Nav2와 목표 종료 후 이어지는 0 속도 발행이 모두 끝나야 함."""
         if not self.stop_nav():
             return False
         if not self.wait_quiet_cmd_vel():
@@ -375,9 +380,9 @@ class MissionFSM(Node):
             return False
         return True
 
-    # --- arm ------------------------------------------------------------------------------------------------------
+    # --- 팔 제어 ------------------------------------------------------------------------------------------------
     def move_arm(self, name):
-        """Arm to an SRDF preset, standing still; True once reached (or no arm poses configured)."""
+        """정지한 상태에서 SRDF 프리셋으로 팔 이동. 도달했거나 팔 자세 설정이 없으면 True."""
         joints = self.arm_poses.get(name)
         if joints is None or self.arm_at == name:
             return True
@@ -414,9 +419,9 @@ class MissionFSM(Node):
         result = self.wait(handle.get_result_async(), ARM_TIME + 10.0) if handle and handle.accepted else None
         return bool(result) and result.result.error_code == FollowJointTrajectory.Result.SUCCESSFUL
 
-    # --- states: each returns the next one ------------------------------------------------------------------------
+    # --- 상태별 처리: 각 함수는 다음 상태를 반환 ------------------------------------------------------------------
     def init(self):
-        if self.initial_pose and not self.initial_sent:  # once: after a stop the robot is not at the start
+        if self.initial_pose and not self.initial_sent:  # 최초 한 번만 설정: 정지 후 재시작할 때 로봇은 시작 위치에 있지 않음
             end = time.monotonic() + 10.0
             while self.initial_pub.get_subscription_count() == 0 and time.monotonic() < end and rclpy.ok():
                 time.sleep(0.1)
@@ -456,7 +461,7 @@ class MissionFSM(Node):
             return 'GOTO_OBJECT'
         if result in ('STOPPED', 'STALE'):
             return self.halt(result)
-        if result != 'SUCCEEDED':  # flowchart: FAULT -> next waypoint, no SCAN here
+        if result != 'SUCCEEDED':  # 플로우차트: FAULT -> 다음 웨이포인트, 여기서는 SCAN하지 않음
             self.fault('NAV_FAILED', f'patrol leg {k + 1} {result}: skipping it')
             return self.next_leg()
         return 'SCAN'
@@ -464,7 +469,7 @@ class MissionFSM(Node):
     def scan(self):
         if self.handled() >= self.n_objects or self.stalled():
             return 'RETURN_HOME'
-        if self.priority:  # the redirected category first: a remembered object of it that is not done yet
+        if self.priority:  # 사용자가 우선 지정한 분류부터 처리: 기억한 물체 중 해당 분류이며 아직 처리하지 않은 것
             o = next((o for o in self.memory if o['category'] == self.priority and o['status'] == 'unknown'), None)
             self.priority = None
             if o:
@@ -472,19 +477,25 @@ class MissionFSM(Node):
                 return 'GOTO_OBJECT'
         seen, handle, future = {}, None, None
         if self.spinner.wait_for_server(timeout_sec=2.0):
-            handle = self.wait(self.spinner.send_goal_async(Spin.Goal(target_yaw=2 * math.pi)), 5.0)
+            # time_allowance: 지정하지 않으면 막힌 Nav2 회전이 끝나지 않았음(Isaac 2026-12-04, I1 끝 부근)
+            goal = Spin.Goal(target_yaw=2 * math.pi, time_allowance=Duration(seconds=SPIN_S).to_msg())
+            handle = self.wait(self.spinner.send_goal_async(goal), 5.0)
             future = handle.get_result_async() if handle and handle.accepted else None
-        end = time.monotonic() + self.scan_time
+        start = time.monotonic()
         while rclpy.ok() and not self.stop_requested:
             for x, y in self.new_candidates():
                 seen[(round(x / 0.1), round(y / 0.1))] = (x, y)
-            if (future is None and time.monotonic() > end) or (future is not None and future.done()):
+            if future is not None and not future.done() and time.monotonic() > start + SPIN_S + 5.0:
+                self.get_logger().warn('SCAN: no spin result, cancelling it')
+                self.wait(handle.cancel_goal_async(), 3.0)
+                break
+            if (future is None and time.monotonic() > start + self.scan_time) or (future is not None and future.done()):
                 break
             time.sleep(0.05)
         if self.stop_requested:
             if future is not None and not future.done():
                 self.wait(handle.cancel_goal_async(), 3.0)
-                self.wait(future, 3.0)  # the spin has really stopped before INIT
+                self.wait(future, 3.0)  # INIT에 진입하기 전에 회전이 실제로 멈췄는지 확인
             return self.halt('STOPPED')
         if seen:
             r = self.robot() or (0.0, 0.0, 0.0)
@@ -565,7 +576,7 @@ class MissionFSM(Node):
         finally:
             self.question = None
             self.ask_pub.publish(String(data=''))
-            self.confirm_wait += time.monotonic() - start  # not counted against T_PROG
+            self.confirm_wait += time.monotonic() - start  # T_PROG 시간에 포함하지 않음
         if self.stop_requested:
             return self.halt('STOPPED')
         verdict, category = self.answer
@@ -598,7 +609,7 @@ class MissionFSM(Node):
                     continue
                 o = self.object
                 if o is None or time.monotonic() - self.object_t > 1.0:
-                    self.drive_twist(0, 0)  # lost it: wait for the localizer
+                    self.drive_twist(0, 0)  # 대상을 놓쳤으면 localizer의 갱신을 기다림
                     time.sleep(0.05)
                     continue
                 x, y = o.pose.position.x, o.pose.position.y
@@ -689,7 +700,7 @@ class MissionFSM(Node):
         return 'VERIFY_PLACE'
 
     def verify_place(self):
-        # ponytail: the D435 check of the bin from the look pose is not written: a place counts as picked
+        # 미구현(ponytail): look 자세에서 D435로 수거함을 확인하는 기능이 없어 놓기를 picked로 계산
         self.remember(*self.goal, self.category, 'picked')
         self.last_place, self.confirm_wait = time.monotonic(), 0.0
         return 'UNDOCK'
@@ -735,7 +746,7 @@ class MissionFSM(Node):
         return 'INIT'
 
     def halt(self, why):
-        """Stop everything; INIT waits for the next order."""
+        """모든 동작을 정지하고 INIT에서 다음 명령을 기다림."""
         self.stop_nav()
         self.drive_twist(0, 0)
         if why == 'STALE':
@@ -743,7 +754,7 @@ class MissionFSM(Node):
         return 'INIT'
 
     def run(self, episodes=0):
-        """Run from INIT; return after this many DONEs (0: run on)."""
+        """INIT부터 실행. DONE이 지정 횟수에 도달하면 반환(0이면 계속 실행)."""
         state, finished = 'INIT', 0
         while rclpy.ok():
             if self.stop_requested and state != 'INIT':
@@ -787,8 +798,8 @@ def main():
     initial = tuple(args.initial_pose) if args.initial_pose else initial
     arm = {} if args.arm_pose == 'none' else {n: srdf_pose(n) for n in ARM_PRESETS}
 
-    # Ctrl+C reaches this code while ROS is still up (cancel Nav2, stop the wheels); only the first signal counts:
-    # under `ros2 run` it comes twice and the second would cut the cleanup short.
+    # ROS가 살아 있을 때 Ctrl+C를 처리하여 Nav2를 취소하고 바퀴를 정지. 첫 번째 신호만 처리:
+    # `ros2 run`에서는 두 번 전달되므로 두 번째 신호가 정리 작업을 중단하지 않도록 함.
     def interrupt(*_):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -811,7 +822,7 @@ def main():
         node.stop_nav()
         node.drive_twist(0, 0)
         time.sleep(0.1)
-    executor.shutdown()  # then join: a spin thread still running when Python exits aborts it (rclpy, exit -6)
+    executor.shutdown()  # 이후 join: Python 종료 시 spin 스레드가 실행 중이면 프로세스가 비정상 종료됨(rclpy, 종료 코드 -6)
     spin.join()
     rclpy.try_shutdown()
 

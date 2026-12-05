@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""English mission orders -> (intent, categories) by keywords: what mission_fsm.py does with an order in INIT.
+"""영어 미션 명령을 키워드로 (intent, categories)에 매핑. mission_fsm.py가 INIT에서 명령을 처리하는 방식.
 
-    python3 command.py            # self-check
+    python3 command.py            # 자가 검증
 
-Goes to autobot-smrt-rycl: ros_ws/src/mission/scripts/command.py. intent: start | stop | none. categories (start
-only): some of CATEGORIES, all of them when the order names none ("clean all", "start"). A stop word wins over
-everything, a negation ("don't", "not yet") is none, and a start needs a start verb: some verbs say it alone (start,
-clean, tidy), the others need an object (a category or "all": "pick up the cans", but not "get me a coffee").
-No VLM here on purpose: the orders are a handful of words, the keywords read them exactly and explainably; the VLM
-works in INSPECT (the image -> can / pet / carton / nothing).
+저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/command.py.
+intent: start | stop | none. categories는 start일 때만 사용하며 CATEGORIES의 일부 또는 전체이다.
+분류를 명시하지 않은 "clean all", "start"는 모든 분류를 선택한다.
+정지 단어가 최우선이며, 부정 표현("don't", "not yet")은 none이다. 시작에는 시작 동사가 필요하다.
+start, clean, tidy는 단독으로 가능하지만 다른 동사는 분류 또는 "all" 같은 목적어가 필요하다.
+예를 들어 "pick up the cans"는 허용하고 "get me a coffee"는 거절한다.
+명령이 소수의 단어로 구성되므로 정확하고 설명 가능한 키워드 방식을 사용하며 VLM은 쓰지 않는다.
+VLM은 INSPECT에서 영상의 can / pet / carton / nothing 판별에 사용한다.
 """
 import re
 
@@ -17,15 +19,15 @@ _CATEGORY = {'can': r'\bcans?\b|\balumin(i)?um\b|\bsoda\b|\bcoke\b|\bbeer\b',
              'pet': r'\bpets?\b|\bbottles?\b|\bplastics?\b',
              'carton': r'\bcartons?\b|\bpaper\b|\bmilk\b|\bjuice boxe?s?\b'}
 _ALL = r'\ball\b|\beverything\b|\btrash\b|\bgarbage\b|\brubbish\b|\blitter\b|\brecycl\w*|\bwaste\b|\bjunk\b'
-_START_ALONE = r'\b(start|begin|clean|tidy|clear)\b'  # enough on their own: "start", "clean up"
-_START = _START_ALONE + r'|\b(pick|collect|gather|grab|get|fetch|remove|sort|take|bring|go)\b'  # need an object
+_START_ALONE = r'\b(start|begin|clean|tidy|clear)\b'  # 단독으로 시작 명령이 되는 표현: "start", "clean up"
+_START = _START_ALONE + r'|\b(pick|collect|gather|grab|get|fetch|remove|sort|take|bring|go)\b'  # 목적어가 필요한 동사
 _STOP = r'\b(stop|halt|pause|freeze|abort|cancel|quit|enough)\b'
 _NOT = r"\b(don'?t|do not|never|not yet|nothing)\b"
 
 
 def parse(text):
-    """(intent, categories) of an English order."""
-    t = re.sub(r"\b(can|could) (you|we|i|u|it)\b", ' ', text.lower())  # the modal "can", not the can
+    """영어 명령의 (intent, categories)를 반환."""
+    t = re.sub(r"\b(can|could) (you|we|i|u|it)\b", ' ', text.lower())  # 캔을 뜻하는 명사가 아니라 가능 여부를 묻는 조동사 "can"
     if re.search(_STOP, t):
         return 'stop', []
     if re.search(_NOT, t):
@@ -43,8 +45,9 @@ _FIRST = r"\b(first|instead|before|rather)\b"
 
 
 def parse_answer(text, asked):
-    """CONFIRM: the answer to "pick up this <asked>?" -> ('yes' | 'no' | 'redirect' | 'none', category for redirect).
-    redirect = "<another category> first": skip this one and go for that category next."""
+    """CONFIRM: "pick up this <asked>?"에 대한 답을 해석.
+    반환값: ('yes' | 'no' | 'redirect' | 'none', redirect일 때의 분류).
+    redirect = "<다른 분류> first": 현재 물체를 건너뛰고 해당 분류를 먼저 수거."""
     t = re.sub(r"\b(can|could) (you|we|i|u|it)\b", ' ', text.lower())
     cats = [c for c in CATEGORIES if re.search(_CATEGORY[c], t)]
     other = [c for c in cats if c != asked]

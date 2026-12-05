@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""recycling_localizer (flowchart, PC): wrist D435 aligned depth -> objects on the floor.
+"""recycling_localizer(플로우차트, PC): 손목 D435의 정렬된 깊이 영상에서 바닥 위 물체 검출.
 
     ros2 run recycling_perception recycling_localizer.py [--ros-args -p use_sim_time:=true]
 
-Goes to autobot-smrt-rycl: ros_ws/src/perception/scripts/recycling_localizer.py. Geometry in localize.py (RANSAC floor,
-1 cm cut, clusters, PCA yaw, top height). Publishes, RELIABLE keep last 1 volatile (docs/qos.md):
-  /perception/recycling_candidates  geometry_msgs/PoseArray, map: every object that is not an obstacle and not at a
-                                    map wall or bin (SCAN, PATROL); orientation = yaw
-  /perception/recycling_pose        geometry_msgs/PoseStamped, base_footprint: the nearest such object (APPROACH);
-                                    position.z = its top height above the floor (> 0.10 m standing), orientation = yaw
-Parameters: depth_topic, info_topic, rate (Hz), gripper_mask (normalized image boxes x0 y0 x1 y1 ..., the fingers),
-wall_clearance (m from an occupied map cell).
+저장 위치: autobot-smrt-rycl/ros_ws/src/perception/scripts/recycling_localizer.py.
+기하 처리는 localize.py에서 수행(RANSAC 바닥 추정, 1 cm 높이 절단, 군집화, PCA yaw, 최고 높이).
+발행 QoS: RELIABLE, keep last 1, volatile(docs/qos.md).
+  /perception/recycling_candidates  geometry_msgs/PoseArray, map 좌표계. 장애물이 아니며 지도 벽·수거함과
+                                    떨어진 모든 물체(SCAN, PATROL용). orientation = yaw
+  /perception/recycling_pose        geometry_msgs/PoseStamped, base_footprint 좌표계. 위 조건의 최근접 물체
+                                    (APPROACH용). position.z = 바닥 위 최고 높이(0.10 m 초과면 서 있음), orientation = yaw
+파라미터: depth_topic, info_topic, rate(Hz), gripper_mask(정규화한 손가락 영역 x0 y0 x1 y1 ...),
+wall_clearance(지도 점유 셀에서 떨어질 거리, m).
 """
 import math
 import threading
 
+import cv2
 import numpy as np
 import rclpy
 from geometry_msgs.msg import Pose, PoseArray, PoseStamped
@@ -22,7 +24,7 @@ from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_ros import Buffer, TransformListener
 
 from localize import is_obstacle, objects, points_from_depth, transform
@@ -48,16 +50,16 @@ class Localizer(Node):
     def __init__(self):
         super().__init__('recycling_localizer')
         p = self.declare_parameter
-        depth_topic = p('depth_topic', '/camera/wrist/aligned_depth_to_color/image_raw').value
+        depth_topic = p('depth_topic', '/camera/wrist/aligned_depth_to_color/image_raw/compressedDepth').value
         info_topic = p('info_topic', '/camera/wrist/aligned_depth_to_color/camera_info').value
-        self.mask_boxes = list(p('gripper_mask', [0.30, 0.72, 1.0, 1.0]).value)  # the fingers: lower centre and right
+        self.mask_boxes = list(p('gripper_mask', [0.30, 0.72, 1.0, 1.0]).value)  # 그리퍼 손가락 영역: 화면 아래 중앙과 오른쪽
         self.wall_clearance = p('wall_clearance', 0.06).value
         rate = p('rate', 5.0).value
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
         self.lock = threading.Lock()
         self.depth = self.info = self.dist = self.map_info = None
-        self.create_subscription(Image, depth_topic, lambda m: setattr(self, 'depth', m), qos_profile_sensor_data)
+        self.create_subscription(CompressedImage, depth_topic, lambda m: setattr(self, 'depth', m), qos_profile_sensor_data)
         self.create_subscription(CameraInfo, info_topic, lambda m: setattr(self, 'info', m), 10)
         self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         self.candidates = self.create_publisher(PoseArray, '/perception/recycling_candidates', RESULT)
@@ -88,24 +90,25 @@ class Localizer(Node):
         depth, info = self.depth, self.info
         if depth is None or info is None:
             return
-        if depth.encoding in ('16UC1', 'mono16'):
-            d = np.frombuffer(bytes(depth.data), np.uint16).reshape(depth.height, depth.width) / 1000.0
-        elif depth.encoding == '32FC1':
-            d = np.frombuffer(bytes(depth.data), np.float32).reshape(depth.height, depth.width).astype(float)
-        else:
-            self.get_logger().warning(f'depth encoding {depth.encoding} not handled', throttle_duration_sec=10.0)
+        # compressedDepth(Wi-Fi): 12 바이트 헤더(형식 · 양자화 파라미터) 뒤에 16UC1 PNG(mm), 무손실
+        if not depth.format.startswith('16UC1') or 'compressedDepth png' not in depth.format:
+            self.get_logger().warning(f'depth format {depth.format!r} not handled', throttle_duration_sec=10.0)
             return
+        img = cv2.imdecode(np.frombuffer(bytes(depth.data)[12:], np.uint8), cv2.IMREAD_UNCHANGED)
+        if img is None:
+            return
+        d = img / 1000.0
         stamp = Time.from_msg(depth.header.stamp)
         try:
             cam = self.tf.lookup_transform('base_footprint', depth.header.frame_id, stamp)
             base = self.tf.lookup_transform('map', 'base_footprint', stamp)
         except Exception:
-            try:  # the newest when the image's time is not in the buffer yet
+            try:  # 영상 시각의 TF가 아직 버퍼에 없으면 최신 TF 사용
                 cam = self.tf.lookup_transform('base_footprint', depth.header.frame_id, Time())
                 base = self.tf.lookup_transform('map', 'base_footprint', Time())
             except Exception:
                 return
-        pts = points_from_depth(d, info.k, mask=self.mask(depth.height, depth.width))
+        pts = points_from_depth(d, info.k, mask=self.mask(*d.shape))
         t = cam.transform
         found = objects(transform(pts, quat_matrix(t.rotation), [t.translation.x, t.translation.y, t.translation.z]))
         b = base.transform

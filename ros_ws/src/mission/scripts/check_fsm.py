@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Self-check: the whole mission of mission_fsm.py in fake_servers.py's small world, one process, no robot.
+"""자가 검증: 로봇 없이 한 프로세스에서 fake_servers.py의 가상 환경으로 mission_fsm.py 전체 미션 실행.
 
     source ros_ws/install/setup.bash && ROS_DOMAIN_ID=79 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST \
         python3 ros_ws/src/mission/scripts/check_fsm.py
 
-Goes to autobot-smrt-rycl: ros_ws/src/mission/scripts/check_fsm.py. Uses the real waypoints.yaml and the SRDF presets.
-1. "clean all", auto-confirm: all three objects (can, pet, carton on the patrol loop) found while patrolling or by
-   SCAN, inspected (the first one unsure -> REINSPECT), approached, picked, carried, docked, placed, undocked;
-   RETURN_HOME, DONE; no /cmd_vel while Nav2 drove; every arm preset used
-2. "pick up the cans", answers through /mission/answer: the can confirmed "yes" and picked, the others skipped
-3. small talk refused, then a stop order while Nav2 drives (GOTO_OBJECT): Nav2 cancelled, back to INIT
-Run it on its own ROS domain: anything else on the domain mixes in.
+저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/check_fsm.py. 실제 waypoints.yaml과 SRDF 프리셋 사용.
+1. "clean all", 자동 확인: 순찰 또는 SCAN으로 세 물체(can, pet, carton)를 발견하고 판별한다.
+   첫 물체는 확신 부족으로 REINSPECT를 거친 뒤 접근·집기·운반·도킹·놓기·후진한다.
+   RETURN_HOME, DONE까지 진행하며 Nav2 주행 중 /cmd_vel 발행이 없고 모든 팔 프리셋이 사용되어야 한다.
+2. "pick up the cans", /mission/answer로 응답: 캔은 "yes"로 확인하여 수거하고 나머지는 건너뛴다.
+3. 잡담을 거절한 뒤 Nav2 주행(GOTO_OBJECT) 중 정지 명령: Nav2를 취소하고 INIT으로 돌아간다.
+독립 ROS domain에서 실행해야 한다. 같은 domain의 다른 노드는 검증에 영향을 준다.
 """
 import threading
 import time
@@ -57,7 +57,7 @@ def main():
     spin.start()
     assert orders.wait_for_service(timeout_sec=10.0)
 
-    # 1. the whole mission
+    # 1. 전체 미션
     t0 = time.monotonic()
     t = run_episode(fsm)
     call(fsm, orders, 'clean all')
@@ -76,7 +76,7 @@ def main():
     assert {bins[c][:2] for c in bins} <= set(fake.nav_goals), fake.nav_goals
     first = f'mission: {len(h)} states in {time.monotonic() - t0:.0f} s, 3 picked'
 
-    # 2. only the cans, the question answered on /mission/answer
+    # 2. 캔만 수거하며 /mission/answer로 질문에 응답
     fake.reset_world()
     fake.unsure_first, fsm.auto_confirm, fsm.history = False, False, []
     t = run_episode(fsm)
@@ -93,13 +93,13 @@ def main():
     assert status == [('can', 'picked'), ('carton', 'skipped'), ('pet', 'skipped')], fsm.summary
     assert asked == ['can'] and 'CONFIRM' in fsm.history, (asked, fsm.history)
 
-    # 3. small talk, then stop while Nav2 drives
+    # 3. 잡담을 거절한 뒤 Nav2 주행 중 정지
     fake.reset_world()
     fsm.history = []
     t = run_episode(fsm)
     assert not call(fsm, orders, 'what is the weather today?').accepted
     call(fsm, orders, 'clean all')
-    while not (fsm.history[-1:] == ['GOTO_OBJECT'] and fake.active_goals):  # Nav2 driving
+    while not (fsm.history[-1:] == ['GOTO_OBJECT'] and fake.active_goals):  # Nav2 주행 중
         time.sleep(0.02)
     assert call(fsm, orders, 'stop').accepted
     end = time.monotonic() + 10.0
@@ -107,9 +107,9 @@ def main():
         time.sleep(0.05)
     assert fsm.waiting and fsm.history[-1] == 'INIT' and fake.active_goals == 0, (fsm.history, fake.active_goals)
 
-    # 4. the bin unreachable: one retry, PUT_DOWN, then PATROL(k) goes on (flowchart), the run still ends
+    # 4. 수거함에 도달 불가: 한 번 재시도 후 PUT_DOWN, PATROL(k) 재개(플로우차트), 미션은 끝까지 종료
     fake.reset_world()
-    fake.fail, fsm.auto_confirm, fsm.history = {'bin'}, True, []  # episode 3's run still waits in INIT
+    fake.fail, fsm.auto_confirm, fsm.history = {'bin'}, True, []  # 에피소드 3의 실행은 아직 INIT에서 대기 중
     call(fsm, orders, 'pick up the cans')
     t.join(300.0)
     h = fsm.history

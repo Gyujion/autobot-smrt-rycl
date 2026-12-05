@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Talk to the robot in English: orders to /mission/command, answers to /mission/answer; prints the FSM's reply.
+"""영어로 로봇에 명령: /mission/command로 명령, /mission/answer로 응답을 보내고 FSM의 답을 출력.
 
-    ros2 run waffle_mission chat.py "pick up the cans"     # one order
-    ros2 run waffle_mission chat.py                        # a prompt: one line at a time, Ctrl+D or Ctrl+C ends
+    ros2 run waffle_mission chat.py "pick up the cans"     # 명령 한 번 전송
+    ros2 run waffle_mission chat.py                        # 한 줄씩 입력, Ctrl+D 또는 Ctrl+C로 종료
 
-Goes to autobot-smrt-rycl: ros_ws/src/mission/scripts/chat.py. Orders: "clean all", "pick up the cans and the
-bottles", "stop", ... (command.py); the FSM starts on one in INIT and stops on "stop" in any state.
-While the FSM asks (CONFIRM: /mission/ask, latched, "pick up the can? ..."), a line is the answer: "yes", "no",
-"bottles first" (command.parse_answer); "stop" is always an order.
+저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/chat.py.
+명령 예: "clean all", "pick up the cans and the bottles", "stop" 등(command.py).
+FSM은 INIT에서 시작 명령을 받으면 실행하고, 어느 상태에서든 "stop"을 받으면 멈춘다.
+질문 중에는(CONFIRM: /mission/ask에 보존되는 "pick up the can? ...") 입력한 줄을 응답으로 처리한다.
+응답 예: "yes", "no", "bottles first"(command.parse_answer). "stop"은 항상 명령으로 처리한다.
 """
 import sys
 import threading

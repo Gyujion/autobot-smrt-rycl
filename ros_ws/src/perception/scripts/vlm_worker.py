@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""SmolVLM2 in its own venv, no ROS: vlm_node.py starts it and talks one JSON line each way over stdin/stdout.
+"""별도 가상환경에서 ROS 없이 SmolVLM2 실행. vlm_node.py가 시작하고 표준 입출력으로 JSON 한 줄씩 주고받음.
 
     <VLM venv>/bin/python -I vlm_worker.py
 
-Goes to autobot-smrt-rycl: ros_ws/src/perception/scripts/vlm_worker.py. The VLM venv is vla/.venv_vlm
-(vla/setup_vlm_env.sh: torch + transformers, kept apart from ROS's Python); any venv with torch and transformers >= 5.
-Out: {"ready": true, ...} once, then per request {"jpeg": base64, "box": [x0, y0, x1, y1] or null} ->
-{"probs": {"can": p, "plastic bottle": p, "carton": p, "nothing": p}, "ms": n}, or {"error": ...}.
-Classification as vla/vlm_check_d435.py: softmax over the summed log-probabilities of each label after the prompt.
+저장 위치: autobot-smrt-rycl/ros_ws/src/perception/scripts/vlm_worker.py.
+VLM 가상환경은 vla/.venv_vlm(vla/setup_vlm_env.sh: torch + transformers, ROS Python과 분리).
+torch와 transformers >= 5가 있는 다른 가상환경도 사용할 수 있다.
+출력: 최초 한 번 {"ready": true, ...}. 이후 요청마다
+{"jpeg": base64, "box": [x0, y0, x1, y1] 또는 null} ->
+{"probs": {"can": p, "plastic bottle": p, "carton": p, "nothing": p}, "ms": n}. 오류 시 {"error": ...}.
+분류 방식은 vla/vlm_check_d435.py와 동일: 프롬프트 다음에 오는 각 라벨의 로그 확률 합에 softmax 적용.
 """
 import base64
 import io
@@ -30,7 +32,7 @@ def main():
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     dtype = torch.bfloat16 if device == 'cuda' else torch.float32
     proc = AutoProcessor.from_pretrained(MODEL)
-    proc.image_processor.do_image_splitting = False  # one tile: faster, the crop is small anyway
+    proc.image_processor.do_image_splitting = False  # 타일 하나만 사용: 잘라낸 영상이 작으므로 더 빠름
     model = AutoModelForImageTextToText.from_pretrained(MODEL, dtype=dtype).to(device).eval()
     msgs = [{'role': 'user', 'content': [{'type': 'image'}, {'type': 'text', 'text': PROMPT}]}]
     prompt = proc.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
@@ -53,7 +55,7 @@ def main():
                     scores.append(float(logp.gather(-1, tgt[:, None])[:, 0][n_prompt - 1:].sum()))
             p = torch.softmax(torch.tensor(scores), 0).tolist()
             reply = {'probs': {lab: round(v, 4) for lab, v in zip(LABELS, p)}, 'ms': round((time.time() - t) * 1000)}
-        except Exception as e:  # a bad request must not end the worker
+        except Exception as e:  # 잘못된 요청 하나 때문에 worker가 종료되면 안 됨
             reply = {'error': f'{type(e).__name__}: {e}'}
         print(json.dumps(reply), flush=True)
 

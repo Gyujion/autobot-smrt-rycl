@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""vla_node (flowchart, PC GPU): /manipulation/pick, SmolVLA picks the object in front of the gripper.
+"""vla_node(플로우차트, PC GPU): /manipulation/pick에서 SmolVLA로 그리퍼 앞 물체를 집음.
 
     ros2 run recycling_manipulation vla_node.py --python <VLA venv python> --policy <checkpoint pretrained_model>
         [--ros-args -p use_sim_time:=true]
 
-Goes to autobot-smrt-rycl: ros_ws/src/manipulation/scripts/vla_node.py. Per goal: the policy is reset, then 15 times a
-second the newest wrist colour image and /joint_states go to SmolVLA (vla_worker.py, in the VLA venv's Python) and
-its next joint target goes out as a one-point JointTrajectory to /arm_controller/joint_trajectory (joint1..4) and
-/gripper_controller/joint_trajectory (gripper_left_joint), clamped to the URDF limits. It stops after --steps steps
-(the timeout: about 1.5-2 x the longest successful pick, SESSION_HANDOFF 3.4) or on cancel. Grasp check by rule: the
-gripper closed on something, i.e. it stopped more than GRASP_MARGIN short of its closed stop (the servo runs in current
-limit mode, so an object stops it). Task text: "pick up the <item name>", the template of the training data.
+저장 위치: autobot-smrt-rycl/ros_ws/src/manipulation/scripts/vla_node.py.
+목표마다 정책을 초기화한 뒤, 초당 15회 최신 손목 컬러 영상과 /joint_states를 SmolVLA에 전달한다.
+vla_worker.py는 VLA 가상환경의 Python으로 실행된다. 다음 관절 목표는 URDF 한계로 제한한 뒤
+/arm_controller/joint_trajectory(joint1..4)와 /gripper_controller/joint_trajectory(gripper_left_joint)에
+점 하나짜리 JointTrajectory로 발행한다. --steps 스텝을 실행하거나 취소되면 정지한다.
+시간 제한은 성공한 집기 중 가장 오래 걸린 시간의 약 1.5~2배로 설정한다(SESSION_HANDOFF 3.4).
+파지 판정: 그리퍼가 완전히 닫힌 위치에서 GRASP_MARGIN 이상 남은 채 멈추면 물체를 잡았다고 본다.
+서보가 전류 제한 모드로 동작하므로 물체에 닿으면 멈춘다.
+작업 문장은 학습 데이터 템플릿인 "pick up the <item name>"을 사용한다.
 """
 import argparse
 import base64
@@ -34,11 +36,11 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 HERE = Path(__file__).resolve().parent
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
-# model/waffle.urdf limits
+# model/waffle.urdf의 관절 한계
 LIMITS = [(-2.827, 2.827), (-2.1, 1.5708), (-0.9425, 1.55), (-1.5, 2.042), (-0.018, 0.0229)]
-CLOSED = -0.0063  # m, the gripper's closed stop
-GRASP_MARGIN = 0.003  # m short of closed = something is in the gripper
-ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'carton': 'carton'}  # vla/robot/demo_pick.py --item
+CLOSED = -0.0063  # 단위 m, 그리퍼가 완전히 닫히는 위치
+GRASP_MARGIN = 0.003  # 완전히 닫힌 위치까지 남은 거리(m): 이만큼 남으면 물체를 잡은 것으로 판단
+ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'carton': 'carton'}  # vla/robot/demo_pick.py의 --item 항목
 HZ = 15.0
 
 
@@ -77,8 +79,6 @@ class VlaNode(Node):
         super().__init__('vla_node')
         self.worker, self.steps = worker, steps
         self.image = self.joints = None
-        self.create_subscription(CompressedImage, '/camera/wrist/color/image_raw/compressed',
-                                 lambda m: setattr(self, 'image', m), qos_profile_sensor_data)
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.arm = self.create_publisher(JointTrajectory, '/arm_controller/joint_trajectory', QoSProfile(depth=1))
         self.gripper = self.create_publisher(JointTrajectory, '/gripper_controller/joint_trajectory', QoSProfile(depth=1))
@@ -91,7 +91,7 @@ class VlaNode(Node):
             self.joints = [pos[j] for j in JOINTS]
 
     def send(self, target):
-        dt = Duration(sec=0, nanosec=int(1e9 / HZ * 1.5))  # a little past the next step: no stop between points
+        dt = Duration(sec=0, nanosec=int(1e9 / HZ * 1.5))  # 다음 스텝보다 약간 길게 지정하여 궤적점 사이에서 멈추지 않도록 함
         arm = JointTrajectory(joint_names=JOINTS[:4],
                               points=[JointTrajectoryPoint(positions=target[:4], time_from_start=dt)])
         grip = JointTrajectory(joint_names=JOINTS[4:], points=[JointTrajectoryPoint(positions=target[4:], time_from_start=dt)])
@@ -99,6 +99,19 @@ class VlaNode(Node):
         self.gripper.publish(grip)
 
     def pick(self, goal_handle):
+        # color 는 잡는 동안만 구독(PATROL · SCAN · APPROACH 는 depth 만 Wi-Fi 로)
+        self.image = None
+        sub = self.create_subscription(CompressedImage, '/camera/wrist/color/image_raw/compressed',
+                                       lambda m: setattr(self, 'image', m), qos_profile_sensor_data)
+        end = time.monotonic() + 2.0
+        while self.image is None and time.monotonic() < end:
+            time.sleep(0.02)
+        try:
+            return self.grasp(goal_handle)
+        finally:
+            self.destroy_subscription(sub)
+
+    def grasp(self, goal_handle):
         task = f'pick up the {ITEM_NAME.get(goal_handle.request.category, goal_handle.request.category)}'
         fb = Pick.Feedback()
         if self.image is None or self.joints is None or not self.worker.ask({'reset': True}):
@@ -124,7 +137,7 @@ class VlaNode(Node):
         fb.stage = 'check'
         goal_handle.publish_feedback(fb)
         gripper = self.joints[4]
-        held = gripper > CLOSED + GRASP_MARGIN and gripper < 0.012  # closed on something, not left open
+        held = gripper > CLOSED + GRASP_MARGIN and gripper < 0.012  # 열린 채로 남은 것이 아니라 물체에 걸려 닫힘이 멈춘 상태
         if held:
             goal_handle.succeed()
         else:

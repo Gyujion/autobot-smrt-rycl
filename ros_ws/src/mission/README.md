@@ -171,24 +171,26 @@ export ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && unset ROS_STA
 | 1 | `$ISAAC_SIM_PYTHON sim/run_virtual.py scene` | Isaac Sim, 바닥 + 경기장(미로) 씬 `sim/scene.usda`. 초록 `[vopencr] SIM READY` 까지 |
 | 2 | `ros_ws/start.sh mode:=virtual` | 팀 Fast DDS 설정(`ros_ws/fastdds.xml`)으로 실물과 같은 bringup 을 가상 보드에 붙인다. 초록 `BRINGUP READY` 까지 |
 | 3 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/arena.yaml controller:=mppi use_sim_time:=true rviz:=true` | map_server + AMCL + Nav2(RPP) + rviz. **Cartographer 는 띄우지 않는다** |
-| 4 · 5 | `ros2 run waffle_mission fake_servers.py --no-nav --objects "can 0.45 1.11" --ros-args -p use_sim_time:=true` 와 `ros2 run waffle_mission mission_fsm.py ~/git/autobot-smrt-rycl/ros_ws/src/navigation/config/waypoints.yaml --objects 1 --initial-pose 0.446 1.409 -1.53 --use-sim-time` | 가짜 인지 · pick (Nav2 · 팔은 진짜) + FSM. 물체 = 씬의 `grasp_block`. `--initial-pose` = 씬의 로봇 시작 자세. 씬에 수거함 · 물체가 들어가면 `ros2 launch waffle_mission mission.launch.py fake:=ai use_sim_time:=true` 하나로 |
+| 4 | `ros2 launch waffle_mission mission.launch.py fake:=ai use_sim_time:=true fake_objects:=isaac objects:=5` | FSM + 가짜 인지 · pick (Nav2 · 팔은 진짜). `fake_objects:=isaac` = 씬의 물체 5 개 위치(캔 2, 페트 2, 종이팩 1). 사람 없이 돌릴 때는 `auto_confirm:=true` |
 | 6 | `ros2 run waffle_mission dashboard.py --ros-args -p use_sim_time:=true` | 터미널 상태 대시보드 |
 | 7 | `ros2 run waffle_mission chat.py` | 명령 프롬프트. `clean all` 을 치면 PATROL 로 넘어간다. `stop` 은 언제든 |
 
 다 끌 때는 각 터미널 Ctrl+C, 남은 게 있으면 `STOP_DOMAIN=30 ros_ws/stop.sh` (domain 30 의 ROS 프로세스와 Fast DDS 공유 메모리
 정리. Isaac 은 따로 끈다).
 
-씬 좌표: 미로의 왼쪽 아래 기둥 중심 = 맵 (0.075, 0.045). 로봇은 맵 (0.446, 1.409) 에서 남쪽(-Y)을 보고 시작하고,
-AMCL 기본 시작점(0.55, 0.55, 시작 마크)과 다르다. 그래서 FSM INIT 이 `--initial-pose` 를 `/initialpose` 로 보낸다.
+씬 (`simulation` 브랜치, 12-04): 미로 중심 = 맵 (1.2, 1.0). 로봇은 시작 마크 (0.55, 0.55) 에서 +X 를 보고 시작해서 AMCL
+기본 시작점과 같다(`--initial-pose` 필요 없음). 수거함 `bin_can` · `bin_pet` · `bin_paper` 는 x 2.2175 (앞면 2.12), y 0.5 · 1.0 · 1.5,
+AprilTag tag36h11 30 · 31 · 32. 물체: coke_0 (1.10, 1.32), coke_5 (1.57, 1.16), bottle_01 (1.22, 0.65), bottle_nolabel
+(1.33, 1.33), carton (1.31, 0.88). 수거함 · 물체는 질량이 있는 강체라 로봇이 밀면 움직인다. 꼬이면 Isaac 을 다시 띄운다.
 
 ### 시나리오와 확인할 것
 
-**0. 주행만 (FSM 전에)** — 터미널 1–3 만. rviz **2D Pose Estimate** 로 로봇 위치(맵 0.45, 1.41, 아래쪽 화살표)를 찍으면
-스캔(빨간 점)이 벽에 붙어야 한다. **Nav2 Goal** 로 시작 마크(0.55, 0.55) 근처를 찍어 도착하는지 본다.
+**0. 주행만 (FSM 전에)** — 터미널 1–3 만. rviz 에서 스캔(빨간 점)이 벽에 붙는지 보고, **Nav2 Goal** 로 수거함 준비 위치
+(1.80, 1.00, +X) 를 찍어 **+X 를 보고** 서는지 본다(12-04 까지는 `use_final_approach_orientation: true` 때문에 방향을 무시했다).
 
-**1. 한 물체 (터미널 4–7)** — `chat.py` 에 `clean all`, 질문이 오면 `yes`. `/mission/state` 가
-INIT → PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.45 m) → INSPECT → CONFIRM → APPROACH → PICK(가짜) → NAV_TO_BIN(carry 자세, `bin_can`)
-→ DOCK → PLACE(place_can 자세, 그리퍼 열기) → VERIFY_PLACE → UNDOCK → RETURN_HOME → DONE 로 간다.
+**1. 전체 (터미널 4–7)** — `chat.py` 에 `clean all`, 질문이 오면 `yes`. 물체마다 `/mission/state` 가
+PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.45 m) → INSPECT → CONFIRM → APPROACH → PICK(가짜) → NAV_TO_BIN(carry 자세)
+→ DOCK → PLACE → VERIFY_PLACE → UNDOCK → PATROL, 5 개가 끝나면 RETURN_HOME → DONE.
 
 **통과 기준**
 
@@ -196,8 +198,17 @@ INIT → PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.45 m
 - APPROACH 동안 로봇이 덜덜거리지 않는다 (Nav2 와 FSM 이 `/cmd_vel` 을 번갈아 내면 떨린다).
 - 수거함 앞에서 DOCK 이 `/scan` 앞 거리로 멈춘다 (시뮬 씬에 수거함이 없으면 DOCK_FAILED → PUT_DOWN).
 
-**예상되는 문제**
+**12-04 domain 79 headless 시험 결과** (`fake:=ai fake_objects:=isaac objects:=5 auto_confirm:=true`)
 
-- 시뮬 미로는 2.24 × 1.89 m, 맵(도면) 은 2.25 × 1.91 m. 1 % 차이라 AMCL 에는 문제없다.
-- `sim/scene.usda` 의 `box_01–05` 는 다른 PC 경로(`/home/pa2/...`)를 가리켜 이 PC 에선 안 뜬다(경고만).
+- PATROL → SCAN → GOTO_OBJECT → INSPECT → CONFIRM → APPROACH → PICK → NAV_TO_BIN 는 물체 3 개 모두 통과했다.
+- **DOCK 은 시뮬에서 늘 DOCK_FAILED (`inf`) → PUT_DOWN.** 원인은 시뮬 LiDAR 다. `nearRangeM` 이 0.1 인데도 0.40 m 보다
+  가까운 것은 0(응답 없음)으로 나온다(모든 방향에서 최소 유효 거리 0.400). DOCK 은 뒷벽 0.371 m 에서 서야 하는데, 0.405 m
+  다음 스캔에서 정면이 전부 0 이 된다. 같은 이유로 시뮬에서는 Nav2 코스트맵과 collision_monitor 가 0.4 m 안쪽을 못 본다.
+  실물 LDS-03 은 0.1 m 까지 보이므로 시뮬 쪽 문제다.
+- 고친 것: ① Nav2 가 목표 방향을 무시하고 SUCCEEDED (`nav2_params.yaml` `use_final_approach_orientation: false`) ② SCAN 의
+  Nav2 spin 이 막혀서 결과가 오지 않으면 FSM 이 영원히 기다림 (spin `time_allowance` 30 s + 35 s 뒤 취소)
+- 느림: 이 노트북에서 headless 실시간 배율 0.7–0.9, controller 6–9 Hz. 1 m 남짓 주행에 55–75 s 가 걸려 GOTO_OBJECT 60 s
+  제한에 걸릴 때가 있다. `bin_can` 준비 위치 (1.80, 0.70) 에서 나가는 경로가 한 번 ABORTED (I1 끝 근처).
+- 가짜 PICK 은 Isaac 물체를 치우지 않는다. 다음 순찰에서 로봇이 그 물체를 밀 수 있다(물체는 LiDAR 높이보다 낮다).
+
 - 설치된 Isaac Sim 이 6.1.0 이고 레포는 6.2.0 에서 확인했다. 에러가 나면 `sim/README.md` 의 `sim/checks/` 를 먼저 돌린다.

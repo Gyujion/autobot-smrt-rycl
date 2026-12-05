@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""A small fake world for mission_fsm.py without a robot: Nav2, the robot, the arena, the perception, the arm.
+"""로봇 없이 mission_fsm.py를 실행하기 위한 가상 환경: Nav2, 로봇, 경기장, 인지, 팔을 모사.
 
     ros2 run waffle_mission fake_servers.py [--no-nav] [--objects "can 0.95 0.60, pet 1.45 0.95"] [--speed 1.0]
         [--absent-first] [--unsure-first]
 
-Goes to autobot-smrt-rycl: ros_ws/src/mission/scripts/fake_servers.py. One robot pose (x, y, yaw in the map) that
-everything moves and reads:
-- navigate_to_pose: drives the pose to the goal at --speed (feedback current_pose; like Nav2, PLAN s of nothing first;
-  cancel honoured; a zero /cmd_vel tail of TAIL s after it ends); spin: turns it in place
-- /cmd_vel (anyone else's): integrated into the pose when no goal runs (x CMD_SPEEDUP, the FSM's loops are closed);
-  a /cmd_vel while a goal or its tail runs is counted in cmd_vel_while_nav (two drivers)
-- TF map->odom->base_footprint, /odom, /scan (360 rays at the arena's walls, I1, I2 and the bins' side and back walls,
-  0.128 m up so the bins' 2.5 cm front lips are not seen)
-- objects: /perception/recycling_candidates (map, those within VIEW m), /perception/recycling_pose (the nearest, in
-  base_footprint), /perception/inspect (the object at the target; --absent-first: the first answer says nothing there,
-  --unsure-first: the first is 0.5 sure), /manipulation/pick (takes the object within 0.35 m ahead)
-- /arm_controller and /gripper_controller follow_joint_trajectory (reached in 0.2 s, goals recorded)
---no-nav: the real Nav2 and robot (Isaac): only the perception and the pick are fake. Tests: fail = {'nav', 'pick'}.
+저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/fake_servers.py.
+모든 기능이 지도상의 로봇 자세 (x, y, yaw) 하나를 공유하여 이동시키거나 읽는다.
+- navigate_to_pose: --speed로 목표까지 이동하고 current_pose를 피드백한다. Nav2처럼 처음 PLAN초는 대기한다.
+  취소를 처리하며 목표 종료 후 TAIL초간 0 속도 /cmd_vel을 발행한다. spin은 제자리 회전한다.
+- 외부 /cmd_vel: 목표가 실행 중이 아닐 때 CMD_SPEEDUP 배속으로 적분하여 FSM의 피드백 제어를 모사한다.
+  목표 실행 중 또는 종료 후 0 속도 발행 중 외부 /cmd_vel이 오면 cmd_vel_while_nav에 집계한다(제어 충돌).
+- TF map->odom->base_footprint, /odom, /scan: 경기장·I1·I2·수거함 옆벽과 뒷벽에 대한 360개 광선.
+  센서 높이가 0.128 m이므로 수거함의 2.5 cm 앞 턱은 보이지 않는다.
+- 물체: /perception/recycling_candidates(map, VIEW m 이내), /perception/recycling_pose(base_footprint의 최근접 물체),
+  /perception/inspect(목표의 물체 판별, --absent-first는 첫 응답이 없음, --unsure-first는 첫 확신도 0.5),
+  /manipulation/pick(전방 0.35 m 이내 물체 집기).
+- /arm_controller와 /gripper_controller의 follow_joint_trajectory: 0.2초에 도달하며 목표 기록.
+--no-nav: 실제 Nav2와 로봇(Isaac)을 사용하고 인지와 집기만 모사. 테스트용 실패 지정: fail = {'nav', 'pick'}.
 """
 import argparse
 import math
@@ -39,15 +39,15 @@ from sensor_msgs.msg import LaserScan
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
-OBJECTS = [('can', 0.95, 0.60), ('pet', 1.45, 0.95), ('carton', 0.90, 1.30)]  # on the patrol loop's legs
-TAIL = 0.5          # s of zero /cmd_vel after a goal ends (Nav2: velocity_smoother)
+OBJECTS = [('can', 0.95, 0.60), ('pet', 1.45, 0.95), ('carton', 0.90, 1.30)]  # 순찰 경로의 구간 위에 배치
+TAIL = 0.5          # 목표 종료 후 /cmd_vel에 0 속도가 이어지는 시간(s)(Nav2: velocity_smoother)
 TAIL_FRAME = 'fake_nav'
-PLAN = 0.2          # s a new goal reports distance 0 (Nav2 before its planner's first path)
-CMD_SPEEDUP = 4.0   # the FSM's own driving goes this much faster here
-VIEW = 1.0          # m: objects the wrist camera sees
-BIN_X = 1.7         # m: a Nav2 goal past this is a bin staging pose (fail = {'bin'})
-LIDAR = (-0.0212, 0.0)  # base_scan in base_footprint
-# walls as segments (map, m): arena, I1, I2, bins E1-E3 (side and back walls; the 2.5 cm front lip is under the LiDAR)
+PLAN = 0.2          # 새 목표가 거리 0을 보고하는 시간(s)(Nav2 플래너가 첫 경로를 만들기 전)
+CMD_SPEEDUP = 4.0   # 이 가상 환경에서 FSM 직접 주행 속도에 곱하는 배율
+VIEW = 1.0          # 단위 m: 손목 카메라가 물체를 볼 수 있는 거리
+BIN_X = 1.7         # 단위 m: 이 좌표를 넘는 Nav2 목표는 수거함 준비 위치로 판단(fail = {'bin'})
+LIDAR = (-0.0212, 0.0)  # base_footprint 기준 base_scan 위치
+# 벽 선분(map 좌표, m): 경기장, I1, I2, E1~E3 수거함(옆벽·뒷벽만 포함, 높이 2.5 cm 앞 턱은 LiDAR 아래)
 WALLS = [((0.075, 0.045), (2.325, 0.045)), ((2.325, 0.045), (2.325, 1.955)), ((2.325, 1.955), (0.075, 1.955)),
          ((0.075, 1.955), (0.075, 0.045)), ((1.575, 0.045), (1.575, 0.46)), ((0.82, 1.955), (0.82, 1.545))]
 for y0, y1 in ((0.378, 0.622), (0.878, 1.122), (1.378, 1.622)):
@@ -55,7 +55,7 @@ for y0, y1 in ((0.378, 0.622), (0.878, 1.122), (1.378, 1.622)):
 
 
 def ray(px, py, a):
-    """Distance from (px, py) along angle a to the nearest wall segment."""
+    """(px, py)에서 각도 a 방향으로 가장 가까운 벽 선분까지의 거리."""
     dx, dy, best = math.cos(a), math.sin(a), math.inf
     for (x1, y1), (x2, y2) in WALLS:
         ex, ey = x2 - x1, y2 - y1
@@ -99,7 +99,7 @@ class FakeServers(Node):
             self.create_subscription(TwistStamped, '/cmd_vel', self.on_cmd_vel, QoSProfile(depth=1), callback_group=g)
             self.create_timer(0.05, self.step, callback_group=g)
             self.create_timer(0.1, self.publish_scan, callback_group=g)
-        else:  # the real robot: its pose from the TF, for the objects seen from it
+        else:  # 실제 로봇: TF로 자세를 받아 보이는 물체를 계산
             self.tf = Buffer()
             self.tf_listener = TransformListener(self.tf, self)
         ActionServer(self, Pick, '/manipulation/pick', self.pick, callback_group=g)
@@ -115,9 +115,9 @@ class FakeServers(Node):
             self.objects = [dict(category=c, x=x, y=y) for c, x, y in (objects if objects is not None else OBJECTS)]
             self.held = None
 
-    # --- the robot ------------------------------------------------------------------------------------------------
+    # --- 로봇 ------------------------------------------------------------------------------------------------
     def step(self):
-        """20 Hz: integrate anyone's /cmd_vel when no goal runs, publish TF and /odom, the zero tail."""
+        """20 Hz: 목표가 없을 때 외부 /cmd_vel을 적분하고 TF·/odom 및 목표 종료 후 0 속도를 발행."""
         now = time.monotonic()
         with self.lock:
             if self.active_goals == 0 and now - self.twist_t < 0.5:
@@ -243,9 +243,9 @@ class FakeServers(Node):
         goal_handle.succeed()
         return FollowJointTrajectory.Result(error_code=FollowJointTrajectory.Result.SUCCESSFUL)
 
-    # --- the objects ----------------------------------------------------------------------------------------------
+    # --- 물체 ------------------------------------------------------------------------------------------------
     def in_robot(self, o):
-        """(x, y) of an object in base_footprint."""
+        """base_footprint 좌표계에서 물체의 (x, y)를 반환."""
         dx, dy = o['x'] - self.x, o['y'] - self.y
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         return dx * c + dy * s, -dx * s + dy * c
