@@ -31,8 +31,8 @@ CARTON = np.array([0.048, 0.035, 0.115])  # sim/assets/chocoemon, 원점 = 중�
 ROBOT_XY = (0.55, 0.55)                   # sim/pick_paper.usda 로봇 위치(world, yaw 0)
 PITCH = {'upright': 37.0, 'lying': 70.0}
 # 그리퍼 열림과 손가락 사이 최대 폭. 패드 간격 = 2 (열림 + 0.0098) - 0.0066 (캘리퍼 실측, waffle.vopencr):
-# 0.0229(URDF 상한, 예전 0.0262 열림 명령) → 58.8 mm, 양쪽 4 mm 여유. 팀 실물 기본 0.0189는 50.8 mm
-GRIP_OPEN = 0.0229
+# 0.0225(SRDF open, URDF 상한 0.0229 바로 아래: 실물이 끝에서 0.022908로 읽혀 한계 초과) → 58.0 mm, 양쪽 4 mm 여유
+GRIP_OPEN = 0.0225
 MAX_WIDTH = 2 * (GRIP_OPEN + 0.0098) - 0.0066 - 0.008
 PAD_BAND = 0.012
 # 쥐는 깊이: 종이팩 중심을 eef(패드 중심)보다 손끝 쪽으로 이만큼. 깊이 쥐면 닫을 때 손가락 뿌리 상자(root_b, link5 x 0.097~0.105)가
