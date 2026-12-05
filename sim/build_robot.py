@@ -108,9 +108,12 @@ LIDAR_TOPICS = ['/scan']
 # 8.7 m (measure/, 2026-11-30); 0.02 (the datasheet's +-20 mm) gave sigma ~10 mm at any range. 0.003 aims at ~1.5 mm
 # for the working range; RTX keeps it constant with range, so far returns are quieter than real.
 # D435 depth noise (waffle.sensors): sigma(z) = k * z^2 with k = subpixel / (fx_IR * baseline), the stereo-matching
-# error of the IR pair (also for the aligned depth, a reprojection of the same measurement); 0.08 px is a typical
-# RealSense subpixel RMS, fx_IR = 385 px, baseline 50 mm. Holes and IR texture effects are not modelled.
-DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.08 / (385.0 * 0.05))}
+# error of the IR pair (also for the aligned depth, a reprojection of the same measurement); fx_IR = 385 px, baseline
+# 50 mm. Subpixel 0.106 px (k 0.0055 /m): the real frame-to-frame std on a flat matte plane at 0.35-1.01 m, emitter on
+# (virtual-waffle-rmx52 depth_plane.py, 2026-12-05; was 0.08, a typical RealSense value). The real grows a little faster
+# (z^2.46): the sim is 0.2 mm high at 0.35 m and 0.6 mm low at 1.0 m. Not modelled: holes (none on that plane, 99.7-100 %
+# filled; dark, glossy and edges untested) and the real's fixed ripple, 1.6-3.8 mm RMS off the plane after averaging.
+DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.106 / (385.0 * 0.05))}
 # ros:jpeg_quality: the robot's compressed colour (config/d435.yaml 60, robot.launch.py Pi camera 80), so a policy sees the
 # same JPEG artefacts in the sim.
 # frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
