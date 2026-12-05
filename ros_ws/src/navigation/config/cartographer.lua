@@ -35,7 +35,9 @@ MAP_BUILDER.use_trajectory_builder_2d = true
 TRAJECTORY_BUILDER_2D.min_range = 0.15
 TRAJECTORY_BUILDER_2D.max_range = 2.5
 TRAJECTORY_BUILDER_2D.submaps.grid_options_2d.resolution = 0.02
-TRAJECTORY_BUILDER_2D.missing_data_ray_length = 3.
+-- No-return rays are inserted as free space this long; kept at max_range so a return just past max_range (cut to a
+-- miss) does not erase the obstacle it hit.
+TRAJECTORY_BUILDER_2D.missing_data_ray_length = 2.5
 TRAJECTORY_BUILDER_2D.use_imu_data = false
 TRAJECTORY_BUILDER_2D.use_online_correlative_scan_matching = true
 TRAJECTORY_BUILDER_2D.motion_filter.max_angle_radians = math.rad(0.1)
@@ -44,8 +46,11 @@ POSE_GRAPH.constraint_builder.min_score = 0.65
 POSE_GRAPH.constraint_builder.global_localization_min_score = 0.7
 
 
--- Walls only in this map: free-space rays erode noise cells in front of walls faster (default 0.49), so walls come
--- out thinner. Too low also erodes walls seen at a grazing angle.
-TRAJECTORY_BUILDER_2D.submaps.range_data_inserter.probability_grid_range_data_inserter.miss_probability = 0.45
+-- Default 0.49: with obstacles in the map, 0.45 let one free ray cancel one hit, so an obstacle seen from elsewhere
+-- (rays grazing its edge) was erased in a few scans. Hits stop counting at 0.9, so a long stop does not protect it.
+TRAJECTORY_BUILDER_2D.submaps.range_data_inserter.probability_grid_range_data_inserter.miss_probability = 0.49
+-- 0.65 (default 0.55): far walls get few, scattered hits on the 2 cm grid (1° beams are 3-4 cm apart at 2 m, plus range
+-- noise) while near rays graze them; a hit now outweighs ~15 misses instead of ~5.
+TRAJECTORY_BUILDER_2D.submaps.range_data_inserter.probability_grid_range_data_inserter.hit_probability = 0.65
 
 return options
