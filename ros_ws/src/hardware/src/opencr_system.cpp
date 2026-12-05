@@ -56,7 +56,7 @@ constexpr double WHEEL_RADIUS = 0.033, WHEEL_SEPARATION = 0.287;  // the firmwar
 // Wheel speed cap, m/s at the firmware's radius: the servo's 330 units / the firmware's 1263.63 units per m/s, less the
 // twist's rounding (0.5 cm/s + 0.5 crad/s x 0.1435 m)
 constexpr double WHEEL_MAX_MPS = 330 / 1263.632956882 - 0.0058;
-// Failed cycles in a row before the hardware reports ERROR (100 ms at the 100 Hz update rate). An ERROR makes the
+// Failed cycles in a row before the hardware reports ERROR (200 ms at the 50 Hz update rate). An ERROR makes the
 // controller manager deactivate the hardware and stop every controller, so one lost USB packet must not end the run.
 // The firmware stops the wheels by itself after 500 ms without a heartbeat.
 constexpr int MAX_MISSES = 10;
