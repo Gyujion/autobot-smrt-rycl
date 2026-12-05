@@ -21,7 +21,7 @@
   3) PC : python3 teleop/scripts/teleop.py --max-vel 0.5 --ros-args -r leader/joint_states:=leader_gated/joint_states
   4) PC : python3 vla/robot/teleop_episode.py --pose upright --out ~/autobot_data/teleop_carton
 """
-import argparse, datetime, json, os, signal, subprocess, sys, threading, time, xml.etree.ElementTree as ET
+import argparse, datetime, json, os, shutil, signal, subprocess, sys, threading, time, xml.etree.ElementTree as ET
 import numpy as np
 import rclpy
 from rclpy.action import ActionClient
@@ -85,6 +85,10 @@ class Gate(Node):
         return r.result().result.error_code == 0
 
 
+def die(msg):
+    print(msg, flush=True); os._exit(1)   # rclpy 스레드가 돌고 있어 sys.exit 은 abort 로 끝남
+
+
 def path_safe(a, b, n=20):
     """관절 공간 직선 a→b 위 자세가 모두 충돌 금지 영역 밖인지(teleop.py 와 같은 검사)"""
     return all(mapping.is_safe(np.asarray(a) + s * (np.asarray(b) - np.asarray(a))) for s in np.linspace(0, 1, n))
@@ -105,7 +109,7 @@ def main():
     threading.Thread(target=ex.spin, daemon=True).start()
     for c in (node.arm, node.grip):
         if not c.wait_for_server(timeout_sec=10):
-            sys.exit('arm/gripper action 서버 없음: bringup·ROS_DOMAIN_ID 확인')
+            die('arm/gripper action 서버 없음: bringup·ROS_DOMAIN_ID 확인')
     print(f'ready {READY}, 그리퍼 열림 {GRIP_OPEN}. 출력 {out}')
 
     while True:
@@ -126,26 +130,31 @@ def main():
         ep = f"{datetime.date.today():%m%d}_{a.item}_{a.pose}_{a.cond}_teleop_{n:03d}"
         bag_dir = os.path.join(out, ep)
         if os.path.exists(bag_dir):
-            sys.exit(f'{bag_dir} 가 이미 있음(meta 기록 없는 회차): 옮기거나 지우고 다시')
+            die(f'{bag_dir} 가 이미 있음(meta 기록 없는 회차): 옮기거나 지우고 다시')
         meta = dict(episode=ep, mode='train', source='teleop', item=a.item, pose=a.pose, cond=a.cond, pos=0,
                     task=f'pick up the {a.item}', cmd_ready=READY, grip_open=GRIP_OPEN, bag=bag_dir,
                     start=datetime.datetime.now().isoformat(timespec='seconds'))
         log = open(bag_dir + '.bag.log', 'w')
+        # stdin 을 주지 않음: ros2 bag record 의 키보드 조작(space = 일시정지)이 터미널 입력을 가져가 input()이 EOF 로 끝남(12-05)
         bag = subprocess.Popen(['ros2', 'bag', 'record', '-s', 'mcap', '-o', bag_dir, '--topics', *TOPICS],
-                               stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                               stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         t0 = time.time()
         while time.time() - t0 < 10 and bag.poll() is None and 'All requested topics are subscribed' not in open(log.name).read():
             time.sleep(0.1)
         if bag.poll() is not None:
-            sys.exit(f'녹화기 종료, 로그 {log.name}')
+            die(f'녹화기 종료, 로그 {log.name}')
         node.meta, node.engaged_t = meta, None
         node.open = True
         print('녹화 중: 리더를 ready 모양에 맞추면 연결됨')
         ans = ''
-        while ans not in ('s', 'f'):
-            ans = input('s = 성공, f = 실패 + Enter ').strip()
-        dur = None if node.engaged_t is None else round(time.monotonic() - node.engaged_t, 2)
-        os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=30)
+        try:
+            while ans not in ('s', 'f'):
+                ans = input('s = 성공, f = 실패 + Enter ').strip()
+        finally:                                             # 입력 중 끝나도 녹화기를 남기지 않음(meta 없는 bag 폴더는 지움)
+            dur = None if node.engaged_t is None else round(time.monotonic() - node.engaged_t, 2)
+            os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=30)
+            if ans not in ('s', 'f'):
+                shutil.rmtree(bag_dir, ignore_errors=True)
         meta.update(result='success' if ans == 's' and dur else 'fail', duration_s=dur, long=bool(dur and dur > VLA_S),
                     end=datetime.datetime.now().isoformat(timespec='seconds'))
         if dur is None:
@@ -156,7 +165,8 @@ def main():
         print(f"  {ep}: {meta['result']}, {dur} s" + ('  (6.7 s 넘음: vla_node 가 끝까지 못 따라 함)' if meta['long'] else ''))
         print('리더로 종이팩을 내려놓은 뒤 다음 회차')
     node.open = True
-    rclpy.shutdown()
+    sys.stdout.flush()
+    os._exit(0)                                              # rclpy 스레드가 남은 채 정상 종료하면 abort
 
 
 if __name__ == '__main__':
