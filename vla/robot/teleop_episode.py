@@ -13,7 +13,7 @@
          → 리더를 ready 모양에 맞추면 teleop 연결(engaged) = 에피소드 시작(/autobot/episode)
          → 잡고 들어 1~2 s 유지 → s(성공) 또는 f(실패) + Enter = 녹화 끝
          → 리더로 종이팩을 내려놓음 → 다음 회차 Enter. q + Enter = 끝
-에피소드 길이는 vla_node 가 실행하는 100 step(6.7 s) 안이 좋다. 넘으면 meta 에 long=true 로 남긴다.
+10 s 넘거나 쥔 뒤 그리퍼가 12 mm 이상(vla_node 가 실패로 판정)이면 s 를 눌러도 fail 로 기록해 학습에서 빠진다.
 
 터미널 (모두 로봇과 같은 ROS_DOMAIN_ID, 같은 Fast DDS profile):
   1) Pi : bringup (팀이 띄움)
@@ -43,7 +43,8 @@ ARM, GRIP = mapping.ARM, mapping.ARM_GRIPPER
 READY = [float(ET.parse(os.path.join(REPO, 'model', 'waffle.srdf')).find(
     f"group_state[@name='ready']/joint[@name='{j}']").get('value')) for j in ARM]
 GRIP_OPEN = 0.0225   # 상한 0.0229 바로 아래: 실물 그리퍼가 0.022908로 읽혀 controller 가 한계 초과 에러를 계속 냄(12-05)
-VLA_S = 100 / 15     # vla_node 한 번 실행 길이
+MAX_S = 10.0         # vla_node --steps 150(15 Hz) 안에 끝나야 실행 때 따라 할 수 있음
+GRIP_HELD = 0.012    # vla_node 성공 판정: 쥔 뒤 그리퍼 < 0.012
 TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info', '/joint_states', '/tf',
           '/tf_static', '/autobot/episode', '/leader/joint_states', '/leader_gated/joint_states', '/arm_controller/joint_trajectory',
           '/gripper_controller/joint_trajectory']   # depth·raw 영상은 빼: Pi Wi-Fi 로 받으면 /joint_states 가 밀림
@@ -155,14 +156,17 @@ def main():
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=30)
             if ans not in ('s', 'f'):
                 shutil.rmtree(bag_dir, ignore_errors=True)
-        meta.update(result='success' if ans == 's' and dur else 'fail', duration_s=dur, long=bool(dur and dur > VLA_S),
-                    end=datetime.datetime.now().isoformat(timespec='seconds'))
-        if dur is None:
-            meta['note'] = 'teleop 연결 전에 끝남'
+        grip = node.joints.get(GRIP)
+        why = [w for w, bad in (('연결 전에 끝남', dur is None), (f'{dur} s > {MAX_S:.0f} s', dur and dur > MAX_S),
+                                (f'그리퍼 {grip * 1000:.1f} mm ≥ 12 (덜 쥠)', grip is not None and grip >= GRIP_HELD)) if bad]
+        meta.update(result='success' if ans == 's' and not why else 'fail', duration_s=dur,
+                    grip_end=None if grip is None else round(grip, 4), end=datetime.datetime.now().isoformat(timespec='seconds'))
+        if ans == 's' and why:
+            meta['note'] = ', '.join(why)
         node.meta = None
         with open(meta_path, 'a') as f:
             f.write(json.dumps(meta, ensure_ascii=False) + '\n')
-        print(f"  {ep}: {meta['result']}, {dur} s" + ('  (6.7 s 넘음: vla_node 가 끝까지 못 따라 함)' if meta['long'] else ''))
+        print(f"  {ep}: {'사용' if meta['result'] == 'success' else '제외'}, {dur} s" + (f"  ({', '.join(why)})" if why else ''))
         print('리더로 종이팩을 내려놓은 뒤 다음 회차')
     node.open = True
     sys.stdout.flush()
