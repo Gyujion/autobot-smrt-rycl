@@ -220,6 +220,10 @@ def finger_hulls():
         UsdPhysics.MeshCollisionAPI.Apply(mesh.GetPrim()).CreateApproximationAttr(UsdPhysics.Tokens.convexDecomposition)
         for p in path.GetPrefixes():  # Define() made the ancestors defs; they only add to base.usda
             st.GetPrimAtPath(p).SetSpecifier(Sdf.SpecifierOver)
+    # The fingers never touch each other: the printed roots met at pad gap ~21 mm (joint +0.7 mm, current cap) where the
+    # real gripper closes to 15 mm (joint -6.1 mm, 2026-12-05), so the joint limit ends the close as on the robot.
+    UsdPhysics.FilteredPairsAPI.Apply(st.OverridePrim(links['gripper_left_link'])).CreateFilteredPairsRel().SetTargets(
+        [links['gripper_right_link']])
     st.GetRootLayer().Save()
     px = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physx.usda'))
     for path in links.values():
