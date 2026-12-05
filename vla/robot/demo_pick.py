@@ -105,6 +105,33 @@ class Demo(Node):
         """현재 측정값(팔 4 + 그리퍼). 실패 분석용"""
         return {k: round(self.meas[k], 4) for k in ARM + [GRIP] if k in self.meas}
 
+    def traj(self, seg, name):
+        """미리 계산한 촘촘한 관절 궤적(sim_teacher --style smooth)을 팔에 한 goal로 보냄: seg = {t: [s], q: [[4]], qd: [[4]]}"""
+        for q in seg['q']:
+            for n, p in zip(ARM, q):
+                lo, hi = LIM[n]
+                if not lo <= p <= hi:
+                    raise RuntimeError(f'거부: {name} {n}={p:+.3f} 범위 밖, 미전송')
+        js = JointState(); js.header.stamp = self.get_clock().now().to_msg()
+        js.name = list(ARM); js.position = [float(p) for p in seg['q'][-1]]
+        self.pub_cmd.publish(js)
+        g = FollowJointTrajectory.Goal(); g.trajectory.joint_names = list(ARM)
+        for t, q, qd in zip(seg['t'], seg['q'], seg['qd']):
+            g.trajectory.points.append(JointTrajectoryPoint(positions=[float(v) for v in q], velocities=[float(v) for v in qd],
+                                                            time_from_start=dur(t)))
+        f = self.arm.send_goal_async(g)
+        deadline = self.now() + seg['t'][-1] + 10
+        while not f.done():
+            if self.now() > deadline: raise RuntimeError('goal 응답 없음')
+            time.sleep(0.01)
+        gh = f.result()
+        if not gh.accepted: raise RuntimeError('goal 거부됨(컨트롤러)')
+        rf = gh.get_result_async()
+        while not rf.done():
+            if self.now() > deadline: raise RuntimeError('goal 시간 초과')
+            time.sleep(0.01)
+        return rf.result().result.error_code
+
     def go(self, names, pos, sec, client, wait=True, settle=False):
         """wait=False: goal 전송 후 sec초만 기다리고 결과는 기다리지 않음(그리퍼 닫기용:
         물체에 막혀 목표까지 못 가도 시간 초과로 중단되지 않게)"""
@@ -180,6 +207,7 @@ def main():
                     help='팔을 MoveIt Pilz PTP로 이동(속도·가속도 배율, 예 0.3). 0 = 기존 직접 명령')
     ap.add_argument('--smooth', action='store_true',
                     help='닫기 1초를 다 기다리지 않고 그리퍼가 멈추는 즉시 lift(쥐자마자 드는 사람 손처럼)')
+    ap.add_argument('--traj', help='sim_teacher --style smooth 의 궤적 JSON(ready, approach, pause, lift). 주면 pre_grasp·grasp·lift 대신 실행')
     ap.add_argument('--auto', action='store_true', help='결과를 묻지 않고 grip_judge로 기록(held=success, 그 외 fail)')
     a = ap.parse_args()
     if a.sim:  # 시뮬은 URDF 상한까지 열 수 있음(0.0229 = 예전 0.0262 열림 명령, 패드 간격 58.8 mm). 실물 한계는 그대로 0.019
@@ -204,7 +232,7 @@ def main():
     n = sum(1 for _ in open(meta_path)) if os.path.exists(meta_path) else 0
     ep_id = f"{datetime.date.today():%m%d}_{a.item}_{a.pose}_{a.cond}_p{a.pos}_{n:03d}"
     meta = dict(episode=ep_id, mode=a.mode, item=a.item, pose=a.pose, cond=a.cond, pos=a.pos,
-                task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record, sim=a.sim, moveit=a.moveit, smooth=a.smooth,
+                task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record, sim=a.sim, moveit=a.moveit, smooth=a.smooth, traj=bool(a.traj),
                 t_grasp=a.t_grasp, grip_open=a.grip_open, grip_close=a.grip_close,
                 start=datetime.datetime.now().isoformat(timespec='seconds'))
 
@@ -240,7 +268,8 @@ def main():
     try:
         # 녹화 전 준비 자세
         grip(a.grip_open, name='open')
-        v_ready = P('ready', a.jitter); meta['cmd_ready'] = [round(x, 4) for x in v_ready]
+        TJ = json.load(open(a.traj)) if a.traj else None
+        v_ready = list(TJ['ready']) if TJ else P('ready', a.jitter); meta['cmd_ready'] = [round(x, 4) for x in v_ready]
         arm(v_ready, 2.0, 'ready')
         if a.record:
             bag_dir = os.path.join(out, ep_id)
@@ -277,16 +306,24 @@ def main():
             time.sleep(0.3)
         node.pub_ep.publish(String(data=json.dumps(meta, ensure_ascii=False)))
         t_start = node.now()
-        if f'p{a.pos}_pre_grasp' in poses:
-            v_pre = P(f'p{a.pos}_pre_grasp', a.jitter); meta['cmd_pre'] = [round(x, 4) for x in v_pre]
-            arm(v_pre, 2.0, 'pre_grasp')
-        arm(P(f'p{a.pos}_grasp'), a.t_grasp, 'grasp')
+        if TJ:                                               # 한 번에 이어지는 접근 곡선(경유점에서 멈추지 않음)
+            step['now'] = 'approach'; node.traj(TJ['approach'], 'approach')
+        else:
+            if f'p{a.pos}_pre_grasp' in poses:
+                v_pre = P(f'p{a.pos}_pre_grasp', a.jitter); meta['cmd_pre'] = [round(x, 4) for x in v_pre]
+                arm(v_pre, 2.0, 'pre_grasp')
+            arm(P(f'p{a.pos}_grasp'), a.t_grasp, 'grasp')
         meta['meas_grasp'] = node.snap()                     # 내려간 뒤 실제 위치(처짐·접촉 확인)
         grip(a.grip_close, 1.0, name='close', wait=False, settle=a.smooth)   # 물체에 막혀도 중단 안 함
         if not a.smooth:
             node.wait(0.3)
+        if TJ:
+            node.wait(TJ['pause'])                           # 쥔 뒤 짧게 멈춤(사람이 쥐었는지 확인하는 순간)
         meta['grip_close_meas'] = node.snap().get(GRIP)
-        arm(P(f'p{a.pos}_lift'), 2.0, 'lift')
+        if TJ:
+            step['now'] = 'lift'; node.traj(TJ['lift'], 'lift')
+        else:
+            arm(P(f'p{a.pos}_lift'), 2.0, 'lift')
         node.wait(2.0)                                       # 성공 판정 구간(2초 유지)
         step['now'] = 'hold'
         meta['grip_hold_meas'] = node.snap().get(GRIP)

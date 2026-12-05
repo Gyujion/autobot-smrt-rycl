@@ -117,11 +117,13 @@ def run_pose(k, c, R, a, logdir):
                                        'rviz:=false'], env=env, stdout=open(L['movegroup'], 'w'),
                                       stderr=subprocess.STDOUT, start_new_session=True))
         mark = 'initialize move group sequence action'   # Lyrical move_group의 마지막 기동 줄(Pilz sequence capability)
-        if wait_log(L['movegroup'], [mark], 120, procs[-1]) != mark:
+        if a.style == 'smooth':                      # smooth 는 MoveIt 없이 궤적을 직접 보냄
+            pass
+        elif wait_log(L['movegroup'], [mark], 120, procs[-1]) != mark:
             return 'move_group'
         time.sleep(3)
         rc = subprocess.run([sys.executable, os.path.join(T.HERE, 'sim_teacher.py'), '--episodes', str(a.per_pose),
-                             '--out', a.out], env=env, stdout=open(L['teacher'], 'w'), stderr=subprocess.STDOUT).returncode
+                             '--out', a.out, '--style', a.style, '--seed', str(a.seed * 1000 + k)], env=env, stdout=open(L['teacher'], 'w'), stderr=subprocess.STDOUT).returncode
         return 'ok' if rc == 0 else f'teacher rc={rc}'
     finally:
         stop(procs)
@@ -133,6 +135,7 @@ def main():
     ap.add_argument('--per-pose', type=int, default=3, help='배치당 녹화 회차')
     ap.add_argument('--face', choices=list(FACES), help='이 자세만(z = 서 있음). 없으면 5개 고르게')
     ap.add_argument('--seed', type=int, default=0)
+    ap.add_argument('--style', choices=['scripted', 'smooth'], default='scripted', help='sim_teacher 시범 방식(smooth는 --face z)')
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/demos_sim'))
     ap.add_argument('--urdf', default=os.path.join(SIM, 'model/waffle.urdf'))
     ap.add_argument('--plan-only', action='store_true', help='배치만 뽑아 출력')

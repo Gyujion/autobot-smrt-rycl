@@ -158,6 +158,73 @@ def plan(arm, c, R):
     return None, why
 
 
+def smooth(arm, c, R, rng, tries=40):
+    """서 있는 종이팩용 '사람처럼' 시범(--style smooth): ready → (종이팩 뒤쪽 위 경유점) → grasp를 멈추지 않는 3차 스플라인
+    하나로 잇고(joint1 회전과 하강이 함께), 쥔 뒤 짧게 멈췄다가 손끝을 수직으로 든다. 매번 무작위로:
+    시작 자세(joint1 ±0.1, joint2 ±0.05 rad), pitch 33~41°, 쥐는 높이(윗면 25~40 mm 아래), 경유점(뒤 20~50 mm, 위 50~100 mm),
+    접근 2.4~3.8 s, 멈춤 0.2~0.4 s, 들기 80~120 mm(먼 위치는 손목을 세워, 최소 70 mm)·1.2~2.0 s. 경로 전체를 손·종이팩·바닥 충돌로 검사하고 통과한 것만 돌려줌.
+    → (궤적 dict, q_grasp, q_lift, info) 또는 (None, 사유)"""
+    from scipy.interpolate import CubicSpline
+    up = int(np.argmax(np.abs(R[2])))
+    if up != 2:
+        return None, '--style smooth 는 서 있는 종이팩만'
+    axis = np.array([c[0] - arm.fk([0, 0, 0, 0], 'link2')[0, 3], c[1]]); rad = axis / np.linalg.norm(axis)
+    half, why = CARTON / 2, 'IK 해 없음'
+    for _ in range(tries):
+        pitch = rng.uniform(33, 41); z_g = CARTON[2] - rng.uniform(0.025, 0.040)
+        seed = np.array([np.arctan2(axis[1], axis[0]), 0.9, -0.3, 0.0])
+        q_g = arm.ik(np.array([c[0], c[1], z_g]), pitch, seed)
+        if q_g is None:
+            continue
+        back, rise = rng.uniform(0.02, 0.05), rng.uniform(0.05, 0.10)
+        q_p = arm.ik(np.r_[c[:2] - rad * back, z_g + rise], pitch + rng.uniform(-5, 5), q_g)
+        if q_p is None:
+            continue
+        q_0 = np.array(READY) + [rng.uniform(-0.1, 0.1), rng.uniform(-0.05, 0.05), 0, 0]
+        t1, t2 = rng.uniform(1.4, 2.2), rng.uniform(1.0, 1.6)
+        sp = CubicSpline([0, t1, t1 + t2], np.vstack([q_0, q_p, q_g]), bc_type='clamped')
+        ts = np.linspace(0, t1 + t2, int(round((t1 + t2) / 0.04)) + 1)[1:]   # 끝 시각을 정확히 포함
+        Q, QD = sp(ts), sp(ts, 1); QD[-1] = 0                                # 컨트롤러는 끝 속도 0이 아니면 거부
+        if np.abs(QD).max() > 1.2:               # 1/15 s에 0.08 rad 이하(어댑터 1스텝 0.1 rad 안)
+            why = '접근이 너무 빠름'; continue
+        lims = np.array([LIM[j] for j in ARM])
+        if (Q < lims[:, 0]).any() or (Q > lims[:, 1]).any():
+            why = '관절 한계'; continue
+        hit = False
+        for q in Q[::2]:
+            pad, hand = arm.points(q, PADS), arm.points(q, HAND)
+            if min(pad[:, 2].min(), hand[:, 2].min()) <= 0.003:
+                hit = '바닥'; break
+            if (np.abs((pad - c) @ R) < half).all(1).any() or (np.abs((hand - c) @ R) < half + 0.003).all(1).any():
+                hit = '종이팩'; break
+        if hit:
+            why = f'접근 경로가 {hit}에 닿음'; continue
+        H = rng.uniform(0.08, 0.12)            # 쥔 채 약 10 mm 미끄러져도 50 mm 이상 들리게(12-05 미리보기 62 → 52 mm)
+        q_m = q_l = None
+        while H >= 0.07 and q_l is None:         # 먼 위치는 손목을 세워(pitch를 줄여) 든다. 70 mm 미만으로는 깎지 않음
+            for lp in (pitch, pitch - 10, pitch - 20):
+                q_m = arm.ik(np.array([c[0], c[1], z_g + H / 2]), (pitch + lp) / 2, q_g)
+                q_l = arm.ik(np.array([c[0], c[1], z_g + H]), lp, q_m if q_m is not None else q_g)
+                if q_m is not None and q_l is not None:
+                    break
+                q_l = None
+            if q_l is None:
+                H -= 0.01
+        if q_l is None:
+            why = '들기 IK 없음(70 mm)'; continue
+        t3 = rng.uniform(1.2, 2.0)
+        sl = CubicSpline([0, t3 / 2, t3], np.vstack([q_g, q_m, q_l]), bc_type='clamped')
+        tl = np.linspace(0, t3, int(round(t3 / 0.04)) + 1)[1:]
+        QL, QLD = sl(tl), sl(tl, 1); QLD[-1] = 0
+        traj = dict(ready=q_0.tolist(), pause=float(rng.uniform(0.2, 0.4)),
+                    approach=dict(t=ts.tolist(), q=Q.tolist(), qd=QD.tolist()),
+                    lift=dict(t=tl.tolist(), q=QL.tolist(), qd=QLD.tolist()))
+        info = dict(style='smooth', pitch=round(pitch, 1), eef_z=round(z_g, 3), back=round(back, 3), rise=round(rise, 3),
+                    lift_m=round(H, 3), t_approach=round(t1 + t2, 2), t_lift=round(t3, 2), pause=round(traj['pause'], 2))
+        return (traj, q_g, q_l, info), None
+    return None, why
+
+
 class Sim:
     """ROS 연결 하나: /sim/carton_pose 최신값·최고 높이를 계속 받고, robot_description을 한 번 읽음"""
 
@@ -210,6 +277,9 @@ def main():
     ap.add_argument('--check', type=float, nargs=7, metavar=('X', 'Y', 'Z', 'QW', 'QX', 'QY', 'QZ'),
                     help='ROS 없이 이 base 기준 종이팩 자세를 검사만')
     ap.add_argument('--dry', action='store_true', help='지금 위치로 IK·검사만, 녹화 안 함')
+    ap.add_argument('--style', choices=['scripted', 'smooth'], default='scripted',
+                    help='scripted: aim → grasp → lift 단계 재생(v1) / smooth: 멈추지 않는 곡선 + 무작위(서 있는 종이팩만)')
+    ap.add_argument('--seed', type=int, help='smooth 무작위 seed(없으면 매번 다름)')
     a = ap.parse_args()
     sim = None if a.check or a.urdf else Sim()
     arm = Arm(open(a.urdf).read() if a.urdf else sim.urdf())
@@ -220,12 +290,21 @@ def main():
     pose_file, out = os.path.expanduser(a.pose_file), os.path.expanduser(a.out)
     os.makedirs(os.path.dirname(pose_file), exist_ok=True); os.makedirs(out, exist_ok=True)
 
+    rng = np.random.default_rng(a.seed)
+    traj_file = os.path.join(os.path.dirname(pose_file), 'sim_teacher_traj.json')
     for i in range(a.episodes):
         c, R = carton_base(sim.pose())
-        r, why = plan(arm, c, R)
+        if a.style == 'smooth':
+            r, why = smooth(arm, c, R, rng)
+            if r is not None:
+                traj, q_grasp, q_lift, info = r; pose = 'upright'
+                json.dump(traj, open(traj_file, 'w'))
+        else:
+            r, why = plan(arm, c, R)
+            if r is not None:
+                pose, q_grasp, q_lift, info = r
         if r is None:
             print(f'[{i}] 종이팩 base ({c[0]:.3f}, {c[1]:+.3f}) 집을 수 없음: {why} → 중단'); sys.exit(2)
-        pose, q_grasp, q_lift, info = r
         yaml.safe_dump({'ready': dict(zip(ARM, READY), gripper_left_joint=0.0189),
                         'p1_pre_grasp': dict(zip(ARM, map(float, np.r_[q_grasp[0], READY[1:]]))),   # aim
                         'p1_grasp': dict(zip(ARM, map(float, q_grasp))),
@@ -238,8 +317,8 @@ def main():
         with open(os.path.join(out, 'teacher.jsonl'), 'a') as f:   # 회차별 정답 배치
             f.write(json.dumps(dict(meta_line=n, pose=pose, base_xyz=c.round(4).tolist(), R=R.round(4).tolist(),
                                     q_grasp=q_grasp.round(4).tolist(), q_lift=q_lift.round(4).tolist(), **info)) + '\n')
-        cmd = [sys.executable, os.path.join(HERE, 'demo_pick.py'), '--sim', '--moveit', str(a.moveit), '--auto', '--smooth',
-               '--grip-open', str(GRIP_OPEN),
+        cmd = [sys.executable, os.path.join(HERE, 'demo_pick.py'), '--sim', '--auto', '--smooth', '--grip-open', str(GRIP_OPEN),
+               *(['--moveit', '0', '--traj', traj_file] if a.style == 'smooth' else ['--moveit', str(a.moveit)]),
                '--record', '--pos', '1', '--item', 'paper', '--pose', pose, '--mode', 'train',
                '--pose-file', pose_file, '--out', out]
         z0 = sim.pose().pose.position.z; sim.zmax = z0
