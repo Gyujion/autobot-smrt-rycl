@@ -125,7 +125,7 @@ CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.7
                                        [('/pi_camera/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
-CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.1, 10.0)
+CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.001, 10.0)
 # Image stamp -> delivery on the real cameras, longer than /joint_states, per camera prim; waffle.sensors holds each
 # frame this long, stamp kept. D435: 97 ms with the wrist D435 on the Pi bringup at 15 fps, compressed image and
 # camera_info alike, p10-p90 within 10 ms (virtual-waffle-rmx52 camera_latency.py, 2026-12-03, Wi-Fi ping 7 ms; earlier

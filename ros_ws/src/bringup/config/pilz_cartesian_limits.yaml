@@ -1,0 +1,6 @@
+# Pilz needs these to start; only LIN/CIRC use them (sim_teacher.py plans PTP, joint space). Slow values for the 4-DOF arm.
+cartesian_limits:
+  max_trans_vel: 0.2
+  max_trans_acc: 0.5
+  max_trans_dec: -0.5
+  max_rot_vel: 1.0

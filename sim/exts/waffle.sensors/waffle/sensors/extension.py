@@ -40,6 +40,10 @@ import omni.usd
 from pxr import Usd, UsdGeom
 
 
+# The camera prims clip at 1 mm so the colour image shows what touches the gripper (the real colour imager has no near
+# limit); the depth keeps the D435's ~0.1 m min-Z by reporting nearer pixels as no return.
+DEPTH_MIN_M = np.float32(0.1)
+
 def ns(topic):
     return (carb.settings.get_settings().get('/exts/waffle.sensors/namespace') or '').rstrip('/') + topic
 
@@ -130,8 +134,8 @@ class Camera:
             elif encoding == 'mono8':  # IR imager: luminance of the render (emitter off, as in d435_stereo.yaml)
                 r, g, b = (data[:, :, i].astype(np.uint16) for i in range(3))
                 pixels = ((r * 77 + g * 150 + b * 29) >> 8).astype(np.uint8)  # 0.299, 0.587, 0.114 in 1/256
-            else:  # no return (sky, beyond the clipping range) is 0, as the RealSense driver reports it
-                metres = np.where(np.isfinite(data) & (data > 0), data, np.float32(0)).astype(np.float32, copy=False)
+            else:  # no return (sky, beyond the clipping range, nearer than the D435 min-Z) is 0, as the RealSense driver reports it
+                metres = np.where(np.isfinite(data) & (data >= DEPTH_MIN_M), data, np.float32(0)).astype(np.float32, copy=False)
                 if self.depth_k:  # float32 throughout: this runs on every depth frame
                     metres += (self.rng.standard_normal(metres.shape, dtype=np.float32)
                                * np.float32(self.depth_k) * metres * metres)
