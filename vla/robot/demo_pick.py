@@ -231,6 +231,8 @@ def main():
     meta_path = os.path.join(out, 'meta.jsonl')
     n = sum(1 for _ in open(meta_path)) if os.path.exists(meta_path) else 0
     ep_id = f"{datetime.date.today():%m%d}_{a.item}_{a.pose}_{a.cond}_p{a.pos}_{n:03d}"
+    if os.path.exists(os.path.join(out, ep_id)):    # 앞 회차가 meta 줄 없이 bag 폴더만 남긴 경우: ros2 bag 이 시작을 거부함
+        sys.exit(f'{os.path.join(out, ep_id)} 가 이미 있음(meta.jsonl 에 기록 없는 회차). 폴더를 옮기거나 지우고 다시')
     meta = dict(episode=ep_id, mode=a.mode, item=a.item, pose=a.pose, cond=a.cond, pos=a.pos,
                 task=TASKS[a.item], speed=a.speed, jitter=a.jitter, record=a.record, sim=a.sim, moveit=a.moveit, smooth=a.smooth, traj=bool(a.traj),
                 t_grasp=a.t_grasp, grip_open=a.grip_open, grip_close=a.grip_close,
@@ -297,6 +299,9 @@ def main():
                     if 'All requested topics are subscribed' in lf.read():
                         ready = True; break
                 time.sleep(0.1)
+            if not ready and bag.poll() is not None:        # 녹화기가 먼저 끝남: 원인은 토픽이 아니라 로그에 있음
+                err = [l.strip() for l in open(bag_log.name) if 'ERROR' in l or 'rror' in l][:1]
+                raise RuntimeError(f'녹화기 종료(exit {bag.poll()}): {err[0] if err else "로그 확인"}, 로그: {bag_log.name}')
             if not ready:
                 with open(bag_log.name) as lf:
                     subs = [l.split("'")[1] for l in lf if 'Subscribed to topic' in l and "'" in l]
@@ -354,7 +359,7 @@ def main():
         meta['fail_step'] = step['now']; meta['meas_at_fail'] = node.snap()
         print(f'\n중단: [{step["now"]}] {meta["reason"]}  측정값 {meta["meas_at_fail"]}')
     finally:
-        if bag:
+        if bag and bag.poll() is None:                   # 이미 끝난 녹화기는 다시 끄지 않음(ProcessLookupError)
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=15)
         if node.warn: meta['warn'] = node.warn
         meta['end'] = datetime.datetime.now().isoformat(timespec='seconds')

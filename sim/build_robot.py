@@ -75,6 +75,12 @@ STOW = {'joint1': 0.00013, 'joint2': -98.49847 + 3, 'joint3': 70.49233 - 3, 'joi
 # Frictions: estimates, not measured on this robot yet. PhysX has no rolling resistance on a sphere collider, so the
 # ball caster drag is a small sliding friction; "min" keeps it whatever the floor is, "max" gives the tyre at least
 # the floor's grip. Wheel experiment 2026-11-26 (0.1 m/s target): converter defaults 65 %, these values 99.9 %.
+# Finger collision: the URDF's three boxes per finger (pad, root_a, root_b) replaced in sim by the finger's own visual
+# meshes, split into convex pieces by PhysX (convexDecomposition). The boxes approximated the printed finger badly (root_a
+# stuck 10 mm past the pad face; a grasped carton popped out, 2026-12-05); MoveIt keeps the URDF boxes.
+FINGER_MESHES = {'gripper_left_link': ('rmx52_gripper_left_printed.stl', 'rmx52_gripper_left_pad.stl'),
+                 'gripper_right_link': ('rmx52_gripper_right_printed.stl', 'rmx52_gripper_right_pad.stl')}
+FINGER_HULLS = 16         # max convex pieces per finger
 MATERIALS = {'caster_ball': (0.1, 0.08, 'min'), 'wheel_rubber': (0.9, 0.8, 'max')}  # static, dynamic, combine
 BINDINGS = {'Geometry/base_footprint/caster_left_collision': 'caster_ball',
             'Geometry/base_footprint/caster_right_collision': 'caster_ball',
@@ -167,6 +173,58 @@ def frame_pose(frame):
         t.SetTranslateOnly(Gf.Vec3d(*[float(v) for v in (o.get('xyz', '0 0 0') if o is not None else '0 0 0').split()]))
         m, frame = m * t, joints[frame].find('parent').get('link')
     return frame, m
+
+
+def read_stl(path):
+    """STL (ascii or binary) → (points, triangle indices), vertices merged, in metres (the URDF meshes are mm)"""
+    import struct
+    import numpy as np
+    b = path.read_bytes()
+    if b[:5] == b'solid' and b'facet' in b[:300]:
+        v = np.array([[float(x) for x in ln.split()[1:4]] for ln in b.decode(errors='ignore').splitlines()
+                      if ln.strip().startswith('vertex')])
+    else:
+        n = struct.unpack('<I', b[80:84])[0]
+        v = np.frombuffer(b[84:84 + n * 50], dtype=np.dtype([('n', '<3f4'), ('v', '<9f4'), ('a', '<u2')]))['v']
+        v = v.reshape(-1, 3).astype(float)
+    pts, idx = np.unique(np.round(v * 0.001, 7), axis=0, return_inverse=True)
+    return pts, idx.reshape(-1)
+
+
+def finger_hulls():
+    """Finger collision from the visual meshes (FINGER_MESHES): box colliders off, one guide Mesh per finger with
+    convexDecomposition. Engine-neutral part in physics.usda, the PhysX decomposition settings in physx.usda."""
+    import numpy as np
+    full = Usd.Stage.Open(str(OUT / 'waffle.usda'))
+    links = {p.GetName(): p.GetPath() for p in full.Traverse() if p.GetName() in FINGER_MESHES}
+    boxes = {name: [c.GetPath() for c in Usd.PrimRange(full.GetPrimAtPath(path)) if c.HasAPI(UsdPhysics.CollisionAPI)]
+             for name, path in links.items()}
+    st = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physics.usda'))
+    for name, path in links.items():
+        for box in boxes[name]:
+            UsdPhysics.CollisionAPI.Apply(st.OverridePrim(box)).CreateCollisionEnabledAttr(False)
+        P, I = [], []
+        for f in FINGER_MESHES[name]:
+            pts, idx = read_stl(URDF.parent / 'meshes' / 'open_manipulator_x' / f)
+            I.append(idx + sum(len(p) for p in P)); P.append(pts)
+        P, I = np.vstack(P), np.concatenate(I)
+        mesh = UsdGeom.Mesh.Define(st, path.AppendChild('finger_hull_collision'))
+        mesh.CreatePointsAttr([Gf.Vec3f(*p) for p in P])
+        mesh.CreateFaceVertexCountsAttr([3] * (len(I) // 3))
+        mesh.CreateFaceVertexIndicesAttr(I.tolist())
+        mesh.CreatePurposeAttr(UsdGeom.Tokens.guide)
+        UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+        UsdPhysics.MeshCollisionAPI.Apply(mesh.GetPrim()).CreateApproximationAttr(UsdPhysics.Tokens.convexDecomposition)
+        for p in path.GetPrefixes():  # Define() made the ancestors defs; they only add to base.usda
+            st.GetPrimAtPath(p).SetSpecifier(Sdf.SpecifierOver)
+    st.GetRootLayer().Save()
+    px = Usd.Stage.Open(str(OUT / 'payloads' / 'Physics' / 'physx.usda'))
+    for path in links.values():
+        cd = PhysxSchema.PhysxConvexDecompositionCollisionAPI.Apply(px.OverridePrim(path.AppendChild('finger_hull_collision')))
+        cd.CreateMaxConvexHullsAttr(FINGER_HULLS)
+        cd.CreateHullVertexLimitAttr(64)
+        cd.CreateShrinkWrapAttr(True)
+    px.GetRootLayer().Save()
 
 
 def write_sensors(path):
@@ -311,6 +369,7 @@ try:
         mat.attributes['inputs:metallic'].default = metallic
         mat.attributes['inputs:roughness'].default = roughness
     looks.Save()
+    finger_hulls()
     write_sensors(OUT / 'payloads' / 'sensors.usda')
     base = Sdf.Layer.FindOrOpen(str(OUT / 'payloads' / 'base.usda'))
     base.subLayerPaths.append('./sensors.usda')

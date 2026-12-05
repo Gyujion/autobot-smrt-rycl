@@ -21,7 +21,7 @@ from scipy.optimize import least_squares
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
-READY = [0.0, 0.198, -0.5495, 0.8539]     # 캔 시범 ready(12/3)에서 joint1만 0. 손목 카메라가 물품을 내려다봄
+READY = [0.0, -0.62, -0.58, 1.9]   # 시작(look) 자세: 손목 카메라가 전방 ±30°·r 0.22~0.35 m를 내려다봄(12-05, 이전 ready는 범위의 30 %만 보임)
 # joint3 하한 -0.87: 핸드오프 "joint3은 -0.87보다 더 내리지 않음"
 LIM = {'joint1': (-2.797, 2.797), 'joint2': (-1.761, 1.541), 'joint3': (-0.87, 1.352), 'joint4': (-1.47, 2.012)}
 CARTON = np.array([0.048, 0.035, 0.115])  # sim/assets/chocoemon, 원점 = 중심 (로컬 x, y, z)
@@ -31,7 +31,16 @@ PITCH = {'upright': 37.0, 'lying': 70.0}
 # 0.0229(URDF 상한, 예전 0.0262 열림 명령) → 58.8 mm, 양쪽 4 mm 여유. 팀 실물 기본 0.0189는 50.8 mm
 GRIP_OPEN = 0.0229
 MAX_WIDTH = 2 * (GRIP_OPEN + 0.0098) - 0.0066 - 0.008
-PAD_BAND = 0.012                          # 패드가 반지름 방향으로 덮는 반폭(패드 0.024 m)
+PAD_BAND = 0.012
+# 쥐는 깊이: 종이팩 중심을 eef(패드 중심)보다 손끝 쪽으로 이만큼. 깊이 쥐면 닫을 때 손가락 뿌리 상자(root_b, link5 x 0.097~0.105)가
+# 종이팩 뒷모서리를 파고들어 시뮬에서 종이팩이 튐(12-05 GUI). 12 mm: 닫았을 때 겹침 최대 5.8 → 1.3 mm(윗모서리), 패드는 48 mm 중 38 mm를 덮음
+GRASP_OUT = 0.012
+
+
+def eef_for(c_xy, z, pitch, rad):
+    """종이팩 중심 c_xy·높이 z를 잡으려면 eef가 있어야 할 곳: 그리퍼 x축(앞·아래)으로 GRASP_OUT만큼 뒤"""
+    p = np.radians(pitch)
+    return np.r_[c_xy - rad * GRASP_OUT * np.cos(p), z + GRASP_OUT * np.sin(p)]                          # 패드가 반지름 방향으로 덮는 반폭(패드 0.024 m)
 
 
 def rpy(r, p, y):
@@ -53,8 +62,8 @@ def box(c, s):
 # 손 충돌 형상(URDF collision box, link5는 mesh 대신 상자로 근사). PADS = 종이팩 옆에 오는 손가락 패드
 PADS = {'gripper_left_link': box((0.0441, -0.0058, 0), (0.0416, 0.0108, 0.024)),
         'gripper_right_link': box((0.0441, 0.0058, 0), (0.0416, 0.0108, 0.024))}
-HAND = {'gripper_left_link': box((0.01, -0.002, 0), (0.01, 0.03, 0.038)) + box((0.01915, -0.0011, 0), (0.0083, 0.0228, 0.0346)),
-        'gripper_right_link': box((0.01, 0.002, 0), (0.01, 0.03, 0.038)) + box((0.01915, 0.0011, 0), (0.0083, 0.0228, 0.0346)),
+HAND = {'gripper_left_link': box((0.01, -0.0004, 0), (0.01, 0.013, 0.038)) + box((0.01915, -0.0011, 0), (0.0083, 0.0228, 0.0346)),
+        'gripper_right_link': box((0.01, 0.0004, 0), (0.01, 0.013, 0.038)) + box((0.01915, 0.0011, 0), (0.0083, 0.0228, 0.0346)),
         'camera_link': box((-0.008225, -0.0175, 0), (0.02505, 0.09, 0.025)),
         'link5': box((0.04, 0, 0), (0.08, 0.045, 0.04))}
 
@@ -137,7 +146,7 @@ def plan(arm, c, R):
     why = 'IK 해 없음'
     for seed in ([0, 0.8, -0.3, 0.3], [0, 1.0, -0.6, 0.5], [0, 0.5, 0.3, -0.3], [0, 0.2, 0.8, -0.5]):
         seed = np.array(seed); seed[0] = np.arctan2(axis[1], axis[0])
-        q = arm.ik(np.array([c[0], c[1], z]), pitch, seed)
+        q = arm.ik(eef_for(c[:2], z, pitch, axis / np.linalg.norm(axis)), pitch, seed)
         if q is None:
             continue
         pad, hand = arm.points(q, PADS), arm.points(q, HAND)
@@ -173,7 +182,7 @@ def smooth(arm, c, R, rng, tries=40):
     for _ in range(tries):
         pitch = rng.uniform(33, 41); z_g = CARTON[2] - rng.uniform(0.025, 0.040)
         seed = np.array([np.arctan2(axis[1], axis[0]), 0.9, -0.3, 0.0])
-        q_g = arm.ik(np.array([c[0], c[1], z_g]), pitch, seed)
+        q_g = arm.ik(eef_for(c[:2], z_g, pitch, rad), pitch, seed)
         if q_g is None:
             continue
         back, rise = rng.uniform(0.02, 0.05), rng.uniform(0.05, 0.10)
@@ -203,8 +212,8 @@ def smooth(arm, c, R, rng, tries=40):
         q_m = q_l = None
         while H >= 0.07 and q_l is None:         # 먼 위치는 손목을 세워(pitch를 줄여) 든다. 70 mm 미만으로는 깎지 않음
             for lp in (pitch, pitch - 10, pitch - 20):
-                q_m = arm.ik(np.array([c[0], c[1], z_g + H / 2]), (pitch + lp) / 2, q_g)
-                q_l = arm.ik(np.array([c[0], c[1], z_g + H]), lp, q_m if q_m is not None else q_g)
+                q_m = arm.ik(eef_for(c[:2], z_g + H / 2, (pitch + lp) / 2, rad), (pitch + lp) / 2, q_g)
+                q_l = arm.ik(eef_for(c[:2], z_g + H, lp, rad), lp, q_m if q_m is not None else q_g)
                 if q_m is not None and q_l is not None:
                     break
                 q_l = None
@@ -326,6 +335,8 @@ def main():
         # 성공 = 그리퍼 판정(held) + 종이팩이 실제로 5 cm 이상 들림(시뮬 정답 높이). 아니면 meta 결과를 fail로 고침
         lift_mm = round((sim.zmax - z0) * 1000, 1)
         lines = open(meta).read().splitlines()
+        if len(lines) <= n:                          # demo_pick이 meta를 남기지 못하고 끝남(출력 참고)
+            sys.exit(f'[{i}] demo_pick 이 meta 기록 없이 끝남(rc {rc}), 중단')
         m = json.loads(lines[n]); m['lift_mm'] = lift_mm
         if m.get('result') == 'success' and lift_mm < 50:
             m['result'] = 'fail'; m['note'] = f'grip held but carton rose only {lift_mm} mm (sim pose)'
