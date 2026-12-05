@@ -21,7 +21,10 @@ from scipy.optimize import least_squares
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
-READY = [0.0, -0.62, -0.58, 1.9]   # 시작(look) 자세: 손목 카메라가 전방 ±30°·r 0.22~0.35 m를 내려다봄(12-05, 이전 ready는 범위의 30 %만 보임)
+# 시작 자세 = SRDF look: 미션 FSM이 APPROACH 끝에 팔을 여기로 보낸 뒤 /manipulation/pick(vla_node)을 부름(feat/integration).
+# 종이팩은 base_footprint 앞 x 0.22 m에 오고, 이 자세에서 손목 카메라 화면 아래쪽에 보임
+READY = [float(ET.parse(os.path.join(HERE, '..', '..', 'model', 'waffle.srdf')).find(
+    f"group_state[@name='look']/joint[@name='{j}']").get('value')) for j in ARM]
 # joint3 하한 -0.87: 핸드오프 "joint3은 -0.87보다 더 내리지 않음"
 LIM = {'joint1': (-2.797, 2.797), 'joint2': (-1.761, 1.541), 'joint3': (-0.87, 1.352), 'joint4': (-1.47, 2.012)}
 CARTON = np.array([0.048, 0.035, 0.115])  # sim/assets/chocoemon, 원점 = 중심 (로컬 x, y, z)
@@ -126,20 +129,24 @@ def sweep_hits(arm, a, b, c, R, n=40):
     return False
 
 
+def grip_width(c, R, up, axis):
+    """손가락 사이에 올 폭 = 패드가 덮는 띠(반지름 방향 ±PAD_BAND) 안에서 종이팩 바닥 단면의 접선 방향 폭"""
+    half = CARTON / 2
+    rad = axis / np.linalg.norm(axis); tang = np.array([-rad[1], rad[0]])
+    a, b = [k for k in range(3) if k != up]
+    u, v = np.meshgrid(np.linspace(-half[a], half[a], 41), np.linspace(-half[b], half[b], 41))
+    pts = c[:2] + np.outer(u.ravel(), R[:2, a]) + np.outer(v.ravel(), R[:2, b])
+    band = np.abs((pts - c[:2]) @ rad) <= PAD_BAND
+    return float(np.ptp((pts[band] - c[:2]) @ tang)) if band.any() else 1.0
+
+
 def plan(arm, c, R):
     """종이팩 중심 c, 회전 R(둘 다 base_footprint) → ((pose, q_grasp, q_lift, info), None) 또는 (None, 사유)"""
     up = int(np.argmax(np.abs(R[2])))            # world z에 가장 가까운 로컬 축
     pose, h = ('upright' if up == 2 else 'lying'), float(CARTON[up])
     axis = np.array([c[0] - arm.fk([0, 0, 0, 0], 'link2')[0, 3], c[1]])   # joint1 축 → 종이팩 = 반지름 방향
-    tang = np.array([-axis[1], axis[0]]) / np.linalg.norm(axis)
     half = CARTON / 2
-    # 손가락 사이에 올 폭 = 패드가 덮는 띠(반지름 방향 ±PAD_BAND) 안에서 종이팩 바닥 단면의 접선 방향 폭
-    a, b = [k for k in range(3) if k != up]
-    u, v = np.meshgrid(np.linspace(-half[a], half[a], 41), np.linspace(-half[b], half[b], 41))
-    pts = c[:2] + np.outer(u.ravel(), R[:2, a]) + np.outer(v.ravel(), R[:2, b])
-    rad = np.array([tang[1], -tang[0]])
-    band = np.abs((pts - c[:2]) @ rad) <= PAD_BAND
-    width = float(np.ptp((pts[band] - c[:2]) @ tang)) if band.any() else 1.0
+    width = grip_width(c, R, up, axis)
     if width > MAX_WIDTH:
         return None, f'손가락 사이 폭 {width * 1000:.0f} mm > {MAX_WIDTH * 1000:.0f} (반지름 방향과 어긋난 자세)'
     pitch, z = PITCH[pose], max(0.026, h - 0.03)   # 패드 끝이 eef보다 21 mm 더 나감: 26 mm 위면 바닥에 안 닿음
@@ -171,7 +178,8 @@ def smooth(arm, c, R, rng, tries=40):
     """서 있는 종이팩용 '사람처럼' 시범(--style smooth): ready → (종이팩 뒤쪽 위 경유점) → grasp를 멈추지 않는 3차 스플라인
     하나로 잇고(joint1 회전과 하강이 함께), 쥔 뒤 짧게 멈췄다가 손끝을 수직으로 든다. 매번 무작위로:
     시작 자세(joint1 ±0.1, joint2 ±0.05 rad), pitch 33~41°, 쥐는 높이(윗면 25~40 mm 아래), 경유점(뒤 20~50 mm, 위 50~100 mm),
-    접근 2.4~3.8 s, 멈춤 0.2~0.4 s, 들기 80~120 mm(먼 위치는 손목을 세워, 최소 70 mm)·1.2~2.0 s. 경로 전체를 손·종이팩·바닥 충돌로 검사하고 통과한 것만 돌려줌.
+    접근 2.2~3.2 s, 멈춤 0.2~0.4 s, 들기 80~120 mm(먼 위치는 손목을 세워, 최소 70 mm)·1.0~1.6 s.
+    vla_node는 100 step(15 Hz, 6.7 s)만 실행하므로 닫기(약 0.5~1 s)까지 합쳐 6 s 안에 들기를 끝냄. 경로 전체를 손·종이팩·바닥 충돌로 검사하고 통과한 것만 돌려줌.
     → (궤적 dict, q_grasp, q_lift, info) 또는 (None, 사유)"""
     from scipy.interpolate import CubicSpline
     up = int(np.argmax(np.abs(R[2])))
@@ -179,6 +187,9 @@ def smooth(arm, c, R, rng, tries=40):
         return None, '--style smooth 는 서 있는 종이팩만'
     axis = np.array([c[0] - arm.fk([0, 0, 0, 0], 'link2')[0, 3], c[1]]); rad = axis / np.linalg.norm(axis)
     half, why = CARTON / 2, 'IK 해 없음'
+    width = grip_width(c, R, up, axis)
+    if width > MAX_WIDTH:                        # FSM은 종이팩 yaw를 맞추지 않음: 대각선 방향은 손가락 사이에 안 들어감
+        return None, f'손가락 사이 폭 {width * 1000:.0f} mm > {MAX_WIDTH * 1000:.0f} (yaw)'
     for _ in range(tries):
         pitch = rng.uniform(33, 41); z_g = CARTON[2] - rng.uniform(0.025, 0.040)
         seed = np.array([np.arctan2(axis[1], axis[0]), 0.9, -0.3, 0.0])
@@ -190,7 +201,7 @@ def smooth(arm, c, R, rng, tries=40):
         if q_p is None:
             continue
         q_0 = np.array(READY) + [rng.uniform(-0.1, 0.1), rng.uniform(-0.05, 0.05), 0, 0]
-        t1, t2 = rng.uniform(1.4, 2.2), rng.uniform(1.0, 1.6)
+        t1, t2 = rng.uniform(1.3, 1.9), rng.uniform(0.9, 1.3)
         sp = CubicSpline([0, t1, t1 + t2], np.vstack([q_0, q_p, q_g]), bc_type='clamped')
         ts = np.linspace(0, t1 + t2, int(round((t1 + t2) / 0.04)) + 1)[1:]   # 끝 시각을 정확히 포함
         Q, QD = sp(ts), sp(ts, 1); QD[-1] = 0                                # 컨트롤러는 끝 속도 0이 아니면 거부
@@ -221,7 +232,7 @@ def smooth(arm, c, R, rng, tries=40):
                 H -= 0.01
         if q_l is None:
             why = '들기 IK 없음(70 mm)'; continue
-        t3 = rng.uniform(1.2, 2.0)
+        t3 = rng.uniform(1.0, 1.6)
         sl = CubicSpline([0, t3 / 2, t3], np.vstack([q_g, q_m, q_l]), bc_type='clamped')
         tl = np.linspace(0, t3, int(round(t3 / 0.04)) + 1)[1:]
         QL, QLD = sl(tl), sl(tl, 1); QLD[-1] = 0
@@ -328,7 +339,7 @@ def main():
                                     q_grasp=q_grasp.round(4).tolist(), q_lift=q_lift.round(4).tolist(), **info)) + '\n')
         cmd = [sys.executable, os.path.join(HERE, 'demo_pick.py'), '--sim', '--auto', '--smooth', '--grip-open', str(GRIP_OPEN),
                *(['--moveit', '0', '--traj', traj_file] if a.style == 'smooth' else ['--moveit', str(a.moveit)]),
-               '--record', '--pos', '1', '--item', 'paper', '--pose', pose, '--mode', 'train',
+               '--record', '--pos', '1', '--item', 'carton', '--pose', pose, '--mode', 'train',
                '--pose-file', pose_file, '--out', out]
         z0 = sim.pose().pose.position.z; sim.zmax = z0
         rc = subprocess.run(cmd).returncode

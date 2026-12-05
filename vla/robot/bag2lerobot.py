@@ -25,7 +25,7 @@ import numpy as np
 
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
 COLOR_TOPICS = ['/camera/color/image_raw/compressed', '/camera/wrist/color/image_raw/compressed']
-ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'paper': 'paper pack'}
+ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'paper': 'paper pack', 'carton': 'carton'}
 
 
 def stamp_ns(msg):

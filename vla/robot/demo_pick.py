@@ -29,7 +29,8 @@ M = 0.03
 LIM = {'joint1': (-2.827 + M, 2.827 - M), 'joint2': (-1.791 + M, 1.571 - M),
        'joint3': (-0.942 + M, 1.382 - M), 'joint4': (-1.500 + M, 2.042 - M),
        GRIP: (-0.0063, 0.019)}
-TASKS = {'can': 'pick up the can', 'pet': 'pick up the plastic bottle', 'paper': 'pick up the paper'}
+TASKS = {'can': 'pick up the can', 'pet': 'pick up the plastic bottle', 'paper': 'pick up the paper',
+         'carton': 'pick up the carton'}   # carton = 미션 vla_node 명령문(시뮬 종이팩), paper = 이전 녹화
 # 내일 카메라 위치가 바뀌면 --topics 로 바꿔서 실행
 DEFAULT_TOPICS = ['/camera/wrist/color/image_raw/compressed', '/camera/wrist/color/camera_info',
                   '/camera/wrist/aligned_depth_to_color/image_raw/compressedDepth',

@@ -2,7 +2,8 @@
 """sim_collect.py : 시뮬 종이팩 시범 일괄 수집. 배치(자세·위치)를 뽑아 오프라인으로 집을 수 있는지 거른 뒤,
 배치마다 Isaac(run_virtual --carton, Play 전에 둠) → bringup → move_group → sim_teacher K회 녹화 → 전부 종료를 반복한다.
 
-배치: 자세 = 서 있음 + 누움 옆면 4개(+x, -x, +y, -y가 위) 고르게, joint1 축 기준 전방 ±30°, 거리는 자세별 가용 범위.
+배치(--style smooth): 서 있는 종이팩을 미션 FSM 정지 자리(base 앞 x 0.20~0.24, y ±0.03)에 yaw 무작위로 둠(sample_fsm).
+배치(--style scripted, v1): 자세 = 서 있음 + 누움 옆면 4개(+x, -x, +y, -y가 위) 고르게, joint1 축 기준 전방 ±30°, 거리는 자세별 가용 범위.
 누움은 손목 회전이 없어 긴 축이 반지름 방향 근처일 때만 잡히므로 ±15°에서 뽑고 sim_teacher.plan 이 거른다.
 
 ROS 2 Lyrical + 레포의 ros_ws/install 을 source한 셸, ROS_DOMAIN_ID는 실물과 다르게.
@@ -55,6 +56,24 @@ def sample(rng, arm, face, axis_x, phi_bin=(-30, 30)):
         if ok:
             return c, R, dict(face=face, pose=pose, phi_deg=round(float(np.degrees(phi)), 1), r=round(float(r), 3))
     raise RuntimeError(f'{face} {phi_bin}: 집을 수 있는 배치를 못 찾음({why})')
+
+
+# 미션 FSM 정지 자리(feat/integration mission): 종이팩이 base_footprint 앞 x 0.22 m(±0.01), 정면(±1.1 cm)에 오도록 멈춤.
+# 인식·주행 오차 여유로 x ±2 cm, y ±3 cm. 종이팩 yaw는 FSM이 맞추지 않으므로 전 범위에서 뽑고, 손가락 사이에 안 들어가는 yaw는 버리고 셈
+FSM_X, FSM_Y = (0.20, 0.24), (-0.03, 0.03)
+
+
+def sample_fsm(rng, arm):
+    """smooth용 한 배치: 서 있는 종이팩, FSM 정지 자리 + yaw 무작위. → (c, R, 정보)"""
+    rejected = 0
+    for _ in range(200):
+        c = np.array([rng.uniform(*FSM_X), rng.uniform(*FSM_Y), FACES['z'][1] + 0.001])
+        yaw = rng.uniform(-np.pi, np.pi); R = Rz(yaw)
+        ok, why = T.smooth(arm, c, R, np.random.default_rng(rng.integers(1 << 31)), tries=10)
+        if ok:
+            return c, R, dict(face='z', pose='upright', yaw_deg=round(float(np.degrees(yaw)), 1), yaw_rejected=rejected)
+        rejected += 1
+    raise RuntimeError(f'FSM 자리에서 집을 수 있는 배치를 못 찾음({why})')
 
 
 BINS = [(-30 + 10 * i, -20 + 10 * i) for i in range(6)]          # 각도 6구간
@@ -150,7 +169,7 @@ def main():
     logdir = os.path.join(a.out, 'collect_logs', time.strftime('%m%d_%H%M%S')); os.makedirs(logdir, exist_ok=True)
     for k, (face, phi_bin) in enumerate(plan_k):
         try:
-            c, R, info = sample(rng, arm, face, axis_x, phi_bin)
+            c, R, info = sample_fsm(rng, arm) if a.style == 'smooth' else sample(rng, arm, face, axis_x, phi_bin)
         except RuntimeError as e:                    # 이 구간에서 못 잡는 자세: 건너뜀
             print(f'[{k}] 건너뜀: {e}', flush=True); continue
         print(f'[{k}] {info} base ({c[0]:.3f}, {c[1]:+.3f}, {c[2]:.4f})', flush=True)
