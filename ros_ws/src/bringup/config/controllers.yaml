@@ -18,8 +18,17 @@ controller_manager:
     profile_controller:
       type: forward_command_controller/MultiInterfaceForwardCommandController
 
+# The two controllers whose topics leave the Pi over Wi-Fi (/odom and the odom TF; /joint_states and through
+# robot_state_publisher the arm TF) run at 50 Hz, the hardware loop stays at 100 Hz: Fast DDS sends one copy per
+# subscribing process on the PC, and with Nav2 up the Pi's 100 Hz streams times ~8 subscribers flooded its Wi-Fi
+# (ping 13 ms -> 3-7 s, TF lost; 2026-12-04). Nav2 runs at 20 Hz, bag2lerobot needs /joint_states >= 30 Hz.
+joint_state_broadcaster:
+  ros__parameters:
+    update_rate: 50
+
 diff_drive_controller:
   ros__parameters:
+    update_rate: 50
     left_wheel_names: [wheel_left_joint]
     right_wheel_names: [wheel_right_joint]
     # Turns in place on a desk against a box face in /scan: odom / real 0.9964 at 0.288 (measure/scripts/spin.py,

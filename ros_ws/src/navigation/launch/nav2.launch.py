@@ -1,4 +1,4 @@
-"""Nav2 on a saved map: ros2 launch waffle_navigation nav2.launch.py map:=<map.yaml> [controller:=rpp|mppi]
+"""Nav2 on a saved map: ros2 launch waffle_navigation nav2.launch.py map:=<map.yaml> [controller:=mppi|mppi_shim|rpp]
 [rviz:=true] [use_sim_time:=...]
 Goes to autobot-smrt-rycl: ros_ws/src/navigation/launch/nav2.launch.py
 
@@ -9,10 +9,6 @@ its own lifecycle_manager, so with ours three managers raced over the same nodes
 bt_navigator came up before planner_server. They also start route, docking, following, smoother and waypoint servers
 that the default NavigateToPose tree never calls (scripts/patrol.py sends one NavigateToPose per leg).
 The one manager activates the nodes in LIFECYCLE_NODES order, so bt_navigator comes up after the servers it calls.
-It starts them STARTUP_DELAY s after launch (autostart off, then one manage_nodes STARTUP call), not at once: new
-processes here take 1-2 s to discover each other (Isaac and the bringup running, LOCALHOST), and a change_state reply
-sent before the node has discovered the manager's reply reader is dropped ("failed to send response ... client will
-not receive response"); the manager then waits for it forever, stuck at "Configuring map_server".
 
 Velocity commands: controller_server / behavior_server -> cmd_vel_nav -> velocity_smoother -> cmd_vel_smoothed ->
 collision_monitor -> cmd_vel (the robot), the same remaps as navigation_launch.py.
@@ -26,31 +22,43 @@ every 5 s.
 
 controller: FollowPath in nav2_params.yaml holds both the RPP and the MPPI parameters; this sets its plugin in a copy
 of the file (the yaml itself is left as it is), so RPP and MPPI runs use the same everything else."""
+import copy
 import tempfile
 
 import yaml
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, TimerAction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
-from launch_ros.actions import Node
-from launch_ros.descriptions import ParameterFile
+from ament_index_python.packages import get_package_share_directory
+from launch_ros.actions import ComposableNodeContainer, Node
+from launch_ros.descriptions import ComposableNode
 from launch_ros.substitutions import FindPackageShare
 
-# (package, executable, node name, extra remaps), started and activated in this order
-NODES = [('nav2_map_server', 'map_server', 'map_server', []),
-         ('nav2_amcl', 'amcl', 'amcl', []),
-         ('nav2_planner', 'planner_server', 'planner_server', []),
-         ('nav2_controller', 'controller_server', 'controller_server', [('cmd_vel', 'cmd_vel_nav')]),
-         ('nav2_behaviors', 'behavior_server', 'behavior_server', [('cmd_vel', 'cmd_vel_nav')]),
-         ('nav2_velocity_smoother', 'velocity_smoother', 'velocity_smoother', [('cmd_vel', 'cmd_vel_nav')]),
-         ('nav2_collision_monitor', 'collision_monitor', 'collision_monitor', []),
-         ('nav2_bt_navigator', 'bt_navigator', 'bt_navigator', [])]
+# (package, component, node name, extra remaps), started and activated in this order. All of them run as components in
+# one container process: Fast DDS sends a robot topic over Wi-Fi once per subscribing process, so with one process per
+# node the Pi sent /tf 8 times, /scan 4 times and /odom 3 times, and its Wi-Fi flooded once Nav2 came up (ping
+# 13 ms -> 3-7 s, TF lost; 2026-12-04). The isolated container gives each node its own executor thread.
+NODES = [('nav2_map_server', 'nav2_map_server::MapServer', 'map_server', []),
+         ('nav2_amcl', 'nav2_amcl::AmclNode', 'amcl', []),
+         ('nav2_planner', 'nav2_planner::PlannerServer', 'planner_server', []),
+         ('nav2_controller', 'nav2_controller::ControllerServer', 'controller_server', [('cmd_vel', 'cmd_vel_nav')]),
+         ('nav2_behaviors', 'behavior_server::BehaviorServer', 'behavior_server', [('cmd_vel', 'cmd_vel_nav')]),
+         ('nav2_velocity_smoother', 'nav2_velocity_smoother::VelocitySmoother', 'velocity_smoother',
+          [('cmd_vel', 'cmd_vel_nav')]),
+         ('nav2_collision_monitor', 'nav2_collision_monitor::CollisionMonitor', 'collision_monitor', []),
+         ('nav2_bt_navigator', 'nav2_bt_navigator::BtNavigator', 'bt_navigator', [])]
 LIFECYCLE_NODES = [name for _, _, name, _ in NODES]
-STARTUP_DELAY = 5.0  # s (wall): discovery here took up to 2.3 s with Isaac running (2026-12-04)
 UNUSED_PANELS = {'nav2_rviz_plugins/Selector', 'nav2_rviz_plugins/Docking'}  # their servers are not started here
-CONTROLLERS = {'rpp': 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController',
-               'mppi': 'nav2_mppi_controller::MPPIController'}
+# mppi: MPPI alone; its PathAngleCritic turns the robot toward the path (nav2_params.yaml). mppi_shim: MPPI inside the
+# rotation shim, which turns in place first; in a bin corner (0.18 m from the bin, inside the 0.264 m turning circle)
+# the shim and MPPI took the heading in turns and the shim kept asking for a turn it could not make (bag 2026-12-04).
+# The shim reads its primary's parameters under FollowPath.primary_controller, copied there from FollowPath here.
+SHIM = 'nav2_rotation_shim_controller::RotationShimController'
+MPPI = 'nav2_mppi_controller::MPPIController'
+CONTROLLERS = {'rpp': ('nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController', None),
+               'mppi': (MPPI, None),
+               'mppi_shim': (SHIM, MPPI)}
 
 
 def start(context):
@@ -60,8 +68,17 @@ def start(context):
         raise RuntimeError(f"controller:={controller}: use one of {', '.join(CONTROLLERS)}")
     with open(arg('params')) as f:
         params = yaml.safe_load(f)
-    params['controller_server']['ros__parameters']['FollowPath']['plugin'] = CONTROLLERS[controller]
+    follow = params['controller_server']['ros__parameters']['FollowPath']
+    plugin, primary = CONTROLLERS[controller]
+    if primary:  # the shim reads its primary's parameters under FollowPath.primary_controller (Kilted and later)
+        follow['primary_controller'] = {**copy.deepcopy(follow), 'plugin': primary}  # a copy: no yaml aliases
+    follow['plugin'] = plugin
     params['map_server']['ros__parameters']['yaml_filename'] = arg('map')
+    # components take a plain parameter file, so resolve the yaml's $(find-pkg-share ...) here
+    bt = params['bt_navigator']['ros__parameters']
+    bt['bt_search_directories'] = [d.replace('$(find-pkg-share nav2_bt_navigator)',
+                                             get_package_share_directory('nav2_bt_navigator'))
+                                   for d in bt['bt_search_directories']]
     params_yaml = tempfile.NamedTemporaryFile('w', prefix=f'nav2_{controller}_', suffix='.yaml', delete=False)
     yaml.safe_dump(params, params_yaml, sort_keys=False)
     params_yaml.close()
@@ -73,19 +90,22 @@ def start(context):
     yaml.safe_dump(rviz, rviz_file, sort_keys=False)
     rviz_file.close()
 
-    params_file = ParameterFile(params_yaml.name, allow_substs=True)  # bt_search_directories: $(find-pkg-share ...)
     sim = {'use_sim_time': arg('use_sim_time') == 'true'}
     tf = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
-    return [Node(package=pkg, executable=exe, name=name, output='screen', parameters=[params_file, sim],
-                 remappings=tf + remaps)
-            for pkg, exe, name, remaps in NODES] + [
-        Node(package='nav2_lifecycle_manager', executable='lifecycle_manager', name='lifecycle_manager_nav2',
-             output='screen', parameters=[sim, {'autostart': False, 'node_names': LIFECYCLE_NODES}]),
-        # STARTUP (0) once everyone has found everyone. If this call's own reply is lost the manager still starts the
-        # nodes; the timeout only ends the CLI.
-        TimerAction(period=STARTUP_DELAY, actions=[ExecuteProcess(output='log', cmd=[
-            'timeout', '300', 'ros2', 'service', 'call', '/lifecycle_manager_nav2/manage_nodes',
-            'nav2_msgs/srv/ManageLifecycleNodes', '{command: 0}'])]),
+    nodes = [ComposableNode(package=pkg, plugin=plugin, name=name, parameters=[params_yaml.name, sim],
+                            remappings=tf + remaps)
+             for pkg, plugin, name, remaps in NODES]
+    nodes.append(ComposableNode(package='nav2_lifecycle_manager', plugin='nav2_lifecycle_manager::LifecycleManager',
+                                name='lifecycle_manager_nav2',
+                                parameters=[sim, {'autostart': True, 'node_names': LIFECYCLE_NODES}]))
+    return [
+        ComposableNodeContainer(name='nav2_container', namespace='', package='rclcpp_components',
+                                executable='component_container_isolated', output='screen',
+                                # the file goes in twice: per component above (a component does not take the
+                                # process-wide file) and process-wide here for the child nodes the servers create
+                                # themselves (local_costmap/local_costmap ...), which per-component files never reach
+                                arguments=['--ros-args', '--params-file', params_yaml.name],
+                                composable_node_descriptions=nodes),
         Node(package='rviz2', executable='rviz2', output='screen', parameters=[sim],
              arguments=['-d', rviz_file.name],
              condition=IfCondition(LaunchConfiguration('rviz'))),
@@ -97,7 +117,7 @@ def generate_launch_description():
         DeclareLaunchArgument('map', description='map yaml, e.g. .../maps/map_4_clean.yaml'),
         DeclareLaunchArgument('params', default_value=PathJoinSubstitution(
             [FindPackageShare('waffle_navigation'), 'config', 'nav2_params.yaml'])),
-        DeclareLaunchArgument('controller', default_value='mppi', description='mppi (default) or rpp'),
+        DeclareLaunchArgument('controller', default_value='mppi', description='mppi, mppi_shim (rotation shim + MPPI) or rpp'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='false'),
         OpaqueFunction(function=start),

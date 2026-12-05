@@ -16,12 +16,13 @@ flowchart LR
 | 파일 | 내용 |
 |---|---|
 | `launch/cartographer.launch.py` | Cartographer 2D 매핑 (`rviz:=true`) |
-| `launch/nav2.launch.py` | 지도 하나로 map_server + AMCL + planner · controller · behavior · velocity_smoother · collision_monitor · bt_navigator, lifecycle_manager 하나 |
+| `launch/nav2.launch.py` | 지도 하나로 map_server + AMCL + planner · controller · behavior · velocity_smoother · collision_monitor · bt_navigator, lifecycle_manager 하나. 전부 component container 프로세스 하나에서 실행 (Pi가 Wi-Fi로 보내는 사본을 topic당 1개로) |
 | `config/cartographer.lua` | 매핑 설정 (LiDAR 0.15–2.5 m, 2 cm 격자, odom 사용) |
 | `config/nav2_params.yaml` | Nav2 설정 (아래 표) |
 | `maps/` | 저장한 지도. `map_4` = 실험실 실측 |
 | `scripts/nav_check.py` | Nav2 진단: lifecycle, 입력 토픽 주기 · 끊김 · 지연(Pi–PC 시계 차), TF 나이, 코스트맵. `--goal X Y YAW` 로 짧게 주행하며 경로 시간 · 속도 체인(cmd_vel_nav → smoothed → cmd_vel) · collision_monitor 개입 |
 | `scripts/clean_map.py` | Cartographer 지도를 얇고 닫힌 벽으로 정리 (`--align`: 벽을 x · y축에 맞춤) |
+| `scripts/record_nav.sh` | 주행 디버그 bag 녹화 (센서 · AMCL · 경로 · 속도 체인 · `/rosout`, `costmap` · `camera` · `robot`(`/imu`, `/joint_states`) 선택). `~/nav_<시각>/`에 저장 |
 
 ## 지도 만들기
 
@@ -51,7 +52,7 @@ rviz에서 **2D Pose Estimate로 시작 위치를 먼저 찍는다**(경기장�
 |---|---|---|
 | 위치 추정 | AMCL (파티클 필터, 스캔 ↔ 지도 매칭) | 파티클 300–1000, 5 cm · 0.1 rad마다 갱신 |
 | 전역 경로 | Smac Planner 2D (코스트맵 위 A*) | 목표 허용 5 cm, unknown 칸 통과 안 함 |
-| 지역 제어 | MPPI (기본, 12-04~) / Regulated Pure Pursuit (`controller:=rpp`) | MPPI 최고 0.18 m/s, 2 s 예측 · RPP 0.15 m/s. `nav2.launch.py controller:=mppi|rpp` 로 전환 |
+| 지역 제어 | MPPI (기본) / rotation shim + MPPI / Regulated Pure Pursuit | 0.18 m/s. 경로와 0.5 rad 넘게 틀어지면 PathAngleCritic이 먼저 제자리에서 방향을 맞춤 (전진 우선). `controller:=mppi_shim` · `rpp` |
 | 코스트맵 | LiDAR 장애물 + 인플레이션, 2.5 cm 격자 | 로봇 0.29 × 0.32 m, 여유 지역 12 cm / 전역 20 cm |
 | 안전 | collision_monitor + BT 재계획 | 1초 안 충돌 예상 시 감속 · 정지 |
 | 속도 제한 | velocity_smoother | 최대 0.18 m/s · 1.0 rad/s |
