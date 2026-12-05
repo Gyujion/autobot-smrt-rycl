@@ -28,6 +28,13 @@ ARM = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
 GRIPPER_M_PER_RAD, GRIPPER_ZERO_M = -0.015, -0.0033
 G = 9.80665
 GRIPPER_N_PER_A = 73.5  # finger force per servo current, grip test 2026-10-28 (see build_robot.py)
+# Play between the gripper servo's crank and the fingers (it rattles by hand, ~2 mm a finger): holding an object at the
+# current cap the real servo reads each finger 2.4 mm further in than the pads are (virtual-waffle-rmx52
+# grasp_compare.py, 2026-12-05: a 30 mm block 2.84 / 2.77 mm, the sim's rigid fingers on a 30 mm cube 5.6 mm). The pads
+# here stop on the object as the real ones do; only the reported finger moves in by the play as the current climbs from
+# the empty closed stop's ~0.10 A to the cap. ponytail: a current ramp, not a backlash state; the closed stop's
+# 0.09-0.10 A keeps it off there, where the URDF lower limit already is the real reading.
+GRIPPER_PLAY_M, GRIPPER_PLAY_A = 0.0024, (0.10, 0.20)
 KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall current at 12 V (e-Manual)
 # Wheel servo velocity PI: the asset's velocity drive is the P term (sim/build_robot.py WHEEL_DAMPING); this is the I
 # term, a torque on the lag of the wheel's multi-turn angle behind the integral of the command. It keeps the commanded
@@ -229,8 +236,11 @@ class Plant:
         current = effort / KT
         # Gripper: same N/A as the asset's force cap (build_robot.py GRIPPER_MAX_FORCE), so the cap reads as Goal Current
         current[4] = effort[4] * math.copysign(1.0, GRIPPER_M_PER_RAD) / GRIPPER_N_PER_A
+        angles = self.servo_angles(pos)
+        take_up = np.clip((current[4] - GRIPPER_PLAY_A[0]) / (GRIPPER_PLAY_A[1] - GRIPPER_PLAY_A[0]), 0.0, 1.0)
+        angles[4] += -GRIPPER_PLAY_M * take_up / GRIPPER_M_PER_RAD  # the finger reads further closed by the play taken up
         return dict(current=list(current), wheel_pos=list(self.wheel_turns), wheel_vel=[float(vel[i]) for i in self.wi],
-                    joint_pos=self.servo_angles(pos), joint_vel=jv[:4] + [jv[4] / GRIPPER_M_PER_RAD],
+                    joint_pos=angles, joint_vel=jv[:4] + [jv[4] / GRIPPER_M_PER_RAD],
                     gyro=list(gyro), acc=list(acc))
 
 
