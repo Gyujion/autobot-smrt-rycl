@@ -5,8 +5,7 @@
 # processes are found too), then runs waffle_bringup robot.launch.py (mode:=hardware by default). The ROS domain and
 # any static peer stay as your shell sets them. ros_ws/stop.sh stops it.
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source /opt/ros/lyrical/setup.bash
-source "$WS/install/setup.bash"
+source "$WS/install/setup.bash"  # chains /opt/ros/lyrical itself: sourcing that first too only doubles the time
 export FASTDDS_DEFAULT_PROFILES_FILE="$WS/fastdds.xml"
 
 # The CLI daemon keeps the settings it started with: restart it so ros2 topic/node list use this profile. In the
