@@ -71,8 +71,26 @@ twin/parallel_on_box.sh
 sim 쪽(Isaac `on_the_box` 씬 + `mode:=virtual` bringup, domain 30, localhost)을 띄우고 `parallel.py --fanout`을 돌린다. `relaying and comparing`이 나오면 터미널 2(실물 환경)에서 실물을 움직인다. 예를 들어 리더암 teleop(`teleop/README.md`)을 그대로 돌리면 된다. Ctrl-C로 끝내면 요약이 나오고 sim도 같이 꺼진다.
 
 - 상자는 몸체만 받치고 바퀴는 떠 있어야 한다(sim 상자: 0.30 × 0.20 × 0.10 m, 타이어 사이 0.27 m보다 좁음). 실물 상자 크기가 달라도 바퀴만 떠 있으면 결과는 같다.
-- 바닥 씬(`sim/scene.usda`)으로 하려면 `SCENE=scene twin/parallel_on_box.sh`. 실물도 바닥에 내려놓고 돌린다.
+- 바닥 주행은 아래 "바닥 시험"(`--floor`). 다른 씬은 `SCENE=<sim/ 안 이름> twin/parallel_on_box.sh`.
 - MoveIt처럼 action goal을 sim에 같이 보낼 수 없는 명령원은 `twin/parallel_on_box.sh --relay`를 쓴다. 실물 JTC reference를 sim으로 넘기며 40–80 ms 늦다.
+
+### 바닥 시험
+
+실물은 바닥에, sim은 `sim/floor.usda`(`scene.usda`에서 미로·상자·수거함·물체를 끈 빈 바닥)에 둔다. sim은 보정하지 않으므로 경로가 실물과 점점 벌어진다. 벽이 있으면 그 차이가 충돌로 바뀌어 측정이 망가지므로 sim에는 벽을 두지 않는다. 실물은 미로 안 아무 곳(앞뒤 0.6 m 빈 곳)에서 시작해도 된다.
+
+```bash
+twin/parallel_on_box.sh --floor
+```
+
+`relaying and comparing`이 나오면 실물을 게임패드, Nav2, `run.py drive --twin` 중 하나로 움직인다. 모두 `/cmd_vel`이라 그대로 넘어간다.
+
+바닥에서 볼 값:
+
+- **`gyro_z`** (IMU yaw rate): 바퀴 odom을 거치지 않은 몸체 회전. 실물 odom은 bringup multiplier로 보정되어 있고 sim odom은 sim 바퀴가 미끄러져도 모르므로, 두 `base_turn`은 둘 다 명령을 따라간다. 실제로 몸이 얼마나 도는지는 gyro로 본다.
+- `base_speed`, 10초 구간 드리프트: 실물 쪽은 multiplier로 보정한 odom이다.
+- 바퀴 속도는 실물이 원래 빠르게 나온다. `mode:=hardware`의 multiplier(반지름 0.95, 간격 1.06) 때문에 같은 `cmd_vel`에 실물 바퀴가 직진 1.05배, 제자리 회전 1.12배 빨리 돈다. 바닥 보정이지 모델 오차가 아니다.
+- Foxglove 바닥용 레이아웃은 `twin/foxglove_floor.json`이다. yaw rate 판에 명령·실물 odom·실물 gyro·twin gyro를, 속도 판에 명령·실물 odom·twin odom을 겹친다.
+- 2026-12-05 결과(게임패드·Nav2): sim 몸체 회전이 실물의 0.93–0.95였다. 원인은 sim 바퀴 I항이 약해 회전 중 scrub 부하를 못 이긴 것이고, `WHEEL_I_STIFFNESS` 0.1 → 0.5로 고쳤다(Nav2 `/cmd_vel` replay: 명령 대비 회전 실물 0.983, sim 0.912 → 0.970).
 
 ### 손으로 띄우기 (바닥 주행 등)
 
@@ -108,11 +126,11 @@ sim은 실물이 처리한 결과가 아니라 원래 명령을 받는다(fan-ou
 - 1초마다 상태줄.
 - `twin/logs/<시각>_parallel.csv`: 20 ms마다 실물·sim 값.
 - Ctrl-C 요약: 항목별 rms·최대, sim이 몇 ms 늦거나 앞서는지, 10초 구간 base 드리프트, 끊긴 시간.
-- 실물 domain으로 `/twin/joint_states`, TF `odom → twin/base_footprint`, `/twin/error`를 낸다.
+- 실물 domain으로 `/twin/joint_states`, `/twin/imu`, `/twin/odom`(도착 시각으로 stamp, frame은 `twin/odom`), TF `odom → twin/base_footprint`, `/twin/error`를 낸다.
 
 비교는 메시지 header stamp 기준이라 Wi-Fi 도착 지연에 영향받지 않는다. 팔 관절·그리퍼·바퀴 속도·base 속도는 시각별로, base 위치는 오차가 쌓이므로 10초 구간마다 기준을 다시 잡아 잰다.
 
-`/twin/error` (sensor_msgs/JointState, sim − 실물) 순서: 0–3 joint1–4 (°), 4 gripper (mm), 5–6 바퀴 속도 (rad/s), 7 base 속도 (mm/s), 8 base 회전 (°/s), 9 10초 구간 base 드리프트 (mm), 10 구간 방향 드리프트 (°).
+`/twin/error` (sensor_msgs/JointState, sim − 실물) 순서: 0–3 joint1–4 (°), 4 gripper (mm), 5–6 바퀴 속도 (rad/s), 7 base 속도 (mm/s), 8 base 회전 (°/s), 9 10초 구간 base 드리프트 (mm), 10 구간 방향 드리프트 (°), 11 IMU yaw rate (°/s).
 
 ## 시각화 (Foxglove · RViz)
 

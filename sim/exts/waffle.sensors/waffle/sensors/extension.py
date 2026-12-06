@@ -48,6 +48,10 @@ def ns(topic):
     return (carb.settings.get_settings().get('/exts/waffle.sensors/namespace') or '').rstrip('/') + topic
 
 DEPTH = {'16UC1', '32FC1'}
+# Auto exposure response: in the real teleop bags (2026-12-01 .. 12-03) the 7 frame means that jumped >10 luma in one
+# frame came back with a 1/e time of 0.20 s (p25-p75 0.20-0.40 s, 15 Hz frames). Range: the brightness factor stays
+# within these (exposure/gain limits of a camera)
+AE_TAU_S, AE_K_RANGE = 0.2, (0.25, 8.0)
 
 
 class Camera:
@@ -58,6 +62,14 @@ class Camera:
         self.node, self.Image, self.CameraInfo, self.frame = node, Image, CameraInfo, prim.GetParent().GetName()
         self.CompressedImage = CompressedImage
         self.jpeg = int(prim.GetAttribute('ros:jpeg_quality').Get()) if prim.HasAttribute('ros:jpeg_quality') else 80
+        # colour gain R, G, B on the 8-bit render: the real camera's auto exposure and white balance (none if not authored)
+        self.gain = (np.array(prim.GetAttribute('ros:rgb_gain').Get(), np.float32)
+                     if prim.HasAttribute('ros:rgb_gain') else None)
+        # auto exposure: with ros:ae_target the gain's R:G:B is only the white balance and one brightness factor
+        # follows the frame's mean luma to the target, as the real D435 holds its frames at a mean of ~118 whatever the
+        # scene (carpet, white board, driving); a fixed gain would clip whites the real keeps
+        self.ae_target = float(prim.GetAttribute('ros:ae_target').Get()) if prim.HasAttribute('ros:ae_target') else 0.0
+        self.ae_k = None
         self.path = str(prim.GetPath())
         w, h = prim.GetAttribute('ros:resolution').Get()
         self.size, self.period = (int(w), int(h)), 1.0 / prim.GetAttribute('ros:rate').Get()
@@ -123,6 +135,18 @@ class Camera:
         frames = {k: np.array(d) for k, d in frames.items() if d is not None and d.size}  # own copy for the worker
         self.held.append((now + self.latency, frames, stamp))
 
+    def expose(self, pixels):
+        """Auto exposure on one rgb8 frame: white balance, then a brightness factor that moves toward
+        target / mean luma with time constant AE_TAU_S (frames come one at a time from the single worker)."""
+        wb = self.gain / self.gain[1] if self.gain is not None else np.ones(3, np.float32)
+        base = pixels.astype(np.float32) * wb
+        mean = float((base[::4, ::4] @ np.array([0.299, 0.587, 0.114], np.float32)).mean())
+        want = self.ae_target / max(mean, 1.0)
+        a = 1.0 - math.exp(-self.period / AE_TAU_S)
+        self.ae_k = want if self.ae_k is None else self.ae_k + a * (want - self.ae_k)
+        self.ae_k = min(max(self.ae_k, AE_K_RANGE[0]), AE_K_RANGE[1])
+        return np.clip(base * self.ae_k, 0, 255).astype(np.uint8)
+
     def convert(self, frames, stamp):
         """Worker thread: numpy and rclpy release the GIL, so this overlaps the next render."""
         for kind, encoding, frame, image_pub, info_pub, packed in self.outputs:
@@ -131,6 +155,10 @@ class Camera:
                 continue
             if encoding == 'rgb8':
                 pixels = np.ascontiguousarray(data[:, :, :3], dtype=np.uint8)
+                if self.ae_target:
+                    pixels = self.expose(pixels)
+                elif self.gain is not None:
+                    pixels = np.clip(pixels * self.gain, 0, 255).astype(np.uint8)
             elif encoding == 'mono8':  # IR imager: luminance of the render (emitter off, as in d435_stereo.yaml)
                 r, g, b = (data[:, :, i].astype(np.uint16) for i in range(3))
                 pixels = ((r * 77 + g * 150 + b * 29) >> 8).astype(np.uint8)  # 0.299, 0.587, 0.114 in 1/256
