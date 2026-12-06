@@ -31,6 +31,8 @@ parser.add_argument('--command-delay', type=float, default=0.0, metavar='S',
                     help='servo setpoints applied this late (s): the Wi-Fi and Pi link of the real robot, ~0.025')
 parser.add_argument('--carton', type=float, nargs=7, metavar=('X', 'Y', 'Z', 'QW', 'QX', 'QY', 'QZ'),
                     help='carton world pose before Play; its live pose goes out on /sim/carton_pose')
+parser.add_argument('--exposure', type=float, default=0.025, metavar='S',
+                    help='camera motion blur over this shutter time (s), 0 = off; real D435 ~0.025 under room light')
 args = parser.parse_args()
 scene = Path(args.scene) if args.scene.endswith('.usda') else HERE / f'{args.scene}.usda'
 if not scene.is_file():
@@ -69,6 +71,22 @@ try:
         RenderingManager.set_dt(1.0 / 60)
     else:
         RenderingManager.set_dt(0.01)
+    # Motion blur: the real D435 colour blurs by speed x exposure, 24.9 ms x px/s over 17k frames (teleop_twin bags
+    # 2026-12-02) and 19-25 ms on the joint1 sine (capture_delay 2026-12-03); the render has none. RTX real-time blur
+    # uses per-pixel motion vectors, so the gripper riding with the wrist camera stays sharp as on the robot.
+    # exposureFraction counts render frames (one app update), but the RTX blur comes out well short of a box shutter
+    # that long. Matched on the real capture_delay run (joint1 sine over carpet, the same pose in the sim, the same
+    # Gx/Gy estimator on both, 2026-12-06): box-equivalent blur at 100-200 / 200-350 / 350-600 px/s is real 6.3 / 9.7 /
+    # 13.2 px, sim 4.7 / 9.0 / 12.1 px at fraction 13 (0.025 s / 0.01 s x 5.2); 7 gave 3.2 / 5.2 / 7.8, 18 saturates
+    # (5.9 / 9.8 / 10.8). A board edge-width check had put 7 at 25 ms: the RTX kernel is not a box.
+    # 16 samples: 8 leaves a visible grain in fast blur.
+    if args.exposure > 0:
+        dt = 1.0 / 60 if args.shadow else 0.01
+        settings.set_bool('/omni/replicator/captureMotionBlur', True)
+        settings.set_bool('/rtx/post/motionblur/enabled', True)
+        settings.set_float('/rtx/post/motionblur/exposureFraction', args.exposure / dt * 5.2)
+        settings.set_float('/rtx/post/motionblur/maxBlurDiameterFraction', 0.05)  # 32 px at 640, real peak ~15 px
+        settings.set_int('/rtx/post/motionblur/numSamples', 16)
     # Physics writes poses to Fabric, which the renderer and the sensors read, instead of to USD: ~0.7 ms an update
     # less for the awake robot (USD prims keep their authored poses while playing)
     from isaacsim.core.simulation_manager import SimulationManager
