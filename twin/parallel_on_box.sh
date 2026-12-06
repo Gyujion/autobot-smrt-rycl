@@ -11,12 +11,16 @@
 # --relay instead, for action goals from a commander without fan-out (MoveIt): parallel.py relays the real arm's
 # reference, 40-80 ms late.
 # Optional third terminal for Foxglove / RViz: source ~/autobot_env && ros2 launch twin/view.launch.py
-# usage: twin/parallel_on_box.sh [--relay] [extra parallel.py args, e.g. --no-arm]
-# SCENE=scene twin/parallel_on_box.sh: sim on the floor scene (sim/scene.usda) instead of on the box, for floor runs
+# --floor: the real robot on the floor instead, the sim on sim/floor.usda (open floor: scene.usda without the maze and
+#   objects, so the uncorrected sim path cannot hit a wall); drive both with run.py drive --twin, the gamepad or Nav2.
+# usage: twin/parallel_on_box.sh [--floor] [--relay] [extra parallel.py args, e.g. --no-arm]
+# SCENE=<name in sim/> picks any other sim scene; SIM_DOMAIN (30), ISAAC_SIM_PYTHON override the defaults
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mode=--fanout
 SIM_DOMAIN=${SIM_DOMAIN:-30}  # sim side, localhost only; change if it clashes with the real robot domain
 SCENE=${SCENE:-on_the_box}    # a scene name in sim/ (run_virtual.py)
+[ "$1" = --floor ] && { SCENE=floor; shift; }
+WS=$ROOT/ros_ws; [ -d "$WS" ] || WS=$ROOT/ros2_ws  # autobot-smrt-rycl / virtual-waffle-rmx52
 [ "$1" = --relay ] && { mode=; shift; }
 LOG=$ROOT/twin/logs
 mkdir -p "$LOG"
@@ -24,7 +28,7 @@ stamp=$(date +%Y-%m-%d_%H%M%S)
 
 sim_env() {
   source /opt/ros/lyrical/setup.bash
-  source "$ROOT/ros_ws/install/setup.bash"
+  source "$WS/install/setup.bash"
   unset ROS_STATIC_PEERS
   export ROS_DOMAIN_ID=$SIM_DOMAIN ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 }
@@ -50,7 +54,7 @@ pids+=($!)
 echo "sim bringup starting (log: twin/logs/${stamp}_bringup.log)"
 for _ in $(seq 90); do grep -q "BRINGUP READY" "$LOG/${stamp}_bringup.log" || ! kill -0 "${pids[1]}" 2>/dev/null && break; sleep 2; done
 grep -q "BRINGUP READY" "$LOG/${stamp}_bringup.log" || { grep "\[bringup\]" "$LOG/${stamp}_bringup.log"; echo "sim bringup not ready, see the log"; exit 1; }
-sleep 5  # the robot settles
+sleep 5  # the robot settles (on the box: onto it)
 
-source ~/autobot_env
+source ~/autobot_env pa09  # explicit: a bare source passes this script's args ($1 = --no-arm) to autobot_env
 python3 "$ROOT/twin/parallel.py" --sim-domain $SIM_DOMAIN --log "$LOG" $mode "$@"

@@ -22,12 +22,19 @@ check: twin/test_parallel_align.py):
   base speed (odom twist)               bounded too
   base motion over WINDOW_S windows     odom poses integrate speed errors without bound, so the drift is measured per
                                         window from re-zeroed starts (mm and deg per window), not since the start
+  gyro_z (IMU yaw rate)                 the body's turn without the wheel odometry: on the floor the real odom is
+                                        corrected by the bringup's wheel multipliers and the sim odom cannot see a
+                                        slipping sim wheel, so both base_turn values follow the command; the gyros
+                                        show how each body really turns
+On the floor the real wheel speeds read above the sim ones by the multipliers (mode:=hardware: radius 0.95,
+separation 1.06): the real controller turns its wheels 1 / 0.95 = 1.05 x faster going straight and 1.06 / 0.95 =
+1.12 x in place for the same cmd_vel. That is the floor correction, not a model error; compare base speed and gyro_z.
 A moment one side has no data for (lost messages, a gap over GAP_S) is lost: it is skipped and counted.
 The sim's real-time factor is checked: below 0.95 the sim falls behind and the errors grow for that reason alone.
 
-Into the real domain, for Foxglove / RViz (twin/view.launch.py): /twin/joint_states (the sim's), TF odom ->
-twin/base_footprint (the sim's base motion from the real robot's start pose), /twin/error (sensor_msgs/JointState,
-names ERRORS: sim - real).
+Into the real domain, for Foxglove / RViz (twin/view.launch.py): /twin/joint_states, /twin/imu and /twin/odom (the
+sim's, restamped on arrival; odom frames twin/odom -> twin/base_odom, not drawn), TF odom -> twin/base_footprint (the
+sim's base motion from the real robot's start pose), /twin/error (sensor_msgs/JointState, names ERRORS: sim - real).
 
   source ~/autobot_env
   python3 twin/parallel.py [--sim-domain 30] [--log twin/logs] [--no-arm] [--fanout]
@@ -53,7 +60,7 @@ from nav_msgs.msg import Odometry
 from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.parameter import Parameter
-from sensor_msgs.msg import JointState
+from sensor_msgs.msg import Imu, JointState
 from std_msgs.msg import Float64MultiArray
 from tf2_ros import TransformBroadcaster
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
@@ -79,8 +86,11 @@ LEAD_S = 0.01
 SYNC_S = 3.0  # sim arm to the real pose at the start
 # Per sample, real and sim: (name, scale to the unit shown, unit)
 QUANTITIES = [*((n, math.degrees(1), 'deg') for n in ARM), (GRIPPER, 1e3, 'mm'),
-              *((f'{n}_speed', 1.0, 'rad/s') for n in WHEELS), ('base_speed', 1e3, 'mm/s'), ('base_turn', math.degrees(1), 'deg/s')]
-ERRORS = [f'{n}_{u.replace("/", "_")}' for n, _, u in QUANTITIES] + ['window_base_mm', 'window_yaw_deg']
+              *((f'{n}_speed', 1.0, 'rad/s') for n in WHEELS), ('base_speed', 1e3, 'mm/s'), ('base_turn', math.degrees(1), 'deg/s'),
+              ('gyro_z', math.degrees(1), 'deg/s')]
+# /twin/error: the windows keep indices 9 and 10 (twin/foxglove_layout.json), gyro_z after them
+ERRORS = ([f'{n}_{u.replace("/", "_")}' for n, _, u in QUANTITIES[:-1]] + ['window_base_mm', 'window_yaw_deg']
+          + ['gyro_z_deg_s'])
 
 
 def yaw_of(q):
@@ -101,10 +111,11 @@ class Side:
     def __init__(self, node):
         self.joints, self.vel, self.pose, self.forward = {}, {}, None, None
         self.t_joints = self.t_odom = 0.0
-        self.js, self.od = deque(), deque()  # (header stamp, values)
+        self.js, self.od, self.im = deque(), deque(), deque()  # (header stamp, values)
         self.delays, self.offset = deque(), None  # sliding minimum of arrival - stamp: (arrival, delay), increasing
         node.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         node.create_subscription(Odometry, '/odom', self.on_odom, 10)
+        node.create_subscription(Imu, '/imu', self.on_imu, 10)
 
     def stamp(self, header):
         """The header stamp (s), and the side's clock offset updated with this message's delay."""
@@ -139,6 +150,9 @@ class Side:
         self.t_odom = time.monotonic()
         self.keep(self.od, self.stamp(m.header), [*self.pose, t.linear.x, t.angular.z])
 
+    def on_imu(self, m):
+        self.keep(self.im, self.stamp(m.header), [m.angular_velocity.z])
+
     def fresh(self, now):
         return now - self.t_joints < STALE_S and now - self.t_odom < STALE_S and self.pose is not None
 
@@ -167,7 +181,8 @@ class Side:
         j, o = self.interp(self.js, t - self.offset), self.interp(self.od, t - self.offset, wrap=2)
         if j is None or o is None:
             return None
-        return np.concatenate([j, o[3:5]]), (o[0], o[1], o[2])
+        g = self.interp(self.im, t - self.offset)  # no IMU (imu_broadcaster off): nan, the rest is still compared
+        return np.concatenate([j, o[3:5], g if g is not None else [np.nan]]), (o[0], o[1], o[2])
 
 
 def node_in(domain, name, sim_time=False):
@@ -245,6 +260,8 @@ class TwinView:
         self.real_n = real_n
         self.joints = real_n.create_publisher(JointState, '/twin/joint_states', 10)
         self.error = real_n.create_publisher(JointState, '/twin/error', 10)
+        self.imu = real_n.create_publisher(Imu, '/twin/imu', 10)
+        self.odom = real_n.create_publisher(Odometry, '/twin/odom', 10)
         self.tf = TransformBroadcaster(real_n)
         self.starts = None  # (real start pose, sim start pose)
 
@@ -259,6 +276,14 @@ class TwinView:
             t.transform.translation.y = y0 + math.sin(a0) * fwd + math.cos(a0) * left
             t.transform.rotation.z, t.transform.rotation.w = math.sin((a0 + yaw) / 2), math.cos((a0 + yaw) / 2)
             self.tf.sendTransform(t)
+
+    def on_sim_odom(self, m):
+        m.header.stamp, m.header.frame_id, m.child_frame_id = self.real_n.get_clock().now().to_msg(), 'twin/odom', 'twin/base_odom'
+        self.odom.publish(m)
+
+    def on_sim_imu(self, m):
+        m.header.stamp = self.real_n.get_clock().now().to_msg()
+        self.imu.publish(m)
 
     def publish_error(self, values):
         m = JointState(name=ERRORS, position=[float(v) for v in values])
@@ -290,6 +315,9 @@ def summary(rows, windows, lost, path):
     print(f'\n{len(v) * SAMPLE_S:.0f} s compared, {lost:.1f} s lost; {path}')
     for i, (name, scale, unit) in enumerate(QUANTITIES):
         e = (sim[:, i] - real[:, i]) * scale
+        if np.isnan(e).all():
+            print(f'  {name:24s} no data')
+            continue
         k, rms_k = best_lag(real[:, i], sim[:, i])
         print(f'  {name:24s} rms {np.sqrt(np.nanmean(e ** 2)):8.3f} {unit:5s} max {np.nanmax(np.abs(e)):8.3f};'
               f'  sim {abs(k) * SAMPLE_S * 1e3:3.0f} ms {"behind" if k >= 0 else "ahead "}: rms {rms_k * scale:.3f}')
@@ -316,6 +344,8 @@ def main():
     real, sim = Side(real_n), Side(sim_n)
     relay, view = Relay(real_n, sim_n, not args.no_arm, fanout=args.fanout), TwinView(real_n)
     sim.forward = lambda m: view.on_sim_joints(m, sim)
+    sim_n.create_subscription(Imu, '/imu', view.on_sim_imu, 10)
+    sim_n.create_subscription(Odometry, '/odom', view.on_sim_odom, 10)
 
     try:
         print(f'real domain {args.real_domain}, sim domain {args.sim_domain}: waiting for both robots (Ctrl-C ends)',
@@ -382,11 +412,11 @@ def main():
                         windows.append(drift)
                         window = (t, rpose, spose)
                     err = (s - r) * np.array([q[1] for q in QUANTITIES])
-                    view.publish_error(list(err) + list(drift))
+                    view.publish_error(list(err[:-1]) + list(drift) + [err[-1]])
                     if now - t_print >= 1.0:
                         t_print = now
                         print(f'{t - t0:6.1f} s  arm {np.round(err[:4], 2).tolist()} deg  gripper {err[4]:+.1f} mm  '
-                              f'wheels {np.round(err[5:7], 2).tolist()} rad/s  base {err[7]:+.0f} mm/s {err[8]:+.1f} deg/s  '
+                              f'wheels {np.round(err[5:7], 2).tolist()} rad/s  base {err[7]:+.0f} mm/s {err[8]:+.1f} deg/s  gyro {err[9]:+.1f} deg/s  '
                               f'window {drift[0]:.0f} mm {drift[1]:+.1f} deg  sim RTF {rtf:.2f}  relayed {relay.counts}'
                               + ('  (sim slower than real: errors grow from that alone)' if rtf < 0.95 else ''), flush=True)
             except KeyboardInterrupt:

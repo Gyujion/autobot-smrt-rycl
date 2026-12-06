@@ -18,7 +18,7 @@ NAMES = P.ARM + [P.GRIPPER] + P.WHEELS
 def side():
     s = P.Side.__new__(P.Side)  # no node: messages are fed by hand
     s.joints, s.vel, s.pose, s.forward, s.t_joints, s.t_odom = {}, {}, None, None, 0.0, 0.0
-    s.js, s.od, s.delays, s.offset = deque(), deque(), deque(), None
+    s.js, s.od, s.im, s.delays, s.offset = deque(), deque(), deque(), deque(), None
     return s
 
 

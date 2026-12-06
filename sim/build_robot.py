@@ -114,6 +114,18 @@ LIDAR_TOPICS = ['/scan']
 # (z^2.46): the sim is 0.2 mm high at 0.35 m and 0.6 mm low at 1.0 m. Not modelled: holes (none on that plane, 99.7-100 %
 # filled; dark, glossy and edges untested) and the real's fixed ripple, 1.6-3.8 mm RMS off the plane after averaging.
 DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.106 / (385.0 * 0.05))}
+# ros:rgb_gain: the real D435 colour is auto exposure + auto white balance (realsense defaults). On the same carpet
+# (teleop_twin bags 2026-12-02, 17k frames each) the real reads luma 145, R/G 0.99, B/G 0.98 and the sim (dome exposure
+# 1.5) luma 85, R/G 1.02, B/G 1.05 (bluish). Gain = 145/85 over the dome 1.5 -> 1.7 (+0.2 EV, ~1.065 in sRGB), times
+# the R/G, B/G ratios. The 2026-12-05 white board went the other way in R/G (real 0.93): white balance follows the
+# scene, so this is a mean, not a fit. Rebuilt and rendered (autobot sim/scene.usda, dome exposure 1.7, 2026-12-06):
+# carpet luma 142-145, R/G 0.99, B/G 0.97-0.98 (real 145, 0.99, 0.98) after +7 % on all three. A fixed gain clips
+# whites the real auto exposure keeps (white board 255 here, real 155-160 on 2026-12-05).
+D435_RGB_GAIN = (1.66, 1.71, 1.58)
+# ros:ae_target: with it the gain above is only white balance (R:G:B) and waffle.sensors runs an auto exposure
+# to this whole-frame mean luma: the real D435 frames sit at 110-123 (median 118) on carpet, a white board filling the
+# view, driving and teleop bags alike (2026-11-30 .. 12-05). Without it the fixed gain clipped a white board to 255.
+D435_AE_TARGET = 118.0
 # ros:jpeg_quality: the robot's compressed colour (config/d435.yaml 60, robot.launch.py Pi camera 80), so a policy sees the
 # same JPEG artefacts in the sim.
 # frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
@@ -129,7 +141,8 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.106 / (385.0 * 0.05))}
 CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.73),
                                           [('/camera/wrist/color/image_raw', 'rgb8', None),
                                            ('/camera/wrist/aligned_depth_to_color/image_raw', '16UC1', None)],
-                                          {**DEPTH_NOISE, 'ros:jpeg_quality': ('Int', 60)}),
+                                          {**DEPTH_NOISE, 'ros:jpeg_quality': ('Int', 60), 'ros:rgb_gain': ('Float3', D435_RGB_GAIN),
+                                           'ros:ae_target': ('Float', D435_AE_TARGET)}),
            'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 316.68, 232.57),
                                        [('/camera/front/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
@@ -151,9 +164,12 @@ CAMERA_LATENCY = {'d435': 0.097, 'pi_camera': 0.050}  # s
 IMU_NOISE = {'noise:gyro_std_dps': ('Float', 0.015 * 51 ** 0.5), 'noise:accel_std_g': ('Float', 230e-6 * 50 ** 0.5),
              'noise:gyro_bias_dps': ('Float', 5.0 / 3), 'noise:accel_bias_g': ('Float', 0.0025)}
 # Look per URDF material: linear diffuse colour, metallic, roughness (the importer leaves every one at 0 / 0.5)
-LOOKS = {'light_black': ((0.02, 0.02, 0.022), 0.0, 0.55), 'rmx_servo': ((0.02, 0.02, 0.022), 0.0, 0.55),
-         'rmx_frame': ((0.02, 0.02, 0.022), 0.0, 0.55), 'rmx_printed': ((0.02, 0.02, 0.022), 0.0, 0.55),
-         'rmx_pad': ((0.015, 0.015, 0.015), 0.0, 0.9), 'rubber_black': ((0.015, 0.015, 0.015), 0.0, 0.9),
+# Black parts: 0.02 rendered the gripper at sRGB ~32 in the wrist D435 against the real's dark grey ~53 (same pose,
+# carpet at the same brightness, capture_delay 2026-12-03 vs sim 2026-12-06). It also mattered to the auto exposure
+# (waffle.sensors): the gripper fills ~20 % of that view, so too dark a gripper brightened everything else ~4 %.
+LOOKS = {'light_black': ((0.06, 0.06, 0.066), 0.0, 0.55), 'rmx_servo': ((0.06, 0.06, 0.066), 0.0, 0.55),
+         'rmx_frame': ((0.06, 0.06, 0.066), 0.0, 0.55), 'rmx_printed': ((0.06, 0.06, 0.066), 0.0, 0.55),
+         'rmx_pad': ((0.045, 0.045, 0.045), 0.0, 0.9), 'rubber_black': ((0.045, 0.045, 0.045), 0.0, 0.9),
          # steel and rmx_screw share one colour, so the asset transformer keeps one material for both (whichever it meets first)
          'steel': ((0.85, 0.85, 0.86), 1.0, 0.15), 'rmx_screw': ((0.85, 0.85, 0.86), 1.0, 0.15),
          'aluminum': ((0.72, 0.73, 0.75), 1.0, 0.45), 'mount_white': ((0.75, 0.75, 0.71), 0.0, 0.5)}
