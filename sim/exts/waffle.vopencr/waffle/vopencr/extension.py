@@ -49,7 +49,13 @@ KT = 4.1 / 2.3  # Nm/A at the output shaft, XM430-W350 stall torque / stall curr
 # 0.1 Nm/rad (0.02 before, held down by the windup): the floor run reaches the goal in 1.1 s (0.02: 0.97 of it after
 # 3 s); lifted, every wheel_full step settles on the servo's goal units with at most 1 unit over, and the wheels match
 # the real ones' position rate within 0.3 % (2026-12-01).
-WHEEL_I_STIFFNESS = 0.1  # Nm/rad
+# 0.5 Nm/rad since 2026-12-06: with 0.1 the floor turns fell short. A Nav2 run on the floor (bag /cmd_vel replayed into
+# virtual-waffle-rmx52 sim/floor.usda, 246 s) turned the real body 0.983 of the command (gyro), the sim 0.912 (0.1), 0.957 (0.3), 0.970
+# (0.5); steady turns 0.983 / 0.923 / 0.971 / 0.986, forward 0.983 / 0.961 / 0.976 / 0.979. The tyres scrub in a
+# turn and the weak integral did not win the lag back within a Nav2 turn. Cost: the lifted 0.1 m/s step
+# (sim/checks/wheels.py LIFT=1) peaks at 1.029 of the target at 220 ms (0.1: 1.005, 0.3: 1.021; real none), the same
+# half-speed time (50 ms after the write) and the same last-second mean (0.997).
+WHEEL_I_STIFFNESS = 0.5  # Nm/rad
 WHEEL_I_BAND = 0.3  # rad/s, ~10 % of the 0.1 m/s wheel speed; the floor's 4 % speed loss without the integral is inside
 WHEEL_MAX_EFFORT = 3.0  # Nm, the drive's cap (XM430-W210 stall)
 # Arm gear friction as an explicit effort (joint1-4). PhysX joint friction cannot stand in for it: it acts against the
