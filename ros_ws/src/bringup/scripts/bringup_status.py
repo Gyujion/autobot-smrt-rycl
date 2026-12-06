@@ -41,45 +41,54 @@ class Status:
         if not ok:
             self.failed.append(what)
 
-    def rate(self, msg_type, topic, sensor_qos=False):
-        """(messages per second over RATE_S, last message) once the first one is in; (0, None) after WAIT_S."""
-        got = []
-        sub = self.node.create_subscription(msg_type, topic, lambda m: got.append((time.monotonic(), m)),
-                                            qos_profile_sensor_data if sensor_qos else 10)
+    def rates(self, topics):
+        """All topics at once: {topic: (messages per second over RATE_S, last message)}; (0, None) for a topic with
+        nothing after WAIT_S. topics: (msg_type, topic, sensor_qos)."""
+        got = {topic: [] for _, topic, _ in topics}
+        subs = [self.node.create_subscription(msg_type, topic, lambda m, g=got[topic]: g.append(m),
+                                              qos_profile_sensor_data if sensor_qos else 10)
+                for msg_type, topic, sensor_qos in topics]
         end = time.monotonic() + WAIT_S
-        while not got and time.monotonic() < end:
+        while not all(got.values()) and time.monotonic() < end:
             rclpy.spin_once(self.node, timeout_sec=0.1)
-        if not got:
-            self.node.destroy_subscription(sub)
-            return 0.0, None
-        t0, n0 = time.monotonic(), len(got)
+        n0 = {topic: len(msgs) for topic, msgs in got.items()}
+        t0 = time.monotonic()
         while time.monotonic() - t0 < RATE_S:
             rclpy.spin_once(self.node, timeout_sec=0.05)
-        self.node.destroy_subscription(sub)
-        return (len(got) - n0) / RATE_S, got[-1][1]
+        for sub in subs:
+            self.node.destroy_subscription(sub)
+        return {topic: ((len(msgs) - n0[topic]) / RATE_S if n0[topic] else 0.0, msgs[-1] if msgs else None)
+                for topic, msgs in got.items()}
 
-    def topic(self, what, msg_type, topic, sensor_qos=False):
-        hz, _ = self.rate(msg_type, topic, sensor_qos)
+    def topic_line(self, what, topic, hz):
         self.line(hz > 0, what, f'{topic} {hz:.0f} Hz' if hz else f'nothing on {topic} after {WAIT_S:.0f} s')
 
     def run(self):
         print(f'[bringup] checking ({self.mode})', flush=True)
+        # (what, type, topic, sensor QoS), counted together: one RATE_S window for all of them, not one each
+        checks = []
         if self.mode == 'virtual':
-            self.topic('Isaac clock', Clock, '/clock')
-        # the board: the hardware plugin activates only when the board answers and finds its servos
-        hz, m = self.rate(JointState, '/joint_states')
-        missing = [j for j in JOINTS if m is None or j not in m.name]
-        board = {'hardware': 'OpenCR + servos', 'virtual': 'virtual OpenCR + servos', 'mock': 'mock joints'}[self.mode]
-        self.line(hz > 0 and not missing, board,
-                  f'/joint_states {hz:.0f} Hz, {len(JOINTS) - len(missing)}/{len(JOINTS)} joints'
-                  + (f', missing {missing}' if missing else ''))
+            checks.append(('Isaac clock', Clock, '/clock', False))
+        checks.append((None, JointState, '/joint_states', False))  # the board line, below
         if self.mode != 'mock':
-            self.topic('IMU', Imu, '/imu', sensor_qos=True)
-            self.topic('LiDAR', LaserScan, '/scan', sensor_qos=True)
-            self.topic('camera color', CameraInfo, '/camera/color/camera_info', sensor_qos=True)
-            self.topic('camera depth', CameraInfo, '/camera/aligned_depth_to_color/camera_info', sensor_qos=True)
-            self.topic('Pi camera', CameraInfo, '/pi_camera/camera_info', sensor_qos=True)
-        self.topic('odometry', Odometry, '/odom')
+            checks += [('IMU', Imu, '/imu', True), ('LiDAR', LaserScan, '/scan', True),
+                       ('camera color', CameraInfo, '/camera/color/camera_info', True),
+                       ('camera depth', CameraInfo, '/camera/aligned_depth_to_color/camera_info', True),
+                       ('Pi camera', CameraInfo, '/pi_camera/camera_info', True)]
+        checks.append(('odometry', Odometry, '/odom', False))
+        result = self.rates([(msg_type, topic, qos) for _, msg_type, topic, qos in checks])
+        for what, _, topic, _ in checks:
+            hz, m = result[topic]
+            if what is None:
+                # the board: the hardware plugin activates only when the board answers and finds its servos
+                missing = [j for j in JOINTS if m is None or j not in m.name]
+                board = {'hardware': 'OpenCR + servos', 'virtual': 'virtual OpenCR + servos',
+                         'mock': 'mock joints'}[self.mode]
+                self.line(hz > 0 and not missing, board,
+                          f'/joint_states {hz:.0f} Hz, {len(JOINTS) - len(missing)}/{len(JOINTS)} joints'
+                          + (f', missing {missing}' if missing else ''))
+            else:
+                self.topic_line(what, topic, hz)
         self.check_controllers()
         if self.stow:
             self.to_stow()
