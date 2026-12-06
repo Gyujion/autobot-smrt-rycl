@@ -27,7 +27,7 @@ ACTION = "/arm_controller/follow_joint_trajectory"
 MAX_JUMP_RAD = 2.5  # 현재 자세와 목표 차이가 이보다 크면 거부(오설정 방지)
 # 12/1 로봇 URDF와 develop(f48b5ca) URDF·joint_limits.yaml의 교집합 [rad], 여유 0.03 rad 안쪽으로 잘라서 보냄
 LIMITS = {"joint1": (-2.8274, 2.8274), "joint2": (-1.7907, 1.5708),
-          "joint3": (-0.9425, 1.3823), "joint4": (-1.5000, 2.0420)}
+          "joint3": (-1.0800, 1.3823), "joint4": (-1.5000, 2.0420)}
 MARGIN = 0.03
 
 
