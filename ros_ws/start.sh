@@ -9,9 +9,9 @@ source /opt/ros/lyrical/setup.bash
 source "$WS/install/setup.bash"
 export FASTDDS_DEFAULT_PROFILES_FILE="$WS/fastdds.xml"
 
-# The CLI daemon keeps the settings it started with: restart it so ros2 topic/node list use this profile
-ros2 daemon stop > /dev/null 2>&1
-ros2 daemon start > /dev/null 2>&1
+# The CLI daemon keeps the settings it started with: restart it so ros2 topic/node list use this profile. In the
+# background: the launch does not need the daemon, and the two CLI calls take seconds on the Pi.
+{ ros2 daemon stop; ros2 daemon start; } > /dev/null 2>&1 &
 
 echo "autobot: domain ${ROS_DOMAIN_ID:-0} · Fast DDS profile $FASTDDS_DEFAULT_PROFILES_FILE"
 exec ros2 launch waffle_bringup robot.launch.py "$@"
