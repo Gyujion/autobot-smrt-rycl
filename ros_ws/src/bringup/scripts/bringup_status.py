@@ -22,6 +22,7 @@ GREEN, YELLOW, RED, BOLD, RESET = '\033[32m', '\033[33m', '\033[31m', '\033[1m',
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint', 'wheel_left_joint', 'wheel_right_joint']
 WAIT_S = 120.0  # wall time: a GUI Isaac runs several times slower than real time
 RATE_S = 2.0  # wall seconds a topic is counted for its rate
+STOW_TOL_RAD = 0.02  # stow reached: every arm joint this close (rad) to the SRDF stow pose
 
 
 class Status:
@@ -116,25 +117,48 @@ class Status:
                   + (f', not active: {inactive}' if inactive else ''))
 
     def to_stow(self):
-        """The stack starts by holding the present pose; the arm goes to the SRDF stow pose over 5 s."""
-        client = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
-        if 'arm_controller' in self.failed or not client.wait_for_server(timeout_sec=10.0):
-            self.line(False, 'arm to stow', 'no arm controller')
-            return
-        goal = FollowJointTrajectory.Goal()
-        goal.trajectory.joint_names = list(self.stow_joints)
-        goal.trajectory.points = [JointTrajectoryPoint(positions=list(self.stow_positions),
-                                                       time_from_start=Duration(sec=5))]
-        handle = client.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self.node, handle, timeout_sec=WAIT_S)
-        if handle.result() is None or not handle.result().accepted:
-            self.line(False, 'arm to stow', 'goal rejected (a joint outside its URDF limits?)')
-            return
-        result = handle.result().get_result_async()
-        rclpy.spin_until_future_complete(self.node, result, timeout_sec=WAIT_S)
-        code = result.result().result.error_code if result.result() is not None else None
-        self.line(code == 0, 'arm to stow', '' if code == 0 else f'error code {code}')
+        """The stack starts by holding the present pose; the arm goes to the SRDF stow pose over 5 s. Done once
+        /joint_states reads every stow joint within STOW_TOL_RAD of the stow pose (at once if it already does), or on
+        the action result if it never gets that close (the controller then still ends the trajectory)."""
+        state = {}
+        sub = self.node.create_subscription(JointState, '/joint_states',
+                                            lambda m: state.update(zip(m.name, m.position)), 10)
 
+        def at_stow():
+            return all(j in state and abs(state[j] - q) < STOW_TOL_RAD
+                       for j, q in zip(self.stow_joints, self.stow_positions))
+
+        try:
+            end = time.monotonic() + 5.0
+            while not state and time.monotonic() < end:
+                rclpy.spin_once(self.node, timeout_sec=0.1)
+            if at_stow():
+                self.line(True, 'arm to stow', 'already there')
+                return
+            client = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
+            if 'arm_controller' in self.failed or not client.wait_for_server(timeout_sec=10.0):
+                self.line(False, 'arm to stow', 'no arm controller')
+                return
+            goal = FollowJointTrajectory.Goal()
+            goal.trajectory.joint_names = list(self.stow_joints)
+            goal.trajectory.points = [JointTrajectoryPoint(positions=list(self.stow_positions),
+                                                           time_from_start=Duration(sec=5))]
+            handle = client.send_goal_async(goal)
+            rclpy.spin_until_future_complete(self.node, handle, timeout_sec=WAIT_S)
+            if handle.result() is None or not handle.result().accepted:
+                self.line(False, 'arm to stow', 'goal rejected (a joint outside its URDF limits?)')
+                return
+            result = handle.result().get_result_async()
+            end = time.monotonic() + WAIT_S
+            while not result.done() and not at_stow() and time.monotonic() < end:
+                rclpy.spin_once(self.node, timeout_sec=0.05)
+            if at_stow():
+                self.line(True, 'arm to stow')
+                return
+            code = result.result().result.error_code if result.result() is not None else None
+            self.line(code == 0, 'arm to stow', '' if code == 0 else f'error code {code}')
+        finally:
+            self.node.destroy_subscription(sub)
 
 def main():
     rclpy.init()
