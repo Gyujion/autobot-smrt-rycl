@@ -224,12 +224,38 @@ class Planner:
         self.dead = {}                                         # (asset, pose) -> {floor cell: misses in a row}
 
     def ik(self, p, pitch, seed=None):
-        j1 = math.atan2(p[1], p[0] - J1_X)
-        for s in ([seed] if seed is not None else []) + [[j1, 0.6, 0.0, -0.6], [j1, 1.2, 0.2, -1.2], [j1, 1.4, -0.5, -0.9], [j1, 0.9, -0.5, -0.4]]:
-            q = self.arm.ik(p, pitch, np.array(s, float))
-            if q is not None:
-                return q
-        return None
+        """closed-form IK (joint2-4 all turn about y: a planar 2-link arm + the wrist angle): eef position p and pitch
+        (deg down, = q2 + q3 + q4). Of the two elbows the one inside LIM nearest seed (default: elbow up, as READY).
+        ~1000 x faster than sim_teacher.Arm.ik (numeric least squares), which spent 94 % of the plan time."""
+        if not hasattr(self, 'j2'):
+            M = self.arm.fk(np.zeros(4), 'link3'); self.j1xy, self.j2z = M[:2, 3], M[2, 3]
+            self.l1, self.d1 = math.hypot(0.024, 0.128), math.atan2(0.128, 0.024); self.l2, self.tcp = 0.124, 0.126
+            self.j2 = True
+        dx, dy = p[0] - self.j1xy[0], p[1] - self.j1xy[1]
+        j1, f = math.atan2(dy, dx), math.radians(pitch)
+        rw, zw = math.hypot(dx, dy) - self.tcp * math.cos(f), p[2] - self.j2z + self.tcp * math.sin(f)
+        d2 = rw * rw + zw * zw
+        c = (d2 - self.l1 ** 2 - self.l2 ** 2) / (2 * self.l1 * self.l2)
+        if abs(c) > 1.02:                                    # out of reach (a hair over: clipped, checked below)
+            return None
+        near = abs(c) > 1                                    # at full reach: the numeric IK may still get within 2 mm
+        c = min(max(c, -1.0), 1.0)
+        best, ref = None, np.array(seed if seed is not None else [j1, 0.6, -0.6, 1.0], float)
+        for beta in (math.acos(c), -math.acos(c)):
+            t1 = math.atan2(zw, rw) - math.atan2(self.l2 * math.sin(beta), self.l1 + self.l2 * math.cos(beta))
+            t2 = t1 + beta                                       # link angles from horizontal (up +)
+            q2 = self.d1 - t1; q3 = -t2 - q2; q4 = f + t2
+            raw = (np.array([j1, q2, q3, q4]) + math.pi) % (2 * math.pi) - math.pi
+            q = np.clip(raw, LIM[:, 0], LIM[:, 1])
+            near |= bool(np.abs(raw - q).max() < 0.15)
+            M = self.arm.fk(q)        # the numeric IK's acceptance: within 2 mm and 1 deg (clipped at a stop or full reach)
+            if np.linalg.norm(M[:3, 3] - p) > 0.002 or abs(T.Arm.pitch_of(M) - pitch) > 1.0:
+                continue
+            if best is None or np.abs(q - ref).sum() < np.abs(best - ref).sum():
+                best = q
+        if best is None and near:     # just past a stop or full reach: other joints can make up for it (rare)
+            return self.arm.ik(p, pitch, np.clip(ref, LIM[:, 0], LIM[:, 1]))
+        return best
 
     def robot_hit(self, q, floor=0.003):
         """arm bodies, hand and pads in the floor or in the chassis / Pi camera (no object). None if clear"""
@@ -371,7 +397,7 @@ class Planner:
             line = [p_end + np.r_[-rad * back, rise] * (1 - s) for s in np.linspace(0, 1, 6)]
             qs, prev = [], q_end
             for p in line[::-1]:
-                qq = self.arm.ik(p, pitch, prev)
+                qq = self.ik(p, pitch, prev)
                 if qq is None:
                     break
                 qs.append(qq); prev = qq
