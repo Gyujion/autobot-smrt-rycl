@@ -84,6 +84,44 @@ ARM_STICK_DAMPING = 0.3  # Nm s/rad
 # Wi-Fi and the Pi's control loop. 0 by default (the bringup on the same PC as on the real robot with the OpenCR on
 # the PC).
 COMMAND_DELAY = '/exts/waffle.vopencr/command_delay_s'
+# Hidden arm sag (setting exts."waffle.vopencr".arm_sag_rad_per_nm, "joint2 joint3", run_virtual.py --arm-sag): the
+# real joint2 and joint3 bend under gravity behind their encoders (gear play, link flex), so the real arm sits below
+# the pose its servos read, by gain x gravity torque (a tape at 12 poses, 2026-12-04: 0.0548 0.0513 rad per N m on
+# our robot; every robot needs its own). Here the links go below the servo setpoints and the servos read the links
+# above, the inverse of ros_ws hardware opencr_system.cpp (arm_sag), with its gravity torque: the bringup's
+# arm_sag_rad_per_nm at the same gains then cancels it as on the real robot. Default ARM_SAG_DEFAULT, the bringup's
+# mode:=virtual default too, so the sim is the real robot unless both are set; "0 0" = no hidden sag (sim/checks).
+# ponytail: the empty arm's torque like the driver; a held object's sag is left out on both sides.
+ARM_SAG = '/exts/waffle.vopencr/arm_sag_rad_per_nm'
+ARM_SAG_DEFAULT = '0.0548 0.0513'  # pa09 (2026-12-04 tape, 2026-12-08 D435 floor check)
+SAG_G = 9.81
+SAG_M3, SAG_C3X, SAG_C3Z = 0.1116, 0.00958, 0.11128  # link3 in its frame (joint2)
+SAG_L3X, SAG_L3Z = 0.024, 0.128  # joint3 in the link3 frame
+SAG_M4, SAG_C4X, SAG_C4Z = 0.1043, 0.09924, 0.0  # link4 in its frame (joint3)
+SAG_L4X, SAG_L4Z = 0.124, 0.0  # joint4 in the link4 frame
+SAG_M5, SAG_C5X, SAG_C5Z = 0.3044, 0.03937, 0.02306  # link5, fingers, wrist bracket, D435 (joint4)
+
+
+def gravity_torque(q2, q3, q4):
+    """Gravity torque on joint2 and joint3 (N m, + pulls the arm down in front), opencr_system.cpp gravity_torque."""
+    x = lambda px, pz, a: px * math.cos(a) + pz * math.sin(a)  # noqa: E731
+    a3, a4 = q2 + q3, q2 + q3 + q4
+    j3x = x(SAG_L3X, SAG_L3Z, q2)
+    x3 = x(SAG_C3X, SAG_C3Z, q2)
+    x4 = j3x + x(SAG_C4X, SAG_C4Z, a3)
+    x5 = j3x + x(SAG_L4X, SAG_L4Z, a3) + x(SAG_C5X, SAG_C5Z, a4)
+    return (SAG_G * (SAG_M3 * x3 + SAG_M4 * x4 + SAG_M5 * x5),
+            SAG_G * (SAG_M4 * (x4 - j3x) + SAG_M5 * (x5 - j3x)))
+
+
+def arm_sag(q, gain):
+    """Hidden sag of joint1-4 and the gripper (rad) at arm pose q (joint1-4 first)."""
+    if not any(gain):
+        return np.zeros(5)
+    t2, t3 = gravity_torque(q[1], q[2], q[3])
+    return np.array([0.0, gain[0] * t2, gain[1] * t3, 0.0, 0.0])
+
+
 SIM_TIME = '/waffle/sim_time'  # carb setting: physics time after the step in progress, read by waffle.sensors
 
 
@@ -126,6 +164,7 @@ class Plant:
     def __init__(self, path, imu_path):
         from isaacsim.sensors.experimental.physics import IMUSensor
         self.j, self.imu = Joints(path), IMUSensor(imu_path)
+        self.sag_gain = [float(v) for v in (carb.settings.get_settings().get(ARM_SAG) or ARM_SAG_DEFAULT).split()]
         # ICM-20648 noise from the prim's noise:* attributes (payloads/sensors.usda): white noise every sample, a bias per
         # board power-on (set by the extension through draw_bias, so it survives Stop/Play like the real chip's)
         prim = omni.usd.get_context().get_stage().GetPrimAtPath(imu_path)
@@ -171,6 +210,9 @@ class Plant:
             gains = False
         self.step_target = self.arm_target  # this callback runs before the step: measure() sees the previous one
         self.arm_target = np.array(list(servo_pos[:4]) + [servo_pos[4] * GRIPPER_M_PER_RAD + GRIPPER_ZERO_M])
+        # The links go below the servo goals by the sag at the links' own pose (one fixed-point step: the sag
+        # moves by ~0.01 deg after it)
+        self.arm_target += arm_sag(self.arm_target + arm_sag(self.arm_target, self.sag_gain), self.sag_gain)
         # Wheel servo velocity PI: the drive's velocity target (P) plus the I term on the multi-turn count. Torque
         # off (or before the first state) the integral starts again from where the wheel is.
         if self.wheel_ref is None or not all(self.torque[:2]):
@@ -243,6 +285,7 @@ class Plant:
         # Gripper: same N/A as the asset's force cap (build_robot.py GRIPPER_MAX_FORCE), so the cap reads as Goal Current
         current[4] = effort[4] * math.copysign(1.0, GRIPPER_M_PER_RAD) / GRIPPER_N_PER_A
         angles = self.servo_angles(pos)
+        angles = list(np.array(angles) - arm_sag(q, self.sag_gain))  # the encoders read above the links
         take_up = np.clip((current[4] - GRIPPER_PLAY_A[0]) / (GRIPPER_PLAY_A[1] - GRIPPER_PLAY_A[0]), 0.0, 1.0)
         angles[4] += -GRIPPER_PLAY_M * take_up / GRIPPER_M_PER_RAD  # the finger reads further closed by the play taken up
         return dict(current=list(current), wheel_pos=list(self.wheel_turns), wheel_vel=[float(vel[i]) for i in self.wi],

@@ -27,6 +27,8 @@ REACH = [0.0, 0.7559, -0.0422, -0.7137]  # grasp.py GRASP: the gripper level and
 
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(R / 'sim' / 'exts'))
+import carb.settings  # noqa: E402
+carb.settings.get_settings().set_string('/exts/waffle.vopencr/arm_sag_rad_per_nm', '0 0')  # baselines without the hidden sag
 manager.set_extension_enabled_immediate('waffle.vopencr', True)
 omni.usd.get_context().open_stage(str(R / 'sim/scene.usda'))
 RenderingManager.set_dt(0.01)

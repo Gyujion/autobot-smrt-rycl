@@ -29,6 +29,9 @@ parser.add_argument('--fast', action='store_true',
 parser.add_argument('--shadow', action='store_true', help='follow the real robot (waffle.shadow), sensors under /twin')
 parser.add_argument('--command-delay', type=float, default=0.0, metavar='S',
                     help='servo setpoints applied this late (s): the Wi-Fi and Pi link of the real robot, ~0.025')
+parser.add_argument('--arm-sag', nargs=2, type=float, default=(0.0548, 0.0513), metavar=('J2', 'J3'),
+                    help='hidden arm sag, rad per N m (joint2 joint3), default pa09; the bringup must use the same '
+                         'arm_sag_rad_per_nm (its mode:=virtual default) for TF to match; 0 0 = none')
 parser.add_argument('--carton', type=float, nargs=7, metavar=('X', 'Y', 'Z', 'QW', 'QX', 'QY', 'QZ'),
                     help='carton world pose before Play; its live pose goes out on /sim/carton_pose')
 parser.add_argument('--exposure', type=float, default=0.025, metavar='S',
@@ -49,6 +52,7 @@ settings = carb.settings.get_settings()
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(HERE / 'exts'))
 settings.set_float('/exts/waffle.vopencr/command_delay_s', args.command_delay)
+settings.set_string('/exts/waffle.vopencr/arm_sag_rad_per_nm', ' '.join(map(str, args.arm_sag)))
 if args.shadow:  # beside the real drivers in the real robot's domain: /twin/scan, /twin/camera/..., /twin/clock
     settings.set_string('/exts/waffle.sensors/namespace', '/twin')
 for ext in ('waffle.shadow' if args.shadow else 'waffle.vopencr', 'waffle.sensors'):
@@ -87,6 +91,17 @@ try:
         settings.set_float('/rtx/post/motionblur/exposureFraction', args.exposure / dt * 5.2)
         settings.set_float('/rtx/post/motionblur/maxBlurDiameterFraction', 0.05)  # 32 px at 640, real peak ~15 px
         settings.set_int('/rtx/post/motionblur/numSamples', 16)
+        if not args.headless:  # the camera render products keep the blur; the viewport (people watching) does not
+            from omni.kit.viewport.utility import get_active_viewport
+            from pxr import Sdf, Usd
+            stage = omni.usd.get_context().get_stage()
+            product = stage.GetPrimAtPath(get_active_viewport().render_product_path)
+            if not product.IsValid():
+                print('[run_virtual] no viewport render product yet: the viewport keeps the motion blur', flush=True)
+            else:
+                with Usd.EditContext(stage, stage.GetSessionLayer()):  # a product's USD setting overrides the carb one
+                    product.AddAppliedSchema('OmniRtxPostMotionBlurAPI_1')
+                    product.CreateAttribute('omni:rtx:post:motionblur:enabled', Sdf.ValueTypeNames.Bool).Set(False)
     # Physics writes poses to Fabric, which the renderer and the sensors read, instead of to USD: ~0.7 ms an update
     # less for the awake robot (USD prims keep their authored poses while playing)
     from isaacsim.core.simulation_manager import SimulationManager

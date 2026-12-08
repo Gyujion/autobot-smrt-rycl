@@ -38,6 +38,8 @@ PRE, GRASP, LIFT = [0.0, 0.4428, 0.6461, -1.0888], [0.0, 0.7559, -0.0422, -0.713
 
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(R / 'sim' / 'exts'))
+import carb.settings  # noqa: E402
+carb.settings.get_settings().set_string('/exts/waffle.vopencr/arm_sag_rad_per_nm', '0 0')  # baselines without the hidden sag
 for ext in ('waffle.vopencr', 'waffle.sensors'):
     manager.set_extension_enabled_immediate(ext, True)
 omni.usd.get_context().open_stage(str(R / 'sim/scene.usda'))
