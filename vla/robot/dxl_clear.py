@@ -9,7 +9,7 @@
   python3 dxl_clear.py --no-reboot  # 읽기만
 
 주의: 재부팅한 모터는 토크가 꺼짐(팔이 처질 수 있으니 받칠 것). EEPROM은 쓰지 않음.
-읽는 값: Drive Mode(10, bit2=시간 기준 profile), Hardware Error(70), Profile Acc/Vel(108/112), 온도(146), 위치(132)
+읽는 값: Homing Offset(20, 영점 보정 pulse·도), Operating Mode(11), Drive Mode(10, bit2=시간 기준 profile), Hardware Error(70), Profile Acc/Vel(108/112), 온도(146), 위치(132)
 """
 import argparse, os, struct, sys, time
 
@@ -46,12 +46,15 @@ def show(s, tag):
         _, p = rd(s, i, 132, 4)
         _, ac = rd(s, i, 108, 4)
         _, ve = rd(s, i, 112, 4)
+        _, ho = rd(s, i, 20, 4)
+        _, om = rd(s, i, 11, 1)
         hwv = hw[0] if hw else 0
         why = [n for b, n in BITS.items() if hwv >> b & 1]
         mode = ('시간' if dm and dm[0] & 4 else '속도') if dm else '?'
         u = lambda b, f='<i': struct.unpack(f, b)[0] if b else '?'
         print(f"ID {i}: 상태 0x{e:02x}, 하드웨어 오류 0x{hwv:02x} {why or '없음'}, 온도 {t[0] if t else '?'}°C, "
-              f"위치 {u(p)}, profile {mode} 기준 acc {u(ac)} vel {u(ve)}")
+              f"위치 {u(p)}, profile {mode} 기준 acc {u(ac)} vel {u(ve)}, "
+              f"Homing Offset {u(ho)} ({u(ho) * 0.088 if ho else '?'}°), Operating Mode {om[0] if om else '?'}")
 
 
 def main():
