@@ -306,7 +306,15 @@ class Planner:
     UP_ABOVE = {'can': (0.0,), 'carton': (0.0,), 'bottle': (0.0, -0.065)}
     UP_DROPS = (0.0, 0.02, 0.04)                              # level first; where no tilt works, any grip lower down
 
-    def grasp_target(self, o, mode, rng, tilt=0.0, drop=0.0, above=0.0):
+    # lying end pitch (deg down) per class, real teleop quantiles p10/p25/p50/p75/p90 (grid + combo, 2026-12-09): people
+    # take a lying carton half the time at 45 deg or less, nearly from the side; v4 drew 77-83 for all
+    LIE_Q = (0.10, 0.25, 0.50, 0.75, 0.90)
+    LIE_PITCH = {'can': (43, 63, 76, 82, 86), 'bottle': (50, 61, 69, 77, 83), 'carton': (27, 45, 59, 73, 82)}
+    # drawn this much higher: the pitches that find a path come out lower for cans and bottles (plan check: medians
+    # 67 / 62 from the real quantiles, 76 / 69 real)
+    LIE_SHIFT = {'can': 9, 'bottle': 8, 'carton': 0}
+
+    def grasp_target(self, o, mode, rng, tilt=0.0, drop=0.0, above=0.0, pitch=None):
         """(eef position, pitch deg) for the end pose, or None"""
         rad = o.c[:2] - [J1_X, 0]; rad /= np.linalg.norm(rad)
         if mode == 'up':
@@ -319,7 +327,9 @@ class Planner:
         # v3: pad tips 4-10 mm above the floor (real teleop median 5 mm; v2 10-16, v1 4); the pads still reach
         # >= 8 mm below the object top (width_ok)
         u = o.R[:, 2][:2] / np.linalg.norm(o.R[:, 2][:2])       # long axis
-        pitch = rng.uniform(77, 83); p = math.radians(pitch)
+        if pitch is None:
+            pitch = float(np.interp(rng.uniform(0.05, 0.95), self.LIE_Q, self.LIE_PITCH[o.cls]))
+        p = math.radians(pitch)
         z = rng.uniform(0.004, 0.010) + PAD_TOP * math.cos(p) + PAD_HALF_X * math.sin(p)
         return np.r_[o.c[:2] + u * rng.uniform(-0.003, 0.003), z], pitch
 
@@ -355,7 +365,14 @@ class Planner:
         """teacher path for one placement. Upright: the first of UP_DROPS x UP_TILTS that works (level and at UP_ABOVE
         if it can), so the same scene always gets the same end pose. Returns (dict, None) or (None, reason)."""
         if mode != 'up':
-            return self._trajectory(o, mode, rng, **kw)
+            # the drawn real-like pitch first; where it finds no path, step toward the top-down 80 deg
+            want = min(88.0, float(np.interp(rng.uniform(0.05, 0.95), self.LIE_Q, self.LIE_PITCH[o.cls])) + self.LIE_SHIFT[o.cls])
+            why = None
+            for pitch in dict.fromkeys([want] + [want + d * (80 - want) for d in (0.33, 0.66, 1.0)]):
+                tr, why = self._trajectory(o, mode, rng, pitch=pitch, **kw)
+                if tr is not None:
+                    return tr, None
+            return None, why
         why = None
         for above in self.UP_ABOVE[o.cls]:
             for drop in self.UP_DROPS:
@@ -368,11 +385,11 @@ class Planner:
 
     MAX_SPEED = 1.6                                           # rad/s, peak of any joint (real p95 per frame ~1)
 
-    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=(), above=0.0):
+    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=(), above=0.0, pitch=None):
         """teacher: q0 -> pre (behind and above the end pose) -> [pause, lying only] -> straight slide in -> end.
         q0: true start pose (start_pose), speed: tempo factor (real operators 0.7-1.4), pause: s held at the pre pose
         before going down, others: second objects the arm must keep clear of. Returns (dict, None) or (None, reason)."""
-        p_end, pitch = self.grasp_target(o, mode, rng, tilt, drop, above)
+        p_end, pitch = self.grasp_target(o, mode, rng, tilt, drop, above, pitch)
         rad = p_end[:2] - [J1_X, 0]; rad /= np.linalg.norm(rad)
         q_end = self.ik(p_end, pitch)
         if q_end is None:
