@@ -17,6 +17,8 @@ Prim attributes:
   float    ros:baseline_m cameras only, optional: right stereo camera, camera_info P Tx = -fx * baseline
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
   int      ros:jpeg_quality cameras only, optional (default 80): JPEG quality of <topic>/compressed for colour and IR
+  float2   optics:defocus, ros:tone, noise:rgb  colour only, optional: depth-of-field blur, tone, sensor noise (look.py);
+           the blur needs a depth output on the same prim (it reads that render's depth)
 Next to each image topic, as image_transport adds them on the robot: <topic>/compressed (colour, IR: JPEG; 16UC1 depth:
 PNG) and, for 16UC1 depth, <topic>/compressedDepth (PNG after the 12-byte compressed_depth_image_transport header).
 They are encoded only while subscribed.
@@ -38,6 +40,8 @@ import omni.physx
 import omni.timeline
 import omni.usd
 from pxr import Usd, UsdGeom
+
+from .look import look as camera_look, params_of as look_params
 
 
 # The camera prims clip at 1 mm so the colour image shows what touches the gripper (the real colour imager has no near
@@ -70,6 +74,7 @@ class Camera:
         # scene (carpet, white board, driving); a fixed gain would clip whites the real keeps
         self.ae_target = float(prim.GetAttribute('ros:ae_target').Get()) if prim.HasAttribute('ros:ae_target') else 0.0
         self.ae_k = None
+        self.look = look_params(prim)  # depth-of-field, tone, sensor noise after the render (look.py)
         self.path = str(prim.GetPath())
         w, h = prim.GetAttribute('ros:resolution').Get()
         self.size, self.period = (int(w), int(h)), 1.0 / prim.GetAttribute('ros:rate').Get()
@@ -155,10 +160,12 @@ class Camera:
                 continue
             if encoding == 'rgb8':
                 pixels = np.ascontiguousarray(data[:, :, :3], dtype=np.uint8)
-                if self.ae_target:
-                    pixels = self.expose(pixels)
-                elif self.gain is not None:
-                    pixels = np.clip(pixels * self.gain, 0, 255).astype(np.uint8)
+                exposed = self.expose if self.ae_target else (
+                    (lambda x: np.clip(x * self.gain, 0, 255).astype(np.uint8)) if self.gain is not None else None)
+                if self.look:  # optics before the exposure, tone and noise after it, as in the camera
+                    pixels = camera_look(pixels, frames.get('distance_to_image_plane'), self.look, self.rng, exposed)
+                elif exposed is not None:
+                    pixels = exposed(pixels)
             elif encoding == 'mono8':  # IR imager: luminance of the render (emitter off, as in d435_stereo.yaml)
                 r, g, b = (data[:, :, i].astype(np.uint16) for i in range(3))
                 pixels = ((r * 77 + g * 150 + b * 29) >> 8).astype(np.uint8)  # 0.299, 0.587, 0.114 in 1/256
