@@ -82,4 +82,4 @@ autobot-smrt-rycl/
 - `manipulation/`: 집기·그리퍼·배출
 - `mission/`: 미션 상태머신 및 전체 작업 흐름
 
-`interfaces/`, `perception/`, `navigation/`, `manipulation/`, `mission/`은 아직 빈 폴더다.
+미션 전체 연결(통합 브랜치)과 남은 일: `docs/integration.md`.

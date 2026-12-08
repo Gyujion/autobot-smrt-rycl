@@ -195,10 +195,10 @@ bag은 레포 밖, 자기 PC의 `~/.ros/autobot_bags/teleop[_<묶음>]_<시각>/
 
 | 묶음 | 역할 | topic |
 | --- | --- | --- |
-| 항상 | 관측 | `/camera/color/image_raw/compressed`(JPEG), `/camera/color/camera_info`, `/joint_states`, `/odom`, `/imu`, `/scan`, `/tf`, `/tf_static` |
+| 항상 | 관측 | `/camera/wrist/color/image_raw/compressed`(JPEG), `/camera/wrist/color/camera_info`, `/joint_states`, `/odom`, `/imu`, `/scan`, `/tf`, `/tf_static` |
 | 항상 | 행동 | `/arm_controller/joint_trajectory`, `/gripper_controller/joint_trajectory`, `/cmd_vel` |
 | 항상 | 리더 | `/leader/joint_states` |
-| `twin` | sim 관측 | `/twin/camera/color/image_raw`(rgb8 640×480, 15 Hz), `/twin/camera/color/camera_info`, `/twin/scan` |
+| `twin` | sim 관측 | `/twin/camera/wrist/color/image_raw`(rgb8 640×480, 15 Hz), `/twin/camera/wrist/color/camera_info`, `/twin/scan` |
 | `parallel` | 비교 | `/twin/joint_states`, `/twin/error` (twin TF는 `/tf`에 있다) |
 
 - 팔 명령은 engage 동안에만 나가므로, 명령이 있는 구간이 시연 구간이다.

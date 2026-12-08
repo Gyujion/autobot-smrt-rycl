@@ -131,7 +131,7 @@ D435_AE_TARGET = 118.0
 # frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
 # [(topic, encoding, frame_id or None = this frame)], extra attributes). One camera prim per D435: the color stream and
 # the depth aligned to it (realsense2_camera's align_depth result) come from the same render product. The raw depth
-# (/camera/depth/image_rect_raw) is left out: it would need a second render product at the depth frame, and nothing
+# (/camera/wrist/depth/image_rect_raw) is left out: it would need a second render product at the depth frame, and nothing
 # subscribes to it. Add camera_infra1/2_optical_frame entries (mono8, infra2 with 'ros:baseline_m') for stereo cuVSLAM.
 # Pi camera: the real camera_info at 640x480 from the full sensor (sensor_mode 1640:1232), checkerboard calibration
 # 2026-12-03 (ros2_ws/src/waffle_bringup/config/pi_camera.yaml): 65.5 x 51.5 deg (the datasheet's 3.04 mm gave 62 deg).
@@ -139,12 +139,12 @@ D435_AE_TARGET = 118.0
 # principal point is mirrored: cx' = 639 - cx, cy' = 479 - cy (pi_camera.yaml); the URDF optical frame stays upright.
 # Its lens distortion (k1 0.131, k2 -0.211: at most ~6 px at the image edge) is not modelled; the sim camera is a pinhole.
 CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.73),
-                                          [('/camera/color/image_raw', 'rgb8', None),
-                                           ('/camera/aligned_depth_to_color/image_raw', '16UC1', None)],
+                                          [('/camera/wrist/color/image_raw', 'rgb8', None),
+                                           ('/camera/wrist/aligned_depth_to_color/image_raw', '16UC1', None)],
                                           {**DEPTH_NOISE, 'ros:jpeg_quality': ('Int', 60), 'ros:rgb_gain': ('Float3', D435_RGB_GAIN),
                                            'ros:ae_target': ('Float', D435_AE_TARGET)}),
            'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 316.68, 232.57),
-                                       [('/pi_camera/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
+                                       [('/camera/front/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
 # uses the same size and rate (2026-12-03)
 CAMERA_SIZE, CAMERA_RATE, CAMERA_CLIP = (640, 480), 15.0, (0.001, 10.0)

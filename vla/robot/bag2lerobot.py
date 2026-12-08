@@ -25,7 +25,7 @@ import numpy as np
 
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint']
 COLOR_TOPICS = ['/camera/color/image_raw/compressed', '/camera/wrist/color/image_raw/compressed']
-ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'paper': 'paper pack'}
+ITEM_NAME = {'can': 'can', 'pet': 'plastic bottle', 'paper': 'paper pack', 'carton': 'carton'}
 
 
 def stamp_ns(msg):
@@ -127,7 +127,7 @@ def task_text(meta, tmpl):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--demos', required=True)
+    ap.add_argument('--demos', nargs='+', required=True, help='녹화 폴더 여러 개 가능(예: 시뮬 시범 + 실물 teleop)')
     ap.add_argument('--out', help='LeRobot 데이터셋 저장 폴더')
     ap.add_argument('--repo-id', default='local/autobot_can_v0')
     ap.add_argument('--fps', type=int, default=15)
@@ -143,8 +143,9 @@ def main():
     ap.add_argument('--overwrite', action='store_true')
     a = ap.parse_args()
 
-    demos = os.path.expanduser(a.demos)
-    metas = [json.loads(l) for l in open(os.path.join(demos, 'meta.jsonl')) if l.strip()]
+    metas = []
+    for d in map(os.path.expanduser, a.demos):
+        metas += [dict(json.loads(l), _dir=d) for l in open(os.path.join(d, 'meta.jsonl')) if l.strip()]
     report, picked = [], []
     for m in metas:
         ep = m['episode']; why = None
@@ -152,7 +153,7 @@ def main():
         elif m.get('mode') not in a.modes: why = f"mode={m.get('mode')}"
         elif m.get('result') not in a.results: why = f"result={m.get('result')}"
         elif a.items and m.get('item') not in a.items: why = f"item={m.get('item')}"
-        elif not os.path.isdir(os.path.join(demos, ep)): why = 'bag 폴더 없음'
+        elif not os.path.isdir(os.path.join(m['_dir'], ep)): why = 'bag 폴더 없음'
         if why:
             report.append(dict(episode=ep, skip=why)); continue
         picked.append(m)
@@ -161,7 +162,7 @@ def main():
     built = []
     for m in picked:
         try:
-            bag = read_bag(os.path.join(demos, m['episode']))
+            bag = read_bag(os.path.join(m['_dir'], m['episode']))
             qc, fr = build_episode(m, bag, a.fps, a.action, a.min_hz, a.max_gap)
         except Exception as e:
             qc, fr = dict(episode=m['episode'], reject=f'읽기 오류: {e}'), None

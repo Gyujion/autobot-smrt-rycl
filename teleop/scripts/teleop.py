@@ -29,7 +29,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--tol', type=float, default=0.1, help='rad, engage when every arm joint gap is below this')
 parser.add_argument('--max-vel', type=float, default=1.0, help='rad/s per arm joint')
 parser.add_argument('--grip-vel', type=float, default=0.05, help='m/s, gripper finger')
-args = parser.parse_args()
+args, _ = parser.parse_known_args()   # rclpy.init() reads the --ros-args (e.g. -r leader/joint_states:=...)
 
 LOST = 0.5          # s without a leader message -> disengage
 JUMP = 0.3          # rad, mapped leader change between two messages -> disengage (sim Reset, IK branch switch, glitch)

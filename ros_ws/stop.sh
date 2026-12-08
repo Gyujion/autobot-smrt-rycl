@@ -8,7 +8,7 @@
 # daemon is stopped and `fastdds shm clean` removes the shared memory files no live process uses any more (a killed
 # node leaves them in /dev/shm, and stale ones can keep new nodes on this machine from talking over SHM).
 STOP_DOMAIN="${STOP_DOMAIN:-${ROS_DOMAIN_ID:-0}}"
-ROS_CMD='/opt/ros/|/ros_ws/install/|ros2cli|/bin/ros2 |rviz2'
+ROS_CMD='/opt/ros/|/ros_ws/install/|/vendor_ws/install/|ros2cli|/bin/ros2 |rviz2'  # vendor_ws: the Pi's LiDAR driver
 
 ros_pids() {  # this user's ROS processes on $STOP_DOMAIN, optionally only those matching $1 too
   for p in $(pgrep -u "$(id -u)" -f "$ROS_CMD"); do

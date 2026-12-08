@@ -22,6 +22,7 @@ GREEN, YELLOW, RED, BOLD, RESET = '\033[32m', '\033[33m', '\033[31m', '\033[1m',
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4', 'gripper_left_joint', 'wheel_left_joint', 'wheel_right_joint']
 WAIT_S = 120.0  # wall time: a GUI Isaac runs several times slower than real time
 RATE_S = 2.0  # wall seconds a topic is counted for its rate
+STOW_TOL_RAD = 0.02  # stow reached: every arm joint this close (rad) to the SRDF stow pose
 
 
 class Status:
@@ -41,45 +42,55 @@ class Status:
         if not ok:
             self.failed.append(what)
 
-    def rate(self, msg_type, topic, sensor_qos=False):
-        """(messages per second over RATE_S, last message) once the first one is in; (0, None) after WAIT_S."""
-        got = []
-        sub = self.node.create_subscription(msg_type, topic, lambda m: got.append((time.monotonic(), m)),
-                                            qos_profile_sensor_data if sensor_qos else 10)
+    def rates(self, topics):
+        """All topics at once: {topic: (messages per second over RATE_S, last message)}; (0, None) for a topic with
+        nothing after WAIT_S. topics: (msg_type, topic, sensor_qos)."""
+        got = {topic: [] for _, topic, _ in topics}
+        subs = [self.node.create_subscription(msg_type, topic, lambda m, g=got[topic]: g.append(m),
+                                              qos_profile_sensor_data if sensor_qos else 10)
+                for msg_type, topic, sensor_qos in topics]
         end = time.monotonic() + WAIT_S
-        while not got and time.monotonic() < end:
+        while not all(got.values()) and time.monotonic() < end:
             rclpy.spin_once(self.node, timeout_sec=0.1)
-        if not got:
-            self.node.destroy_subscription(sub)
-            return 0.0, None
-        t0, n0 = time.monotonic(), len(got)
+        n0 = {topic: len(msgs) for topic, msgs in got.items()}
+        t0 = time.monotonic()
         while time.monotonic() - t0 < RATE_S:
             rclpy.spin_once(self.node, timeout_sec=0.05)
-        self.node.destroy_subscription(sub)
-        return (len(got) - n0) / RATE_S, got[-1][1]
+        for sub in subs:
+            self.node.destroy_subscription(sub)
+        return {topic: ((len(msgs) - n0[topic]) / RATE_S if n0[topic] else 0.0, msgs[-1] if msgs else None)
+                for topic, msgs in got.items()}
 
-    def topic(self, what, msg_type, topic, sensor_qos=False):
-        hz, _ = self.rate(msg_type, topic, sensor_qos)
+    def topic_line(self, what, topic, hz):
         self.line(hz > 0, what, f'{topic} {hz:.0f} Hz' if hz else f'nothing on {topic} after {WAIT_S:.0f} s')
 
     def run(self):
         print(f'[bringup] checking ({self.mode})', flush=True)
+        # (what, type, topic, sensor QoS), counted together: one RATE_S window for all of them, not one each
+        checks = []
         if self.mode == 'virtual':
-            self.topic('Isaac clock', Clock, '/clock')
-        # the board: the hardware plugin activates only when the board answers and finds its servos
-        hz, m = self.rate(JointState, '/joint_states')
-        missing = [j for j in JOINTS if m is None or j not in m.name]
-        board = {'hardware': 'OpenCR + servos', 'virtual': 'virtual OpenCR + servos', 'mock': 'mock joints'}[self.mode]
-        self.line(hz > 0 and not missing, board,
-                  f'/joint_states {hz:.0f} Hz, {len(JOINTS) - len(missing)}/{len(JOINTS)} joints'
-                  + (f', missing {missing}' if missing else ''))
+            checks.append(('Isaac clock', Clock, '/clock', False))
+        checks.append((None, JointState, '/joint_states', False))  # the board line, below
         if self.mode != 'mock':
-            self.topic('IMU', Imu, '/imu', sensor_qos=True)
-            self.topic('LiDAR', LaserScan, '/scan', sensor_qos=True)
-            self.topic('camera color', CameraInfo, '/camera/color/camera_info', sensor_qos=True)
-            self.topic('camera depth', CameraInfo, '/camera/aligned_depth_to_color/camera_info', sensor_qos=True)
-            self.topic('Pi camera', CameraInfo, '/pi_camera/camera_info', sensor_qos=True)
-        self.topic('odometry', Odometry, '/odom')
+            checks += [('IMU', Imu, '/imu', True), ('LiDAR', LaserScan, '/scan', True),
+                       ('camera color', CameraInfo, '/camera/wrist/color/camera_info', True),
+                       ('camera depth', CameraInfo, '/camera/wrist/aligned_depth_to_color/camera_info', True)]
+            if self.mode == 'hardware':  # Isaac has no Pi camera sensor (only its model)
+                checks.append(('Pi camera', CameraInfo, '/camera/front/camera_info', True))
+        checks.append(('odometry', Odometry, '/odom', False))
+        result = self.rates([(msg_type, topic, qos) for _, msg_type, topic, qos in checks])
+        for what, _, topic, _ in checks:
+            hz, m = result[topic]
+            if what is None:
+                # the board: the hardware plugin activates only when the board answers and finds its servos
+                missing = [j for j in JOINTS if m is None or j not in m.name]
+                board = {'hardware': 'OpenCR + servos', 'virtual': 'virtual OpenCR + servos',
+                         'mock': 'mock joints'}[self.mode]
+                self.line(hz > 0 and not missing, board,
+                          f'/joint_states {hz:.0f} Hz, {len(JOINTS) - len(missing)}/{len(JOINTS)} joints'
+                          + (f', missing {missing}' if missing else ''))
+            else:
+                self.topic_line(what, topic, hz)
         self.check_controllers()
         if self.stow:
             self.to_stow()
@@ -107,25 +118,48 @@ class Status:
                   + (f', not active: {inactive}' if inactive else ''))
 
     def to_stow(self):
-        """The stack starts by holding the present pose; the arm goes to the SRDF stow pose over 5 s."""
-        client = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
-        if 'arm_controller' in self.failed or not client.wait_for_server(timeout_sec=10.0):
-            self.line(False, 'arm to stow', 'no arm controller')
-            return
-        goal = FollowJointTrajectory.Goal()
-        goal.trajectory.joint_names = list(self.stow_joints)
-        goal.trajectory.points = [JointTrajectoryPoint(positions=list(self.stow_positions),
-                                                       time_from_start=Duration(sec=5))]
-        handle = client.send_goal_async(goal)
-        rclpy.spin_until_future_complete(self.node, handle, timeout_sec=WAIT_S)
-        if handle.result() is None or not handle.result().accepted:
-            self.line(False, 'arm to stow', 'goal rejected (a joint outside its URDF limits?)')
-            return
-        result = handle.result().get_result_async()
-        rclpy.spin_until_future_complete(self.node, result, timeout_sec=WAIT_S)
-        code = result.result().result.error_code if result.result() is not None else None
-        self.line(code == 0, 'arm to stow', '' if code == 0 else f'error code {code}')
+        """The stack starts by holding the present pose; the arm goes to the SRDF stow pose over 5 s. Done once
+        /joint_states reads every stow joint within STOW_TOL_RAD of the stow pose (at once if it already does), or on
+        the action result if it never gets that close (the controller then still ends the trajectory)."""
+        state = {}
+        sub = self.node.create_subscription(JointState, '/joint_states',
+                                            lambda m: state.update(zip(m.name, m.position)), 10)
 
+        def at_stow():
+            return all(j in state and abs(state[j] - q) < STOW_TOL_RAD
+                       for j, q in zip(self.stow_joints, self.stow_positions))
+
+        try:
+            end = time.monotonic() + 5.0
+            while not state and time.monotonic() < end:
+                rclpy.spin_once(self.node, timeout_sec=0.1)
+            if at_stow():
+                self.line(True, 'arm to stow', 'already there')
+                return
+            client = ActionClient(self.node, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
+            if 'arm_controller' in self.failed or not client.wait_for_server(timeout_sec=10.0):
+                self.line(False, 'arm to stow', 'no arm controller')
+                return
+            goal = FollowJointTrajectory.Goal()
+            goal.trajectory.joint_names = list(self.stow_joints)
+            goal.trajectory.points = [JointTrajectoryPoint(positions=list(self.stow_positions),
+                                                           time_from_start=Duration(sec=5))]
+            handle = client.send_goal_async(goal)
+            rclpy.spin_until_future_complete(self.node, handle, timeout_sec=WAIT_S)
+            if handle.result() is None or not handle.result().accepted:
+                self.line(False, 'arm to stow', 'goal rejected (a joint outside its URDF limits?)')
+                return
+            result = handle.result().get_result_async()
+            end = time.monotonic() + WAIT_S
+            while not result.done() and not at_stow() and time.monotonic() < end:
+                rclpy.spin_once(self.node, timeout_sec=0.05)
+            if at_stow():
+                self.line(True, 'arm to stow')
+                return
+            code = result.result().result.error_code if result.result() is not None else None
+            self.line(code == 0, 'arm to stow', '' if code == 0 else f'error code {code}')
+        finally:
+            self.node.destroy_subscription(sub)
 
 def main():
     rclpy.init()

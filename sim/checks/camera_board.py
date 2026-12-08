@@ -28,8 +28,8 @@ R = Path(__file__).resolve().parents[2]
 PATTERN = (9, 6)
 CAMERAS = {  # optical frame prim name: (image topic, board centre off the axis (x, y per m of distance: y up < 0, clear
     # of the gripper in the D435), tilt about x, y deg)
-    'pi_camera_optical_frame': ('/pi_camera/image_raw', (0.08, -0.05), (12, -20)),
-    'camera_color_optical_frame': ('/camera/color/image_raw', (-0.15, -0.28), (-15, 18)),
+    'pi_camera_optical_frame': ('/camera/front/image_raw', (0.08, -0.05), (12, -20)),
+    'camera_color_optical_frame': ('/camera/wrist/color/image_raw', (-0.15, -0.28), (-15, 18)),
 }
 
 m = omni.kit.app.get_app().get_extension_manager()
