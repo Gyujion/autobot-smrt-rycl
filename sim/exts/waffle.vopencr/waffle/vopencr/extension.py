@@ -89,9 +89,11 @@ COMMAND_DELAY = '/exts/waffle.vopencr/command_delay_s'
 # the pose its servos read, by gain x gravity torque (a tape at 12 poses, 2026-12-04: 0.0548 0.0513 rad per N m on
 # our robot; every robot needs its own). Here the links go below the servo setpoints and the servos read the links
 # above, the inverse of ros_ws hardware opencr_system.cpp (arm_sag), with its gravity torque: the bringup's
-# arm_sag_rad_per_nm at the same gains then cancels it as on the real robot. "0 0" (default): no hidden sag, as before.
+# arm_sag_rad_per_nm at the same gains then cancels it as on the real robot. Default ARM_SAG_DEFAULT, the bringup's
+# mode:=virtual default too, so the sim is the real robot unless both are set; "0 0" = no hidden sag (sim/checks).
 # ponytail: the empty arm's torque like the driver; a held object's sag is left out on both sides.
 ARM_SAG = '/exts/waffle.vopencr/arm_sag_rad_per_nm'
+ARM_SAG_DEFAULT = '0.0548 0.0513'  # pa09 (2026-12-04 tape, 2026-12-08 D435 floor check)
 SAG_G = 9.81
 SAG_M3, SAG_C3X, SAG_C3Z = 0.1116, 0.00958, 0.11128  # link3 in its frame (joint2)
 SAG_L3X, SAG_L3Z = 0.024, 0.128  # joint3 in the link3 frame
@@ -162,7 +164,7 @@ class Plant:
     def __init__(self, path, imu_path):
         from isaacsim.sensors.experimental.physics import IMUSensor
         self.j, self.imu = Joints(path), IMUSensor(imu_path)
-        self.sag_gain = [float(v) for v in (carb.settings.get_settings().get(ARM_SAG) or '0 0').split()]
+        self.sag_gain = [float(v) for v in (carb.settings.get_settings().get(ARM_SAG) or ARM_SAG_DEFAULT).split()]
         # ICM-20648 noise from the prim's noise:* attributes (payloads/sensors.usda): white noise every sample, a bias per
         # board power-on (set by the extension through draw_bias, so it survives Stop/Play like the real chip's)
         prim = omni.usd.get_context().get_stage().GetPrimAtPath(imu_path)

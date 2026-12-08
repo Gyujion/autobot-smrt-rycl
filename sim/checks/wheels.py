@@ -30,6 +30,8 @@ R = str(Path(__file__).resolve().parents[2])
 LIFT = os.environ.get('LIFT') == '1'
 m = omni.kit.app.get_app().get_extension_manager()
 m.add_path(f'{R}/sim/exts')
+import carb.settings  # noqa: E402
+carb.settings.get_settings().set_string('/exts/waffle.vopencr/arm_sag_rad_per_nm', '0 0')  # baselines without the hidden sag
 for e in ('waffle.vopencr', 'waffle.sensors'):
     m.set_extension_enabled_immediate(e, True)
 SCENE = os.environ.get('SCENE', f'{R}/sim/scene.usda')
