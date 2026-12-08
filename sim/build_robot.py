@@ -121,9 +121,9 @@ DEPTH_NOISE = {'noise:depth_k_per_m': ('Float', 0.106 / (385.0 * 0.05))}
 # scene, so this is a mean, not a fit. Rebuilt and rendered (autobot sim/scene.usda, dome exposure 1.7, 2026-12-06):
 # carpet luma 142-145, R/G 0.99, B/G 0.97-0.98 (real 145, 0.99, 0.98) after +7 % on all three. A fixed gain clips
 # whites the real auto exposure keeps (white board 255 here, real 155-160 on 2026-12-05).
-# 2026-12-09, team teleop grid/combo frames, floor pixels only: R x1.02, B x1.015 more takes the floor from a* -1.6
-# (greenish) to -0.2 (real -0.1).
-D435_RGB_GAIN = (1.693, 1.71, 1.604)
+# 2026-12-09, team teleop grid/combo frames, floor pixels only (with the Bayer noise and chroma NR below): floor a*/b*
+# 0.00 / -0.07 (real -0.06 / -0.08); was a* -1.6 (greenish) at (1.66, 1.71, 1.58).
+D435_RGB_GAIN = (1.706, 1.71, 1.600)
 # ros:ae_target: with it the gain above is only white balance (R:G:B) and waffle.sensors runs an auto exposure
 # to this whole-frame mean luma: the real D435 frames sit at 110-123 (median 118) on carpet, a white board filling the
 # view, driving and teleop bags alike (2026-11-30 .. 12-05). Without it the fixed gain clipped a white board to 255.
@@ -149,9 +149,11 @@ D435_AE_TARGET = 118.0
 # the end pose by 3 px where the real one reads its print -> k 0.15. Base 0.35 px: with DLAA (run_virtual) the far
 # carpet speckle was 1 px wide at 1.5 x the real contrast; 0.35 + the Bayer demosaic gives 2 px and 8.0 (real 2 px, 8.4).
 # noise:bayer: the noise goes on the RGGB mosaic and is demosaiced (look.py), so its colour blobs survive the JPEG
-# (floor colour speckle real 0.75, per-pixel noise 0.57, Bayer 0.79).
+# (floor colour speckle real 0.75, per-pixel noise 0.57, Bayer 0.89). noise:chroma_nr 0.7: the ISP's chroma noise
+# reduction, colour blobs 0.89 -> 0.80 (real 0.77) with the luma grain kept (gripper plastic 1.47, real 1.59; cutting
+# noise:rgb instead took the grain to 1.08).
 D435_LOOK = {'optics:defocus': ('Float3', (0.15, 0.4, 0.35)), 'noise:rgb': ('Float2', (2.5, 0.05)), 'ros:tone': ('Float2', (1.0, 1.0)),
-             'noise:bayer': ('Bool', True),
+             'noise:bayer': ('Bool', True), 'noise:chroma_nr': ('Float', 0.7),
              'optics:shading_rg': ('FloatArray', [0.913, 0.953, 1.002, 1.044, 1.043]),
              'optics:shading_bg': ('FloatArray', [0.997, 1.013, 1.019, 1.022, 1.062])}
 # ros:jpeg_quality: the robot's compressed colour (config/d435.yaml 60, robot.launch.py Pi camera 80), so a policy sees the
