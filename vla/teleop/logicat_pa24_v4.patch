@@ -1,0 +1,60 @@
+--- a/logicat_teleop/leader_follower.py	2026-12-08 09:15:59.017271535 +0900
++++ b/logicat_teleop/leader_follower.py	2026-12-08 09:15:59.018718983 +0900
+@@ -94,6 +94,9 @@
+ CMD_GOTO = struct.Struct("<4s4f")
+ REST_POSE = [0.0, -2.05, 1.50, 0.62]  # folded arm (driver arm_rest_positions), where it settles without torque
+ START_POSE = [0.0, -0.446, -1.072, 1.985]  # real observation pose (mission.yaml arm.observe_pose), camera 57 deg down
++# pa24 패치 v4: 소프트웨어 속도 제한 [rad/s]. 환경변수로 바꿀 수 있음(예: LOGICAT_RAMP=1.5 armdash ...)
++RAMP_RAD_S = float(__import__("os").environ.get("LOGICAT_RAMP", "2.0"))      # x/b 자세 이동 평균 속도(TB3 펌웨어일 때만)
++FOLLOW_RAD_S = float(__import__("os").environ.get("LOGICAT_FOLLOW", "3.0"))  # z 따라가기 최고 속도
+ GOTO_ACC, GOTO_VEL = 10, 40            # slow profile for the move to the start pose
+ 
+ 
+@@ -502,13 +505,32 @@
+     arm.profile(GOTO_ACC, GOTO_VEL)
+     arm.goal(ticks)
+     arm.torque(True)
++    # pa24 패치 v4: 펌웨어와 상관없이 소프트웨어 램프.
++    # TB3 펌웨어는 profile을 무시하고, pa24 모터는 Drive Mode 4(시간 기준)라 GOTO_VEL 40 = 40 ms 안에 도착(급동작).
+     if wrist_last:
+-        rest_then_wrist(arm, ticks, goal)
++        first = np.array(goal, float); first[3] = ticks[3]
++        soft_ramp(arm, ticks, first)
++        soft_ramp(arm, first, goal)
+     else:
+-        arm.goal(goal)
++        soft_ramp(arm, ticks, goal)
+     return ticks_to_q(goal, offsets)
+ 
+ 
++def soft_ramp(arm, start, goal):
++    """pa24 패치 v4: joints 1-4를 50 Hz로 나눠 보냄. 코사인 속도 곡선(처음·끝 부드럽게), 평균 RAMP_RAD_S."""
++    start = np.asarray(start, float)
++    d = np.asarray(goal[:4], float) - start[:4]
++    dq = float(np.max(np.abs(d))) * 2 * math.pi / 4096
++    n = max(1, int(max(0.4, dq / RAMP_RAD_S) * 50))
++    for i in range(1, n + 1):
++        g = np.array(start, float)
++        g[:4] = start[:4] + d * (0.5 - 0.5 * math.cos(math.pi * i / n))
++        arm.goal(np.round(g))
++        if hasattr(arm, 'heartbeat'):
++            arm.heartbeat(i % 256)
++        time.sleep(0.02)
++
++
+ def leader_start_pose(pose, follower_init, leader_init):
+     """Leader joint1..4 goal for the start pose: the leader moves by the same change the follower makes from the
+     common launch pose, so the leader's zero offsets cancel."""
+@@ -764,7 +786,12 @@
+         if self.l_init is None and self.rx.fresh(0.3):
+             self.l_init = self.rx.q.copy()
+         if self.following and self.rx.fresh(a.stale):
++            prev = np.array(self.target, float)
+             self.target = follow_target(self.f_start, self.l_start, self.rx.q, self.limits)
++            # pa24 패치 v4: 시간 기준 FOLLOW_RAD_S 제한(리더를 빨리 움직여도 팔로워가 튀지 않게)
++            now = time.monotonic(); dt = min(0.1, now - getattr(self, "_lim_t", now)); self._lim_t = now
++            step = max(0.01, FOLLOW_RAD_S * dt)
++            self.target[:4] = prev[:4] + np.clip(self.target[:4] - prev[:4], -step, step)
+             ticks = q_to_ticks(self.target, self.offsets)
+             if self.last_sent is None or np.any(np.abs(ticks - self.last_sent) >= 1):
+                 self.cr.goal(ticks)
