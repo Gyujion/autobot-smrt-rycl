@@ -243,10 +243,10 @@ def main():
         adapter.use_profile('', 'approach')
 
     from isaacsim import SimulationApp
-    # RTX ran out of resource descriptors after 9-33 rounds of real episodes (2026-12-08, not with 100 short rounds):
-    # larger pools (NVIDIA forum workaround for this fatal), and long runs still go in --max-eps chunks
-    app = SimulationApp({'headless': not a.gui, **({'width': 1280, 'height': 720} if a.gui else {'disable_viewport_updates': True}),
-                         'extra_args': ['--/rtx/descriptorSets=60000', '--/rtx/reservedDescriptors=500000']})
+    # The render views are rebuilt on every timeline Stop (each round) and that sometimes hangs (9-33 rounds of real
+    # episodes, 2026-12-08; RTX 'Out of resource descriptors'). Larger descriptor pools (NVIDIA forum workaround) made it
+    # hang every 3-10 rounds on the 8 GB laptop GPU, so the defaults stay; long runs go in --max-eps chunks with a watchdog.
+    app = SimulationApp({'headless': not a.gui, **({'width': 1280, 'height': 720} if a.gui else {'disable_viewport_updates': True})})
     import cv2, carb
     import omni.usd, omni.timeline, omni.physx, omni.replicator.core as rep
     import omni.physics.tensors as tensors
