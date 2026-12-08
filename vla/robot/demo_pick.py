@@ -27,7 +27,7 @@ GRIP = 'gripper_left_joint'
 M = 0.03
 # 12/1 로봇 URDF와 develop(f48b5ca) URDF·joint_limits.yaml의 교집합. joint4 하한 -1.5, 그리퍼 -0.0063(닫힘)
 LIM = {'joint1': (-2.827 + M, 2.827 - M), 'joint2': (-1.791 + M, 1.571 - M),
-       'joint3': (-1.080 + M, 1.382 - M), 'joint4': (-1.500 + M, 2.042 - M),
+       'joint3': (-1.830 + M, 1.382 - M), 'joint4': (-1.530 + M, 2.180 - M),
        GRIP: (-0.0063, 0.019)}
 TASKS = {'can': 'pick up the can', 'pet': 'pick up the plastic bottle', 'paper': 'pick up the paper',
          'carton': 'pick up the carton'}   # carton = 미션 vla_node 명령문(시뮬 종이팩), paper = 이전 녹화

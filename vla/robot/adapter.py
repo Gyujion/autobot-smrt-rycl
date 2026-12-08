@@ -23,7 +23,7 @@ GRIP = 'gripper_left_joint'
 NAMES = ARM + [GRIP]
 M = 0.03
 LIM = {'joint1': (-2.827 + M, 2.827 - M), 'joint2': (-1.791 + M, 1.571 - M),     # demo_pick.py 와 동일
-       'joint3': (-1.080 + M, 1.382 - M), 'joint4': (-1.500 + M, 2.042 - M),
+       'joint3': (-1.830 + M, 1.382 - M), 'joint4': (-1.530 + M, 2.180 - M),
        GRIP: (-0.0063, 0.019)}
 GRIP_TOL = 0.0015
 GRIP_THR, GRIP_OPEN, GRIP_CLOSE = 0.010, 0.0189, -0.001
