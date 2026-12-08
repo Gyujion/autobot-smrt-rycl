@@ -10,6 +10,7 @@ placements and prints statistics:
   python3 sim_vla_plan.py --n 300 --seed 0
 """
 import argparse, math, os
+os.environ.setdefault('OPENBLAS_NUM_THREADS', '1'); os.environ.setdefault('OMP_NUM_THREADS', '1')   # --jobs: no thread pile-up
 import numpy as np
 import sim_teacher as T
 
@@ -43,7 +44,51 @@ A = {
     'matcha': ('carton', 'matchaemon/carton.usda', 'box', (0.024, 0.0175, 0.0575), True),
 }
 CLASSES = {c: [n for n, v in A.items() if v[0] == c] for c in ('can', 'bottle', 'carton')}
-TASK = {'can': 'approach the can', 'bottle': 'approach the bottle', 'carton': 'approach the carton'}
+
+
+def task(cls, mode):
+    """the real teleop task string, letter for letter"""
+    return f'pick up the {"standing" if mode == "up" else "lying"} {cls}'
+
+
+# Hidden sag (sim/exts/waffle.vopencr, ros_ws hardware opencr_system.cpp arm_sag): true = enc + sag(enc), gravity
+# torque of the empty arm times the pa09 gains. The deployed robot runs sag_fit:=false, so the dataset is saved in the
+# encoder frame; the sim arm does not sag, so its joints are the true angles.
+SAG_GAIN = (0.0548, 0.0513)
+_L3X, _L3Z, _L4X = 0.024, 0.128, 0.124
+_M3, _C3X, _C3Z, _M4, _C4X, _M5, _C5X, _C5Z = 0.1116, 0.00958, 0.11128, 0.1043, 0.09924, 0.3044, 0.03937, 0.02306
+
+
+def sag(q):
+    q = np.asarray(q, float); q2, q3, q4 = q[..., 1], q[..., 2], q[..., 3]; a3, a4 = q2 + q3, q2 + q3 + q4
+    hx = lambda px, pz, a: px * np.cos(a) + pz * np.sin(a)
+    j3x = hx(_L3X, _L3Z, q2); x3 = hx(_C3X, _C3Z, q2); x4 = j3x + hx(_C4X, 0, a3); x5 = j3x + hx(_L4X, 0, a3) + hx(_C5X, _C5Z, a4)
+    out = np.zeros_like(q)
+    out[..., 1] = SAG_GAIN[0] * 9.81 * (_M3 * x3 + _M4 * x4 + _M5 * x5)
+    out[..., 2] = SAG_GAIN[1] * 9.81 * (_M4 * (x4 - j3x) + _M5 * (x5 - j3x))
+    return out
+
+
+def to_encoder(q_true):
+    """solve true = enc + sag(enc) for enc (fixed point; the sag changes by < 0.1 deg over the correction)"""
+    q_true = np.asarray(q_true, float); enc = q_true.copy()
+    for _ in range(4):
+        enc = q_true - sag(enc)
+    return enc
+
+
+# start pose in the encoder frame, from the real recordings (sim_vla_real_base.json): joint2-4 sit against one side
+# (the leader's rest), so a half normal off that edge; spreads 1.5 x the real p5-p95
+START_EDGE = np.array([0.0, -0.440, -1.069, 1.994])
+START_SIDE = np.array([0, -1, 1, -1])
+START_SIGMA = np.array([0.007, 0.011, 0.024, 0.013])
+
+
+def start_pose(rng):
+    """(true) start pose: real-like encoder start + sag"""
+    n = rng.standard_normal(4)
+    enc = START_EDGE + np.where(START_SIDE == 0, n, START_SIDE * np.abs(n)) * START_SIGMA
+    return enc + sag(enc)
 
 
 def Rz(a): c, s = math.cos(a), math.sin(a); return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
@@ -196,13 +241,17 @@ class Planner:
                 return name
         return None
 
-    def visible(self, o):
-        """every bbox corner inside the READY wrist image with an IMG_MARGIN (5 %) margin"""
-        P = (o.corners() - self.cam[:3, 3]) @ self.cam[:3, :3]
+    def visible(self, o, full=True):
+        """full: every bbox corner inside the READY wrist image with an IMG_MARGIN (5 %) margin. Else partly in view
+        (a non-target object may hang over the image edge, as in the real combo scenes): centre or a corner inside"""
+        P = np.vstack([o.corners(), o.c]); P = (P - self.cam[:3, 3]) @ self.cam[:3, :3]
+        fx, fy, cx, cy = CAM_K
+        z = np.maximum(P[:, 2], 1e-6)
+        u, v = fx * P[:, 0] / z + cx, fy * P[:, 1] / z + cy
+        if not full:
+            return bool(((P[:, 2] > 0.1) & (u > 0) & (u < IMG_W) & (v > 0) & (v < IMG_H)).any())
         if (P[:, 2] < 0.1).any():
             return False
-        fx, fy, cx, cy = CAM_K
-        u, v = fx * P[:, 0] / P[:, 2] + cx, fy * P[:, 1] / P[:, 2] + cy
         mu, mv = IMG_W * IMG_MARGIN, IMG_H * IMG_MARGIN
         return bool((u > mu).all() and (u < IMG_W - mu).all() and (v > mv).all() and (v < IMG_H - mv).all())
 
@@ -270,22 +319,30 @@ class Planner:
         y = float(((o.c - M[:3, 3]) @ M[:3, :3])[1])
         return bool(overlap >= 0.008 and abs(y) < PAD_GAP / 2), y
 
-    def trajectory(self, o, mode, rng):
+    def touches(self, q, x, pad=0.008):
+        """any arm part (body, hand, pads) within pad of a second object x"""
+        P = np.vstack([self.arm.points(q, PADS), self.arm.points(q, HAND), self.arm.points(q, BODY)])
+        return bool(x.inside(P, pad).any())
+
+    def trajectory(self, o, mode, rng, **kw):
         """teacher path for one placement. Upright: the first of UP_DROPS x UP_TILTS that works (level and at UP_ABOVE
         if it can), so the same scene always gets the same end pose. Returns (dict, None) or (None, reason)."""
         if mode != 'up':
-            return self._trajectory(o, mode, rng)
+            return self._trajectory(o, mode, rng, **kw)
         why = None
         for drop in self.UP_DROPS:
             for tilt in self.UP_TILTS:
-                tr, why = self._trajectory(o, mode, rng, tilt, drop)
+                tr, why = self._trajectory(o, mode, rng, tilt, drop, **kw)
                 if tr is not None:
                     return tr, None
         return None, why
 
-    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0):
-        """teacher: READY -> pre (behind and above the end pose) -> straight slide in -> end.
-        Returns dict(t, q) sampled at 200 Hz-friendly 0.01 s plus info, or (None, reason)."""
+    MAX_SPEED = 1.4                                           # rad/s, peak of any joint (real p95 per frame ~1)
+
+    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=()):
+        """teacher: q0 -> pre (behind and above the end pose) -> [pause, lying only] -> straight slide in -> end.
+        q0: true start pose (start_pose), speed: tempo factor (real operators 0.7-1.4), pause: s held at the pre pose
+        before going down, others: second objects the arm must keep clear of. Returns (dict, None) or (None, reason)."""
         p_end, pitch = self.grasp_target(o, mode, rng, tilt, drop)
         rad = p_end[:2] - [J1_X, 0]; rad /= np.linalg.norm(rad)
         q_end = self.ik(p_end, pitch)
@@ -296,10 +353,14 @@ class Planner:
             return None, 'width'
         if self.collides(q_end, o):
             return None, 'end ' + self.collides(q_end, o)
+        if any(self.touches(q_end, x) for x in others):
+            return None, 'end other'
+        q0 = start_pose(rng) if q0 is None else np.asarray(q0, float)
         why = 'pre'
         # v2 (12-06): the same scene gives the same path. v1 bent 60 % of the paths through a random detour and drew the
         # pre pose and the timing at random: none of it can be seen in the image, and a policy trained on it never fit
-        # (stayed 0.13-0.19 rad off even on 50 memorised episodes). Variety now comes from the scene and the start pose.
+        # (stayed 0.13-0.19 rad off even on 50 memorised episodes). v4: the tempo (speed) and the lying pause vary per
+        # episode as the real operators' do; both show in the frames (the arm's progress), so they are learnable.
         pres = [(0.05, 0.05), (0.04, 0.07), (0.07, 0.04), (0.03, 0.09)] if mode == 'up' else [(0.0, 0.08), (0.02, 0.06), (0.0, 0.11)]
         for back, rise in pres:
             back, rise = back + rng.uniform(-0.005, 0.005), rise + rng.uniform(-0.005, 0.005)
@@ -314,38 +375,48 @@ class Planner:
             if len(qs) < len(line):
                 why = 'pre ik'; continue
             qs = qs[::-1]
-            # start: START_POSE +- 0.08 rad (joint3 only upward: its stop -1.08 is 8 mrad below START_POSE)
-            q0 = READY + rng.uniform(-1, 1, 4) * [0.08, 0.08, 0.0, 0.08] + [0, 0, rng.uniform(0.0, 0.08), 0]
-            # timing from the distance (0.55 rad/s on the largest joint move, 35 mm/s on the slide) +- 10 %
-            t_move = float(np.clip(np.abs(qs[0] - q0).max() / 0.55, 1.8, 4.5)) * rng.uniform(0.9, 1.1)
-            t_slide = float(np.clip(math.hypot(back, rise) / 0.035, 1.0, 2.5)) * rng.uniform(0.9, 1.1)
-            for _ in range(3):                                   # stretch the timing until the peak speed is <= 1 rad/s
-                knots = np.r_[0.0, t_move + t_slide * np.linspace(0, 1, len(qs))]
-                from scipy.interpolate import CubicSpline   # here: the robot-side adapter (vla/.venv) has no scipy
-                sp = CubicSpline(knots, np.vstack([q0, *qs]), bc_type='clamped')
-                ts = np.arange(0, knots[-1] + 1e-9, 0.01)
-                k = np.abs(sp(ts, 1)).max() / 1.0
+            # timing from the distance (0.55 rad/s on the largest joint move, 35 mm/s on the slide) / speed, +- 10 %
+            t_move = float(np.clip(np.abs(qs[0] - q0).max() / 0.55, 1.8, 4.5)) / speed * rng.uniform(0.9, 1.1)
+            t_slide = float(np.clip(math.hypot(back, rise) / 0.035, 1.0, 2.5)) / speed * rng.uniform(0.9, 1.1)
+            for _ in range(3):                                   # stretch the timing until the peak speed is <= MAX_SPEED
+                segs = self.segments(q0, qs, t_move, t_slide, pause)
+                tr = Traj(segs)
+                ts = np.arange(0, tr.T + 1e-9, 0.01)
+                k = np.abs(tr(ts, 1)).max() / self.MAX_SPEED
                 if k <= 1:
                     break
                 t_move, t_slide = t_move * k * 1.05, t_slide * k * 1.05
-            if knots[-1] > 10.0:                                  # real episodes run 6-8 s
+            if tr.T > 11.0:                                       # real episodes run 4-11 s
                 why = 'slow'; continue
-            Q = sp(ts)
+            Q = tr(ts)
             if (Q < LIM[:, 0]).any() or (Q > LIM[:, 1]).any():
                 why = 'limits'; continue
             hit = next((h for h in (self.collides(q, o) for q in Q[:-20:5]) if h), None)
             if hit:
                 why = 'path ' + hit; continue
+            if any(self.touches(q, x) for q in Q[::5] for x in others):
+                why = 'path other'; continue
             info = dict(mode=mode, pitch=round(float(pitch), 1), eef=np.round(p_end, 4).tolist(), back=round(back, 3),
-                        rise=round(rise, 3), t_move=round(t_move, 2), t_slide=round(t_slide, 2), width_mm=round(width * 1000, 1))
-            return dict(t=ts, q=Q, spline=sp, T=float(knots[-1]), q_end=q_end, info=info), None
+                        rise=round(rise, 3), t_move=round(t_move, 2), t_slide=round(t_slide, 2), pause=round(pause, 2),
+                        speed=round(speed, 3), width_mm=round(width * 1000, 1))
+            return dict(t=ts, q=Q, spline=tr, segs=segs, T=tr.T, q_end=q_end, info=info), None
         return None, why
+
+    @staticmethod
+    def segments(q0, qs, t_move, t_slide, pause):
+        """knot lists of the clamped cubic pieces: one spline q0 -> slide (no pause), or move, hold, slide"""
+        slide = list(t_move + pause + t_slide * np.linspace(0, 1, len(qs)))
+        if pause < 0.05:
+            return [([0.0] + slide, [q0, *qs])]
+        return [([0.0, t_move], [q0, qs[0]]), ([t_move, t_move + pause], [qs[0], qs[0]]), (slide, list(qs))]
 
     CELL = (0.03, 0.06)                                       # floor cells for stratified positions (x, y in m)
 
-    def sample_target(self, rng, cls, lying, tries=4000, cell_tries=150, per_cell=40):
+    def sample_target(self, rng, cls, lying, tries=4000, cell_tries=150, per_cell=40, avoid=(), gap=0.005, reach=True, **kw):
         """one target placement in the robot frame: (Obj, mode, traj). The asset and its pose are drawn once, then the
-        position uniform over the floor area the READY camera sees and the arm reaches (rejection)."""
+        position uniform over the floor area the READY camera sees and the arm reaches (rejection). avoid: objects
+        already placed (kept gap apart, the arm path must clear them); reach=False: only in view (a third object, its
+        clearance checked by the caller; partly in view is enough); kw go to trajectory (q0, speed, pause)."""
         names = [n for n in CLASSES[cls] if A[n][4] or not lying]
         name = names[int(rng.integers(len(names)))]
         mode = ('flat' if rng.random() < 0.5 else 'side') if lying and A[name][2] == 'box' else ('lie' if lying else 'up')
@@ -375,12 +446,24 @@ class Planner:
                 yaw = base + math.radians(rng.uniform(-dev, dev)) + (math.pi if rng.random() < 0.5 else 0)
             R, z = rest_pose(name, mode, yaw, int(rng.integers(24)))
             o = Obj(name, np.r_[xy, z], R)
-            if not self.visible(o):
+            # real combo scenes (combo_20261208_1231) put the objects 0-5 cm apart, often touching
+            if any(math.dist(xy, x.c[:2]) < foot(name, mode) + foot(x.name, x.mode) + gap for x in avoid):
+                why['near'] = why.get('near', 0) + 1; continue
+            if not self.visible(o, full=reach):
                 why['view'] = why.get('view', 0) + 1; dead[c] = dead.get(c, 0) + 1; continue
-            tr, w = self.trajectory(o, mode, rng)
+            if not reach:
+                if o.corners()[:, 0].min() < 0.085:          # into the chassis front (x 0.069) or the Pi camera
+                    continue
+                o.mode = mode
+                return o, mode, None
+            tr, w = self.trajectory(o, mode, rng, others=avoid, **kw)
             if tr is None:
-                why[w] = why.get(w, 0) + 1; dead[c] = dead.get(c, 0) + 1; continue
+                why[w] = why.get(w, 0) + 1
+                if not avoid:                       # a miss next to another object says nothing about the cell
+                    dead[c] = dead.get(c, 0) + 1
+                continue
             dead[c] = -10 ** 9                                   # worked once: never drop it
+            o.mode = mode
             return o, mode, tr
         raise RuntimeError(f'no placement for {name} {mode}: {why}')
 
@@ -424,16 +507,16 @@ def foot(name, mode):
     return max(h[0], h[1]) if mode == 'up' else math.hypot(h[2], max(h[0], h[1]))
 
 
-def layout(rng, target, mode):
-    """robot pose, 3 boxes and 2-5 distractors in one maze (env frame). The map always holds a can, a bottle and a
-    carton (target included). Distractors stay out of the arm's work zone. Returns dict or None (no room)."""
+def layout(rng, objs):
+    """robot pose, 3 boxes and 2-5 distractors in one maze (env frame) around the scene objects objs (robot frame,
+    each with .mode; one or two, all in the work zone). The map always holds a can, a bottle and a carton (objs
+    included). Distractors stay out of the arm's work zone. Returns dict or None (no room)."""
     for _ in range(2000):
         p, h = np.array([rng.uniform(0.3, 2.0), rng.uniform(0.3, 1.7)]), rng.uniform(-math.pi, math.pi)
         Rh = Rz(h)[:2, :2]
         body = (p + Rh @ [-0.064, 0.0], 0.19)
         work = (p + Rh @ [0.17, 0.0], 0.26)
-        tc = p + Rh @ target.c[:2]
-        if free(*body, []) and free(*work, []) and free(tc, foot(target.name, mode), []):
+        if free(*body, []) and free(*work, []) and all(free(p + Rh @ o.c[:2], foot(o.name, o.mode), []) for o in objs):
             break
     else:
         return None
@@ -444,10 +527,12 @@ def layout(rng, target, mode):
         if free(c, BOX_R, circles):
             boxes.append([*c.round(4), round(rng.uniform(0, math.pi / 2), 4)]); circles.append((c, BOX_R))
     names = list(A) + list(DISTRACT)
-    need = [c for c in ('can', 'bottle', 'carton') if c != target.cls]
+    need = [c for c in ('can', 'bottle', 'carton') if c not in {o.cls for o in objs}]
     picks = [CLASSES[c][int(rng.integers(len(CLASSES[c])))] for c in need]
     picks += [names[int(rng.integers(len(names)))] for _ in range(int(rng.integers(0, 4)))]
-    used = {target.name: 1}
+    used = {}
+    for o in objs:
+        used[o.name] = used.get(o.name, 0) + 1
     out = []
     for n in picks:
         if used.get(n, 0) >= POOL:
@@ -464,32 +549,127 @@ def layout(rng, target, mode):
             return None
         circles.append((c, rad)); used[n] = used.get(n, 0) + 1
         out.append(dict(name=n, mode=m, pos=[*c.round(4), round(z, 4)], quat=R_to_quat(R).round(6).tolist()))
-    Rw = Rz(h) @ target.R
-    return dict(robot=[*p.round(4), round(h, 5)], boxes=boxes, distractors=out,
-                target_world=[*tc.round(4), round(float(target.c[2]), 4)], target_quat_world=R_to_quat(Rw).round(6).tolist())
+    world = [dict(name=o.name, mode=o.mode, cls=o.cls, usd=o.usd, robot=[*o.c.round(4)], quat_robot=R_to_quat(o.R).round(6).tolist(),
+                  pos=[*(p + Rh @ o.c[:2]).round(4), round(float(o.c[2]), 4)], quat=R_to_quat(Rz(h) @ o.R).round(6).tolist())
+             for o in objs]
+    return dict(robot=[*p.round(4), round(h, 5)], boxes=boxes, distractors=out, objects=world)
 
 
-def make_plan(n, seed, lying_share=0.4, cls=None, lying=None, ep0=0):
-    """n episodes: classes in turn, lying_share of each class lying (or all cls / lying as given). JSON-ready list"""
-    rng, pl, eps, cls_, lying_ = np.random.default_rng(seed), Planner(), [], cls, lying
-    for i in range(n):
-        cls = cls_ or list(CLASSES)[i % 3]
-        lying = lying_ if lying_ is not None else bool(lying_share) and (i // 3) % 5 < round(5 * lying_share)
+SHARE_TWO, SHARE_SAME, LYING = 0.5, 0.2, 0.4                # two-object scenes, same-class share of them, lying share
+THIRD = 0.1                                               # two-object scenes with a third object
+CL3 = ('can', 'bottle', 'carton')
+
+
+def schedule(n, rng):
+    """scene kinds for n episodes: half one-object; of the two-object ones 20 % same class, the different-class ones
+    half paired (one layout recorded twice, once per object: 'pair' = 2 episodes) and half unpaired"""
+    n_two = int(round(n * SHARE_TWO)); n_same = int(round(n_two * SHARE_SAME)); n_diff = n_two - n_same
+    n_pair = n_diff // 4
+    kinds = ['one'] * (n - n_two) + ['diff'] * (n_diff - 2 * n_pair) + ['same'] * n_same + ['pair'] * n_pair
+    rng.shuffle(kinds)
+    return kinds
+
+
+def pick_same(a, b):
+    """same-class scene: the target is the standing one if only one stands, else the one nearer the arm"""
+    if (a.mode == 'up') != (b.mode == 'up'):
+        return 0 if a.mode == 'up' else 1
+    return 0 if np.hypot(a.c[0] - J1_X, a.c[1]) <= np.hypot(b.c[0] - J1_X, b.c[1]) else 1
+
+
+def scene(pl, rng, kind, cls, lying, cls2=None, lying2=None):
+    """one scene: (objects, {object index: teacher traj} for the recorded targets, q0, speed). kind one | diff | same | pair.
+    The targets are fully in view and reachable, every recorded path clear of the other objects."""
+    q0, speed = start_pose(rng), float(rng.uniform(0.55, 1.5))   # real lengths 4.5-11 s
+    pause = lambda ly: float(rng.uniform(0.0, 1.0)) if ly else 0.0
+    for _ in range(40):
+        a, ma, ta = pl.sample_target(rng, cls, lying, q0=q0, speed=speed, pause=pause(lying))
+        if kind == 'one':
+            return [a], {0: ta}, q0, speed
+        try:     # unpaired different class: b is never a target, so partly in view and out of reach are fine
+            b, mb, tb = pl.sample_target(rng, cls2, lying2, tries=400, avoid=[a], reach=kind != 'diff', q0=q0, speed=speed,
+                                         pause=pause(lying2))
+        except RuntimeError:
+            continue
+        objs = [a, b]
+        if rng.random() < THIRD:                  # a third object in view, any class, not a target
+            try:
+                objs.append(pl.sample_target(rng, CL3[int(rng.integers(3))], bool(rng.random() < LYING), tries=600,
+                                             avoid=objs, reach=False)[0])
+            except RuntimeError:
+                pass
+        pa, pb = pause(lying), pause(lying2)
+        ta, _ = pl.trajectory(a, ma, rng, q0=q0, speed=speed, pause=pa, others=objs[1:])       # clear of the others
+        if ta is None:
+            continue
+        if len(objs) == 3 and kind != 'diff':     # b's path again, now clear of the third object too
+            tb, _ = pl.trajectory(b, mb, rng, q0=q0, speed=speed, pause=pb, others=[objs[0]] + objs[2:])
+            if tb is None:
+                continue
+        if kind == 'pair':
+            return objs, {0: ta, 1: tb}, q0, speed
+        if kind == 'same':
+            k = pick_same(a, b)
+            return objs, {k: (ta, tb)[k]}, q0, speed
+        return objs, {0: ta}, q0, speed
+    raise RuntimeError(f'no {kind} scene for {cls} {cls2}')
+
+
+def make_plan(n, seed, cls=None, lying=None, ep0=0, kinds=None):
+    """n episodes (scene kinds by schedule, target classes in turn, LYING of them lying; or all one-object cls / lying
+    as given). JSON-ready list. Every episode lists the other scene objects (others) besides its target."""
+    rng, pl, eps = np.random.default_rng(seed), Planner(), []
+    CL = list(CLASSES)
+    kinds = kinds or (['one'] * n if cls else schedule(n, rng))
+    c = 0
+    for sc, kind in enumerate(kinds):
+        ca = cls or CL[c % 3]; la = lying if lying is not None else bool(rng.random() < LYING)
+        cb = {'pair': CL[(c + 1) % 3], 'same': ca}.get(kind) or [x for x in CL if x != ca][int(rng.integers(2))]
+        lb = bool(rng.random() < LYING)
+        c += 2 if kind == 'pair' else 1
         while True:
-            o, mode, tr = pl.sample_target(rng, cls, lying)
-            lay = layout(rng, o, mode)
+            objs, trs, q0, speed = scene(pl, rng, kind, ca, la, cb, lb)
+            lay = layout(rng, objs)
             if lay:
                 break
-        sp = tr['spline']
-        eps.append(dict(ep=ep0 + i, cls=cls, task=TASK[cls], name=o.name, mode=mode, usd=o.usd,
-                        target_robot=[*o.c.round(4)], target_quat_robot=R_to_quat(o.R).round(6).tolist(),
-                        knots=sp.x.round(4).tolist(), q_knots=np.asarray(sp(sp.x)).round(5).tolist(),
-                        q_end=np.round(tr['q_end'], 5).tolist(), T=round(tr['T'], 3), info=tr['info'], **lay))
+        for k, tr in trs.items():
+            o = objs[k]; w = lay['objects'][k]
+            others = [x for i, x in enumerate(lay['objects']) if i != k]
+            eps.append(dict(ep=ep0 + len(eps), scene=sc, kind=kind, cls=o.cls, task=task(o.cls, o.mode), name=o.name,
+                            mode=o.mode, usd=o.usd, target=k, target_robot=w['robot'], target_quat_robot=w['quat_robot'],
+                            target_world=w['pos'], target_quat_world=w['quat'], others=others,
+                            segs=[[list(map(float, kn)), np.round(q, 5).tolist()] for kn, q in tr['segs']],
+                            q_end=np.round(tr['q_end'], 5).tolist(), T=round(tr['T'], 3), info=tr['info'],
+                            **{x: lay[x] for x in ('robot', 'boxes', 'distractors')}))
+        if (sc + 1) % 50 == 0:
+            print(f'{len(eps)} episodes', flush=True)
     return eps
 
 
+class Traj:
+    """clamped cubic pieces back to back (sim_vla_plan segments), held at both ends outside [0, T]"""
+
+    def __init__(self, segs):
+        from scipy.interpolate import CubicSpline   # here: the robot-side adapter (vla/.venv) has no scipy
+        self.sp = [CubicSpline(k, q, bc_type='clamped') for k, q in segs]
+        self.t0 = np.array([s.x[0] for s in self.sp]); self.T = float(self.sp[-1].x[-1])
+
+    def __call__(self, t, nu=0):
+        t = np.clip(np.asarray(t, float), 0.0, self.T)
+        i = np.clip(np.searchsorted(self.t0, t, side='right') - 1, 0, len(self.sp) - 1)
+        if t.ndim == 0:
+            return self.sp[int(i)](t, nu)
+        out = np.empty(t.shape + (4,))
+        for k, s in enumerate(self.sp):
+            if (i == k).any():
+                out[i == k] = s(t[i == k], nu)
+        return out
+
+
 def spline(ep):
-    """the teacher joint trajectory of a plan episode (rad, t from 0 to ep['T'])"""
+    """the teacher joint trajectory of a plan episode (true angles, rad, t from 0 to ep['T'], held outside)"""
+    if 'segs' in ep:
+        return Traj(ep['segs'])
     from scipy.interpolate import CubicSpline
     return CubicSpline(ep['knots'], ep['q_knots'], bc_type='clamped')
 
@@ -502,7 +682,12 @@ def main():
     ap.add_argument('--add', help='add --n episodes of --cls (lying with --lying) to this plan json, numbered after it')
     ap.add_argument('--cls', choices=list(CLASSES))
     ap.add_argument('--lying', action='store_true')
+    ap.add_argument('--jobs', type=int, default=1, help='processes for --out')
     a = ap.parse_args()
+    # self-checks: encoder <-> true round trip, pieces join without a jump
+    q = np.array([[0.1, 0.9, -0.3, 0.8], list(READY)]); assert np.abs(to_encoder(q) + sag(to_encoder(q)) - q).max() < 1e-6
+    tr = Traj(Planner.segments(np.zeros(4), [np.ones(4) * 0.2, np.ones(4) * 0.3], 2.0, 1.0, 0.3))
+    assert abs(tr.T - 3.3) < 1e-9 and np.allclose(tr(2.15), 0.2) and np.allclose(tr(99.0), 0.3) and tr(np.r_[0.0, 2.0, 3.3]).shape == (3, 4)
     if a.add:
         import json
         path = os.path.expanduser(a.add); d = json.load(open(path))
@@ -513,7 +698,19 @@ def main():
         return
     if a.out:
         import json
-        eps = make_plan(a.n, a.seed)
+        if a.jobs > 1:                            # chunks with their own seeds, then numbered through
+            from multiprocessing import Pool
+            kinds = schedule(a.n, np.random.default_rng(a.seed))   # one schedule, dealt out (pairs stay whole)
+            with Pool(a.jobs) as p:
+                parts = p.starmap(make_plan, [(0, a.seed * 1000 + k, None, None, 0, kinds[k::a.jobs]) for k in range(a.jobs)])
+            eps, sc0 = [], 0
+            for part in parts:
+                for e in part:
+                    e['ep'], e['scene'] = len(eps), e['scene'] + sc0
+                    eps.append(e)
+                sc0 = eps[-1]['scene'] + 1
+        else:
+            eps = make_plan(a.n, a.seed)
         json.dump(dict(seed=a.seed, episodes=eps), open(os.path.expanduser(a.out), 'w'), indent=0)
         print(f'{len(eps)} episodes -> {a.out}')
         return

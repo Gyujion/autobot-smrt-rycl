@@ -1,14 +1,18 @@
 """sim_vla_collect.py : record the sim SmolVLA approach dataset (team 1_raw format) with Isaac Sim standalone.
 
 No ROS, no virtual OpenCR: N copies of the maze + robot in one stage, the script drives the arm joints itself
-(teacher spline from sim_vla_plan.py) and reads the wrist D435 through a Replicator annotator.
-One round = every env runs one plan episode: Stop -> place robot, boxes and trash in USD -> Play -> settle -> teacher.
-Frames at 10 Hz of sim time: state = joint1-4 (true angles, the sim has no sag), action = teacher target,
-image = render -> depth-of-field blur -> D435 white balance + auto exposure (waffle.sensors expose()) -> tone -> sensor
-noise (waffle.sensors look.py, the prim's optics:defocus / ros:tone / noise:rgb) -> JPEG q60 (d435.yaml).
+(teacher from sim_vla_plan.py) and reads the wrist D435 through a Replicator annotator.
+One round = every env runs one plan episode: Stop -> place robot, boxes and objects in USD -> Play -> settle -> teacher.
+Recorded as the real teleop recorder does: 10 Hz ticks, each with the newest image (0-33 ms old, a 30 fps camera read
+at 10 Hz), the joints of the tick (physics-step log) and the command of the tick; the arm follows the command --delay
+late (the follower's lag). Saved in the encoder frame (true = enc + sag(enc), the deployed robot runs sag_fit:=false)
+with the sim's true angles alongside (state_true, action_true).
+image = render (DLAA) -> depth-of-field blur -> D435 white balance + auto exposure (waffle.sensors expose()) -> tone ->
+sensor noise (waffle.sensors look.py, the prim's optics:defocus / ros:tone / noise:rgb) -> JPEG q90 -> q95 (teleop path).
+The carpet and arm-plastic tweaks (--floor, --floor-scale, --arm-rough) match the real frames (2026-12-08 smoke).
 
-  python3 sim_vla_plan.py --n 330 --seed 0 --out ~/autobot_data/sim_vla_v1/plan.json
-  ~/IsaacSim_venv/bin/python sim_vla_collect.py --plan ~/autobot_data/sim_vla_v1/plan.json --out ~/autobot_data/sim_vla_v1/1_raw
+  python3 sim_vla_plan.py --n 1500 --seed 4 --jobs 16 --out ~/autobot_data/sim_vla_v4/plan.json
+  ~/IsaacSim_venv/bin/python sim_vla_collect.py --plan ~/autobot_data/sim_vla_v4/plan.json --out ~/autobot_data/sim_vla_v4/1_raw
   (--gui to watch env 0, --only 0,1 to run some episodes, --envs 8)
 Finished episodes are skipped on a rerun (meta.json exists).
 
@@ -143,6 +147,23 @@ def quat_angle(a, b):
     return math.degrees(2 * math.acos(min(1.0, abs(float(np.dot(a, b))))))
 
 
+def teacher_frames(e):
+    """recorded 10 Hz frames of a teacher episode, as the real recorder makes them: at each tick the newest camera
+    image, 0-33 ms old (a 30 fps camera read at 10 Hz), with the joints and the leader command of the tick itself.
+    Images come from the 10 Hz renders (shown time s); the tick is s + age, the joints are read off the physics-step
+    log there and the command is the teacher's at the tick. Returns (tick t, true joints, true command, image time, jpgs)."""
+    L = np.array([x[0] for x in e['log']]); Q = np.array([x[1] for x in e['log']])
+    rng = np.random.default_rng(int(e['ep']['ep']) * 97 + 3)
+    out = []
+    for s in sorted(e['img']):
+        t = s + rng.uniform(0.0, 1.0 / 30)
+        if t > L[-1]:
+            break
+        out.append((t, [np.interp(t, L, Q[:, j]) for j in range(4)], e['sp'](min(max(t, 0.0), e['ep']['T'])), s, e['img'][s]))
+    return (np.array([o[0] for o in out]), np.array([o[1] for o in out]), np.array([o[2] for o in out]),
+            np.array([o[3] for o in out]), [o[4] for o in out])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--plan', required=True)
@@ -150,12 +171,28 @@ def main():
     ap.add_argument('--envs', type=int, default=8)
     ap.add_argument('--only', help='comma-separated plan episode numbers')
     ap.add_argument('--gui', action='store_true', help='window on env 0, real time')
-    ap.add_argument('--light', type=float, default=0.12, help='dome light intensity jitter per round (+-)')
+    ap.add_argument('--light', type=float, default=0.05, help='dome light intensity jitter per round (+-)')
     ap.add_argument('--exposure', type=float, default=0.025, help='D435 colour exposure for the motion blur (s, 0 = off)')
     ap.add_argument('--ckpt', help='evaluate this SmolVLA checkpoint instead of recording the teacher')
     ap.add_argument('--exec-steps', type=int, default=10, help='policy: actions run from each chunk before the next query')
     ap.add_argument('--max-t', type=float, default=10.0, help='policy: episode time limit (s)')
     ap.add_argument('--port', type=int, default=7788)
+    ap.add_argument('--delay', default='0.0,0.11',
+                    help='teacher: command delay range (s), drawn per episode: the arm follows the recorded action this much '
+                         'later, as the real follower does the leader. The stiff drive adds 0.050 s (smoke 2026-12-08), so the '
+                         'state trails the action 0.05-0.16 s (real grid 0/1/2 7/75/18 %%, combo 0/57/43 %%)')
+    ap.add_argument('--aa', type=int, default=4, help='/rtx/post/aa/op: 4 = DLAA (native resolution), 3 = DLSS (the Kit '
+                    'default: upscaled from a lower resolution, smears the carpet speckle)')
+    ap.add_argument('--floor', default='0.03,0.85', help='carpet OmniPBR albedo_add,albedo_brightness (scene.usda 0.133,0.62 '
+                    'lifts the dark speckle to grey; 0.03,0.85 keeps the mean with 1.4 x the contrast, as the real carpet)')
+    ap.add_argument('--floor-scale', type=float, default=100.0, help='carpet texture_scale (scene.usda 37.5 = a 1.33 m tile on '
+                    'the 50 m plane: the speckle comes out 3-4 x the real carpet\'s near the floor; 100 = a 0.5 m tile)')
+    ap.add_argument('--arm-rough', type=float, default=0.9, help='roughness of the black arm / gripper plastics (materials.usda '
+                    'rmx_frame, rmx_servo, rmx_printed 0.55: the sheen mirrors the bright HDRI, so the gripper comes out grey; '
+                    'the real one is black in the frames); < 0 keeps the asset')
+    ap.add_argument('--defocus', default='0.15,0', help='k,base: blur px per diopter and everywhere (camera prim '
+                    'optics:defocus k 0.4 blurs a 10 cm object by 3 px, the real end frames read the print on the can, 0.3 does '
+                    'not). With DLAA and the 0.5 m carpet tile no base blur is needed: start-frame sharpness 1550 vs real 1410-1790')
     ap.add_argument('--jpeg', default='90,95',
                     help='JPEG qualities applied in turn: 90,95 = the teleop path (armcam MJPEG q90, armdash saves q95, '
                          '2026-12-08); "camera" = the camera prim ros:jpeg_quality (the ROS compressed topic, q60, v1-v2)')
@@ -210,6 +247,12 @@ def main():
     while ctx.get_stage_loading_status()[2]:
         app.update()
     st = ctx.get_stage()
+    if a.arm_rough >= 0:       # in memory only: the asset file stays as it is
+        from pxr import Sdf
+        mat = Sdf.Layer.FindOrOpen(f'{SIM}/waffle/payloads/materials.usda')
+        for m in ('rmx_frame', 'rmx_servo', 'rmx_printed', 'light_black'):
+            mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default = a.arm_rough
+        print('arm roughness', [mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default for m in ('rmx_frame', 'rmx_printed')], flush=True)
     # one update = DT of physics: without this physics caps an update at 1/30 s (6 steps) and the frames come 30 ms apart
     settings = carb.settings.get_settings()
     settings.set_int('/persistent/simulation/minFrameRate', 1)
@@ -227,6 +270,15 @@ def main():
     jpeg_qs = [int(cam.GetAttribute('ros:jpeg_quality').Get())] if a.jpeg == 'camera' else [int(q) for q in a.jpeg.split(',')]
     w, h = cam.GetAttribute('ros:resolution').Get()
     look = LOOK.params_of(cam)
+    if 'defocus' in look:
+        k, base = map(float, a.defocus.split(','))
+        look['defocus'] = (k, look['defocus'][1], base)
+    settings.set_int('/rtx/post/aa/op', a.aa)
+    print('rtx aa', settings.get('/rtx/post/aa/op'), flush=True)
+    floor = st.GetPrimAtPath('/World/Environment/GroundPlane/class_room_floor/Shader')
+    for k, v in zip(('albedo_add', 'albedo_brightness'), map(float, a.floor.split(','))):
+        floor.GetAttribute(f'inputs:{k}').Set(v)
+    floor.GetAttribute('inputs:texture_scale').Set(Gf.Vec2f(a.floor_scale, a.floor_scale))
     anns, deps = [], []
     for r in roots:
         rp = rep.create.render_product(f'{r}/Robot/{CAM}', (int(w), int(h)))
@@ -270,7 +322,7 @@ def main():
         r = roots[i]
         x, y, hd = ep['robot']
         set_pose(st.GetPrimAtPath(f'{r}/Robot'), (x, y, 0), (math.cos(hd / 2), 0, 0, math.sin(hd / 2)))
-        q0 = np.degrees(P.spline(ep)(0.0) if 'knots' in ep else P.READY)
+        q0 = np.degrees(P.spline(ep)(0.0) if ('knots' in ep or 'segs' in ep) else P.READY)
         for j in range(4):
             jp = st.GetPrimAtPath(f'{r}/Robot/Physics/joint{j + 1}')
             jp.GetAttribute('state:angular:physics:position').Set(float(q0[j]))
@@ -284,7 +336,8 @@ def main():
             b.GetAttribute('xformOp:translate').Set(Gf.Vec3d(bx, by, 0.1025))
             b.GetAttribute('xformOp:rotateXYZ').Set(Gf.Vec3f(0, 90, math.degrees(yaw)))
         used = {}
-        items = [(ep['name'], ep['target_world'], ep['target_quat_world'])] + [(d['name'], d['pos'], d['quat']) for d in ep['distractors']]
+        items = [(ep['name'], ep['target_world'], ep['target_quat_world'])] + [(d['name'], d['pos'], d['quat']) for d in ep.get('others', [])] \
+            + [(d['name'], d['pos'], d['quat']) for d in ep['distractors']]
         for name, pos, quat in items:
             c = used.get(name, 0); used[name] = c + 1
             pp = st.GetPrimAtPath(f'{r}/pool_{name}_{c}')
@@ -307,8 +360,9 @@ def main():
             if conn:                                               # policy: linear from the last target to the next action
                 t0, a0, a1 = e['seg']
                 e['targets'][0, e['arm']] = a0 + min(max((tt - t0) / DT, 0.0), 1.0) * (a1 - a0)
-            else:
-                e['targets'][0, e['arm']] = e['sp'](min(max(tt, 0.0), e['ep']['T']))
+            else:                                                  # teacher, delay s late (the follower's lag)
+                e['targets'][0, e['arm']] = e['sp'](min(max(tt - e['delay'], 0.0), e['ep']['T']))
+                e['log'].append((tt, np.array(e['view'].get_dof_positions())[0, e['arm']]))   # joints at this step
             e['view'].set_dof_position_targets(e['targets'], e['one'])
 
     sub = omni.physx.get_physx_interface().subscribe_physics_step_events(on_step)
@@ -317,8 +371,9 @@ def main():
         batch = todo[r0:r0 + N]
         tl.stop(); app.update()
         dome.GetIntensityAttr().Set(float(dome_i0 * (1 + rng.uniform(-a.light, a.light))))
-        state['run'] = [dict(ep=ep, target=place(i, ep), sp=P.spline(ep) if 'knots' in ep else None, view=None, frames=[], img={},
-                             ae=None, i=i, queue=[], seg=(0.0, P.READY, P.READY), rejected=None,
+        state['run'] = [dict(ep=ep, target=place(i, ep), sp=P.spline(ep) if ('knots' in ep or 'segs' in ep) else None, view=None, frames=[], img={},
+                             ae=None, i=i, queue=[], seg=(0.0, P.READY, P.READY), rejected=None, log=[],
+                             delay=float(np.random.default_rng(int(ep['ep']) * 31 + 5).uniform(*map(float, a.delay.split(',')))),
                              rng=np.random.default_rng(int(ep['ep']) * 7919 + 17)) for i, ep in enumerate(batch)]
         if a.gui:                                                  # watch env 0's target from the side, 45 cm away
             x, y, hd = batch[0]['robot']; tx, ty, _ = batch[0]['target_world']
@@ -402,9 +457,12 @@ def main():
         for e in state['run']:
             ep = e['ep']
             p1, b1 = np.array(e['obj'].get_transforms())[0], np.array(e['view'].get_root_transforms())[0]
-            e['frames'] = [f + (e['img'][f[0]],) for f in e['frames'] if f[0] in e['img']]
-            ts = np.array([f[0] for f in e['frames']], np.float32)
-            S = np.array([f[1] for f in e['frames']], np.float32); Ac = np.array([f[2] for f in e['frames']], np.float32)
+            if conn:
+                e['frames'] = [f + (e['img'][f[0]],) for f in e['frames'] if f[0] in e['img']]
+                ts = np.array([f[0] for f in e['frames']], np.float32)
+                S = np.array([f[1] for f in e['frames']], np.float32); Ac = np.array([f[2] for f in e['frames']], np.float32)
+            else:                                                  # true angles here; the encoder frame at saving
+                ts, S, Ac, cam_t, jpgs = teacher_frames(e)
             moved, turned = float(np.linalg.norm(p1[:3] - e['p0'][:3])), quat_angle(p1[3:], e['p0'][3:])
             base = float(np.linalg.norm(b1[:3] - e['b0'][:3]))
             err = float(np.abs(S[-1] - np.array(ep['q_end'])).max())
@@ -421,16 +479,33 @@ def main():
                 lo, hi = 0, len(S)
             else:
                 ok = moved < 0.005 and turned < 3.0 and base < 0.005 and err < 0.03
-                lo, hi = P.still_span(Ac, S)
+                Se, Ae = P.to_encoder(S), P.to_encoder(Ac)         # the deployed robot's frame (sag_fit:=false)
+                assert np.abs(Se + P.sag(Se) - S).max() < 1e-5
+                kr = np.random.default_rng(int(ep['ep']) * 53 + 1)  # still frames kept: real start 0-1, end 3-6
+                lo, hi = P.still_span(Ae, Se, keep_head=int(kr.integers(0, 2)), keep_tail=int(kr.integers(3, 7)))
             d = f'{out}/ep_{ep["ep"]:05d}'
             os.makedirs(f'{d}/rgb', exist_ok=True)
-            for k, f in enumerate(e['frames'][lo:hi]):
-                open(f'{d}/rgb/{k:05d}.jpg', 'wb').write(f[3].tobytes())
-            np.savez(f'{d}/data.npz', state=S[lo:hi], action=Ac[lo:hi], timestamp=ts[lo:hi] - ts[lo])
+            if conn:
+                for k, f in enumerate(e['frames'][lo:hi]):
+                    open(f'{d}/rgb/{k:05d}.jpg', 'wb').write(f[3].tobytes())
+                np.savez(f'{d}/data.npz', state=S[lo:hi], action=Ac[lo:hi], timestamp=ts[lo:hi] - ts[lo])
+                timing = None
+            else:
+                for k, j in enumerate(jpgs[lo:hi]):
+                    open(f'{d}/rgb/{k:05d}.jpg', 'wb').write(j.tobytes())
+                f32 = lambda x: np.asarray(x[lo:hi], np.float32)
+                np.savez(f'{d}/data.npz', state=f32(Se), action=f32(Ae), timestamp=f32(ts - ts[lo]), cam_t=f32(cam_t - ts[lo]),
+                         state_true=f32(S), action_true=f32(Ac))
+                dt, age = np.diff(ts[lo:hi]), (ts - cam_t)[lo:hi]
+                timing = dict(dt_max=round(float(dt.max()), 4), frac_dt_long=round(float((dt > 0.15).mean()), 4),
+                              frac_dt_short=round(float((dt < 0.05).mean()), 4), frac_same_image=0.0,
+                              image_age_median=round(float(np.median(age)), 4), image_age_max=round(float(age.max()), 4))
             meta = dict(episode=ep['ep'], success=bool(ok), task=ep['task'], fps=float(1 / DT), frames=int(hi - lo),
                         joints=P.ARM, can_start=None, label=None, source='sim_policy' if conn else 'sim_teacher', raw_frames=len(ts),
-                        follower_robot='sim',
+                        skipped=0, timing=timing, follower_robot='sim',
                         sim=dict(object=ep['name'], cls=ep['cls'], mode=ep['mode'], target_robot=ep['target_robot'],
+                                 kind=ep.get('kind'), scene=ep.get('scene'), others=ep.get('others'), delay_s=None if conn else round(e['delay'], 3),
+                                 frame='encoder (sag_fit:=false); state_true / action_true = sim joint angles' if not conn else 'true',
                                  robot=ep['robot'], teacher=ep.get('info'), ckpt=a.ckpt, stopped_s=round(e['T'], 1) if conn else None, max_t=a.max_t if conn else None, obj_tilt_deg=round(tilt, 1) if conn else None,
                                  adapter_reject=e['rejected'], eef_err_mm=round(eef_err * 1000, 1) if conn else None,
                                  obj_moved_mm=round(moved * 1000, 1),
