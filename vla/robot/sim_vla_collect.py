@@ -187,8 +187,7 @@ def main():
     ap.add_argument('--aa', type=int, default=4, help='/rtx/post/aa/op: 4 = DLAA (native resolution), 3 = DLSS (the Kit '
                     'default: upscaled from a lower resolution, smears the carpet speckle)')
     ap.add_argument('--jpeg', default='90,95',
-                    help='JPEG qualities applied in turn: 90,95 = the teleop path (armcam MJPEG q90, armdash saves q95, '
-                         '2026-12-08); "camera" = the camera prim ros:jpeg_quality (the ROS compressed topic, q60, v1-v2)')
+                    help='JPEG qualities applied in turn: 90,95 = the teleop path (armcam MJPEG q90, armdash saves q95, 2026-12-08)')
     ap.add_argument('--stop-range', type=float, default=0.0,
                     help='policy: handoff when commands and joints stayed within this range (rad) for 1 s (0 = still steps < 0.005 for 0.5 s)')
     ap.add_argument('--smooth', type=int, default=0,
@@ -264,7 +263,7 @@ def main():
     cam = st.GetPrimAtPath(f'/World/Robot/{CAM}')
     gain = np.array(cam.GetAttribute('ros:rgb_gain').Get(), np.float32)
     ae_target = float(cam.GetAttribute('ros:ae_target').Get())
-    jpeg_qs = [int(cam.GetAttribute('ros:jpeg_quality').Get())] if a.jpeg == 'camera' else [int(q) for q in a.jpeg.split(',')]
+    jpeg_qs = [int(q) for q in a.jpeg.split(',')]
     w, h = cam.GetAttribute('ros:resolution').Get()
     look = LOOK.params_of(cam)
     settings.set_int('/rtx/post/aa/op', a.aa)
