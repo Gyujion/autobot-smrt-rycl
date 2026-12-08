@@ -178,6 +178,8 @@ def main():
     ap.add_argument('--exec-steps', type=int, default=10, help='policy: actions run from each chunk before the next query')
     ap.add_argument('--max-t', type=float, default=10.0, help='policy: episode time limit (s)')
     ap.add_argument('--port', type=int, default=7788)
+    ap.add_argument('--trace', action='store_true', help='also save trace.npz per episode: every 10 Hz update the target and '
+                    'robot base poses and the true joints (debugging failed episodes)')
     ap.add_argument('--max-eps', type=int, default=0, help='record at most this many (0 = all): RTX runs out of resource '
                     'descriptors after ~33 rounds in one process (2026-12-08), so long runs go in chunks of fresh processes')
     ap.add_argument('--delay', default='0.0,0.12',
@@ -439,6 +441,9 @@ def main():
                             if tt > 1.0 and len(acts) == 6 and np.abs(np.diff(acts, axis=0)).max() < 0.005:
                                 e['T'] = tt                            # still for 0.5 s: the policy hands over here
                     e['frames'].append((round(tt, 2), q, act))
+                if a.trace:
+                    e.setdefault('trace', []).append(np.r_[tt, np.array(e['obj'].get_transforms())[0], np.array(e['view'].get_root_transforms())[0],
+                                                            np.array(e['view'].get_dof_positions())[0, e['arm']]])
             if a.gui:
                 ahead = state['t'] - (time.monotonic() - w0)
                 if ahead > 0:
@@ -485,6 +490,8 @@ def main():
                 f32 = lambda x: np.asarray(x[lo:hi], np.float32)
                 np.savez(f'{d}/data.npz', state=f32(Se), action=f32(Ae), timestamp=f32(ts - ts[lo]), cam_t=f32(cam_t - ts[lo]),
                          state_true=f32(S), action_true=f32(Ac))
+                if a.trace:   # t, target xyz + quat xyzw, base xyz + quat xyzw, joint1-4 (true), from SETTLE before the start
+                    np.save(f'{d}/trace.npy', np.array(e['trace'], np.float32))
                 dt, age = np.diff(ts[lo:hi]), (ts - cam_t)[lo:hi]
                 timing = dict(dt_max=round(float(dt.max()), 4), frac_dt_long=round(float((dt > 0.15).mean()), 4),
                               frac_dt_short=round(float((dt < 0.05).mean()), 4), frac_same_image=0.0,

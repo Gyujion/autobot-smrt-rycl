@@ -137,7 +137,7 @@ DISTRACT = {'coke_4': ('can', 'coke/coke_4.usda', 'box', (0.0341, 0.0295, 0.0525
 
 # lying can rolls (deg about its axis) that stay put in Isaac: 24 rolls x 3 cans dropped, kept where the can moved
 # < 1 mm while recorded and < 6 mm while settling (2026-12-09; e.g. coke_0 at 45 deg rolled 15 mm)
-STABLE_ROLL = {'coke_0': (0, 15, 30, 75, 105, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330, 345),
+STABLE_ROLL = {'coke_0': (0, 15, 30, 75, 105, 135, 180, 210, 225, 240, 270, 300, 330, 345),   # 150, 315 rolled 4-10 deg in v5
                'coke_1': (0, 30, 60, 75, 105, 120, 135, 165, 195, 225, 240, 255, 270, 285, 300, 315, 345),
                'coke_2': (0, 15, 60, 90, 150, 180, 195, 225, 255, 285, 300, 315, 330)}
 
@@ -301,7 +301,13 @@ class Planner:
             return 'hand'
         if o.inside(pad, 0.002).any():
             return 'pad'
-        body = np.vstack([self.arm.points(q, BODY), hand])
+        arm_body = self.arm.points(q, BODY)
+        # the wrist (link5: servo + camera bracket) over a lying object: at pitches under ~60 deg it sat on the object
+        # and pushed it and the robot 1-21 mm at the end pose (19 of 26 v5 failures, 2026-12-09); it was only checked
+        # against the floor and the chassis
+        if o.inside(arm_body, 0.004).any():
+            return 'wrist'
+        body = np.vstack([arm_body, hand])
         if body[:, 2].min() < 0.004:
             return 'floor'
         for lo, hi in OBSTACLES:
@@ -325,7 +331,7 @@ class Planner:
     # 67 / 62 from the real quantiles, 76 / 69 real)
     LIE_SHIFT = {'can': 9, 'bottle': 8, 'carton': 0}
 
-    def grasp_target(self, o, mode, rng, tilt=0.0, drop=0.0, above=0.0, pitch=None):
+    def grasp_target(self, o, mode, rng, tilt=0.0, drop=0.0, above=0.0, pitch=None, shift=0.0):
         """(eef position, pitch deg) for the end pose, or None"""
         rad = o.c[:2] - [J1_X, 0]; rad /= np.linalg.norm(rad)
         if mode == 'up':
@@ -342,7 +348,20 @@ class Planner:
             pitch = float(np.interp(rng.uniform(0.05, 0.95), self.LIE_Q, self.LIE_PITCH[o.cls]))
         p = math.radians(pitch)
         z = rng.uniform(0.004, 0.010) + PAD_TOP * math.cos(p) + PAD_HALF_X * math.sin(p)
-        return np.r_[o.c[:2] + u * rng.uniform(-0.003, 0.003), z], pitch
+        toward = 1.0 if u @ (np.array([J1_X, 0.0]) - o.c[:2]) > 0 else -1.0   # along the long axis, toward the arm
+        return np.r_[o.c[:2] + u * (toward * shift + rng.uniform(-0.003, 0.003)), z], pitch
+
+    @staticmethod
+    def lie_shifts(o):
+        """grasp points along a lying object's long axis toward the arm (m): at low pitch the wrist then stays off the
+        object (v5: 19 of 26 failures were the wrist sitting on it). Pads stay 5 mm inside the end; a bottle whose cap
+        points at the arm is not shifted (it would be held by the neck)"""
+        lim = o.h[2] - PAD_HALF_X - 0.005
+        if o.cls == 'bottle':
+            u = o.R[:, 2][:2] / np.linalg.norm(o.R[:, 2][:2])            # local +z = cap end
+            if u @ (np.array([J1_X, 0.0]) - o.c[:2]) > 0:
+                return (0.0,)
+        return tuple(s for s in (0.0, 0.015, 0.03) if s <= lim)
 
     def width_ok(self, q, o):
         """the object part between the pads fits the open gap with 1 mm a side"""
@@ -380,9 +399,11 @@ class Planner:
             want = min(88.0, float(np.interp(rng.uniform(0.05, 0.95), self.LIE_Q, self.LIE_PITCH[o.cls])) + self.LIE_SHIFT[o.cls])
             why = None
             for pitch in dict.fromkeys([want] + [want + d * (80 - want) for d in (0.33, 0.66, 1.0)]):
-                tr, why = self._trajectory(o, mode, rng, pitch=pitch, **kw)
-                if tr is not None:
-                    return tr, None
+                for shift in self.lie_shifts(o):
+                    tr, why = self._trajectory(o, mode, rng, pitch=pitch, shift=shift, **kw)
+                    if tr is not None:
+                        tr['info']['shift'] = shift
+                        return tr, None
             return None, why
         why = None
         for above in self.UP_ABOVE[o.cls]:
@@ -396,11 +417,11 @@ class Planner:
 
     MAX_SPEED = 1.6                                           # rad/s, peak of any joint (real p95 per frame ~1)
 
-    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=(), above=0.0, pitch=None):
+    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=(), above=0.0, pitch=None, shift=0.0):
         """teacher: q0 -> pre (behind and above the end pose) -> [pause, lying only] -> straight slide in -> end.
         q0: true start pose (start_pose), speed: tempo factor (real operators 0.7-1.4), pause: s held at the pre pose
         before going down, others: second objects the arm must keep clear of. Returns (dict, None) or (None, reason)."""
-        p_end, pitch = self.grasp_target(o, mode, rng, tilt, drop, above, pitch)
+        p_end, pitch = self.grasp_target(o, mode, rng, tilt, drop, above, pitch, shift)
         rad = p_end[:2] - [J1_X, 0]; rad /= np.linalg.norm(rad)
         q_end = self.ik(p_end, pitch)
         if q_end is None:
