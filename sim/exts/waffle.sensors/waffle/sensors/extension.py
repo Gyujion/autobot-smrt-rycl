@@ -41,7 +41,7 @@ import omni.timeline
 import omni.usd
 from pxr import Usd, UsdGeom
 
-from .look import look as camera_look, params_of as look_params
+from .look import look as camera_look, meter as look_meter, params_of as look_params
 
 
 # The camera prims clip at 1 mm so the colour image shows what touches the gripper (the real colour imager has no near
@@ -145,7 +145,7 @@ class Camera:
         target / mean luma with time constant AE_TAU_S (frames come one at a time from the single worker)."""
         wb = self.gain / self.gain[1] if self.gain is not None else np.ones(3, np.float32)
         base = pixels.astype(np.float32) * wb
-        mean = float((base[::4, ::4] @ np.array([0.299, 0.587, 0.114], np.float32)).mean())
+        mean = look_meter(base)  # neutral pixels only (look.py meter)
         want = self.ae_target / max(mean, 1.0)
         a = 1.0 - math.exp(-self.period / AE_TAU_S)
         self.ae_k = want if self.ae_k is None else self.ae_k + a * (want - self.ae_k)

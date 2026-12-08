@@ -10,7 +10,13 @@ Prim attributes (payloads/sensors.usda, from sim/build_robot.py), all optional:
   float[] optics:shading_rg, optics:shading_bg  R and B gains (G = 1) at radius 0.1, 0.3, 0.5, 0.7, 0.9 (centre 0 ..
           corner 1), interpolated in between: the real camera's R/G, B/G by radius over the render's
   float2 ros:tone         (contrast, saturation) about the frame mean luma / per pixel grey; 1 = unchanged
-  float2 noise:rgb        (read_std, shot_gain) in 8-bit counts: sigma(I) = sqrt(read^2 + shot * I), per channel
+  float2 noise:rgb        (read_std, shot_gain) in 8-bit counts: sigma(I) = sqrt(read^2 + shot * I)
+  bool   noise:bayer      the noise goes on the RGGB mosaic (one colour per photosite) and is demosaiced, as in the
+          sensor: the colour noise comes in 2-3 px blobs that survive the 4:2:0 JPEG (per-pixel RGB noise is averaged
+          away there; floor colour speckle real 0.75, per-pixel 0.57, Bayer 0.79; 2026-12-09)
+Auto exposure (meter()) reads the neutral pixels only: a big saturated object (a lying red can) would otherwise pull
+the whole frame up and the floor goes white; the real D435 leaves such a frame darker (floor real 124, whole-frame
+meter 168, neutral meter 134).
 """
 import numpy as np
 
@@ -86,6 +92,26 @@ def noise(pixels, read_std, shot_gain, rng):
     return np.clip(x + rng.standard_normal(x.shape, dtype=np.float32) * sigma, 0, 255).astype(np.uint8)
 
 
+def bayer_noise(pixels, read_std, shot_gain, rng):
+    """noise on the RGGB mosaic of an rgb8 image, then demosaiced (OpenCV BayerBG = R at (0, 0))"""
+    import cv2
+    if read_std <= 0 and shot_gain <= 0:
+        return pixels
+    x = pixels.astype(np.float32); m = np.empty(x.shape[:2], np.float32)
+    m[0::2, 0::2] = x[0::2, 0::2, 0]; m[0::2, 1::2] = x[0::2, 1::2, 1]; m[1::2, 0::2] = x[1::2, 0::2, 1]; m[1::2, 1::2] = x[1::2, 1::2, 2]
+    m = np.clip(m + rng.standard_normal(m.shape, dtype=np.float32) * np.sqrt(read_std ** 2 + shot_gain * m), 0, 255)
+    return cv2.cvtColor(m.astype(np.uint8), cv2.COLOR_BayerBG2RGB)
+
+
+def meter(pixels):
+    """auto exposure reading: mean luma of the neutral pixels (chroma < 24 % of the max channel), all if too few"""
+    small = pixels[::4, ::4].astype(np.float32)
+    luma = small @ np.array([0.299, 0.587, 0.114], np.float32)
+    hi, lo = small.max(2), small.min(2)
+    neutral = (hi - lo) < 0.24 * np.maximum(hi, 1.0)
+    return float(luma[neutral].mean() if neutral.mean() > 0.2 else luma.mean())
+
+
 def look(pixels, depth_m, params, rng, exposed=None):
     """Full chain on an rgb8 render. exposed: the auto exposure / white balance step (pixels -> pixels), run between
     the optics and the tone so the exposure sees the blurred frame as the real one does."""
@@ -95,7 +121,7 @@ def look(pixels, depth_m, params, rng, exposed=None):
     if exposed is not None:
         out = exposed(out)
     out = tone(out, *params.get('tone', (1.0, 1.0)))
-    return noise(out, *params.get('noise', (0.0, 0.0)), rng)
+    return (bayer_noise if params.get('bayer') else noise)(out, *params.get('noise', (0.0, 0.0)), rng)
 
 
 def params_of(prim):
@@ -105,6 +131,8 @@ def params_of(prim):
                       ('shading_rg', 'optics:shading_rg'), ('shading_bg', 'optics:shading_bg')):
         if prim.HasAttribute(attr) and prim.GetAttribute(attr).Get() is not None:
             p[key] = tuple(float(v) for v in prim.GetAttribute(attr).Get())
+    if prim.HasAttribute('noise:bayer') and prim.GetAttribute('noise:bayer').Get():
+        p['bayer'] = True
     return p
 
 
@@ -117,4 +145,9 @@ if __name__ == '__main__':          # self-check: no-op params leave the image a
     assert (b[:, 48:] == img[:, 48:]).all() and np.abs(b[:, :16].astype(int) - img[:, :16]).mean() > 10
     n = noise(np.full((100, 100, 3), 100, np.uint8), 1.0, 0.05, rng)
     assert abs(n.std() - np.sqrt(1 + 0.05 * 100)) < 0.3
+    for c in range(3):                                  # mosaic colour order: a pure colour stays that colour
+        x = np.zeros((6, 6, 3), np.uint8); x[..., c] = 200
+        assert bayer_noise(x, 0.0, 1e-9, rng)[2, 2].argmax() == c
+    grey = np.full((40, 40, 3), 100, np.uint8); red = grey.copy(); red[:, :15] = (200, 20, 20)
+    assert meter(grey) == meter(red) == 100.0           # a red block does not move the exposure
     print('look.py ok')
