@@ -29,9 +29,10 @@ parser.add_argument('--fast', action='store_true',
 parser.add_argument('--shadow', action='store_true', help='follow the real robot (waffle.shadow), sensors under /twin')
 parser.add_argument('--command-delay', type=float, default=0.0, metavar='S',
                     help='servo setpoints applied this late (s): the Wi-Fi and Pi link of the real robot, ~0.025')
-parser.add_argument('--arm-sag', nargs=2, type=float, default=(0.0548, 0.0513), metavar=('J2', 'J3'),
-                    help='hidden arm sag, rad per N m (joint2 joint3), default pa09; the bringup must use the same '
-                         'arm_sag_rad_per_nm (its mode:=virtual default) for TF to match; 0 0 = none')
+parser.add_argument('--sag', choices=['true', 'false'], default='true',
+                    help='hidden arm sag like the real arm (joint2 0.0548, joint3 0.0513 rad per N m, pa09); '
+                         'the bringup cancels it with sag_fit:=true, its default sag_fit:=false reports encoder '
+                         'angles as on the robot')
 parser.add_argument('--carton', type=float, nargs=7, metavar=('X', 'Y', 'Z', 'QW', 'QX', 'QY', 'QZ'),
                     help='carton world pose before Play; its live pose goes out on /sim/carton_pose')
 parser.add_argument('--exposure', type=float, default=0.025, metavar='S',
@@ -52,7 +53,7 @@ settings = carb.settings.get_settings()
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(HERE / 'exts'))
 settings.set_float('/exts/waffle.vopencr/command_delay_s', args.command_delay)
-settings.set_string('/exts/waffle.vopencr/arm_sag_rad_per_nm', ' '.join(map(str, args.arm_sag)))
+settings.set_string('/exts/waffle.vopencr/arm_sag_rad_per_nm', '0.0548 0.0513' if args.sag == 'true' else '0 0')
 if args.shadow:  # beside the real drivers in the real robot's domain: /twin/scan, /twin/camera/..., /twin/clock
     settings.set_string('/exts/waffle.sensors/namespace', '/twin')
 for ext in ('waffle.shadow' if args.shadow else 'waffle.vopencr', 'waffle.sensors'):
