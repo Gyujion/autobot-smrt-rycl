@@ -177,6 +177,8 @@ def main():
     ap.add_argument('--exec-steps', type=int, default=10, help='policy: actions run from each chunk before the next query')
     ap.add_argument('--max-t', type=float, default=10.0, help='policy: episode time limit (s)')
     ap.add_argument('--port', type=int, default=7788)
+    ap.add_argument('--max-eps', type=int, default=0, help='record at most this many (0 = all): RTX runs out of resource '
+                    'descriptors after ~33 rounds in one process (2026-12-08), so long runs go in chunks of fresh processes')
     ap.add_argument('--delay', default='0.0,0.12',
                     help='teacher: command delay range (s), drawn per episode: the arm follows the recorded action this much '
                          'later, as the real follower does the leader. The stiff drive adds 0.050 s (smoke 2026-12-08), so the '
@@ -211,6 +213,11 @@ def main():
     os.makedirs(out, exist_ok=True)
     todo = [e for e in plan if (a.only is None or e['ep'] in {int(x) for x in a.only.split(',')})
             and not os.path.exists(f'{out}/ep_{e["ep"]:05d}/meta.json')]
+    import shutil
+    for e in todo:                                # cut short last time (no meta.json): start clean, no stale frames
+        shutil.rmtree(f'{out}/ep_{e["ep"]:05d}', ignore_errors=True)
+    if a.max_eps:
+        todo = todo[:a.max_eps]
     print(f'{len(todo)} episodes to record ({len(plan)} in the plan)', flush=True)
     if not todo:
         return
