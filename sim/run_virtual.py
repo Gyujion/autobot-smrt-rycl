@@ -76,6 +76,9 @@ try:
         RenderingManager.set_dt(1.0 / 60)
     else:
         RenderingManager.set_dt(0.01)
+    # DLAA (native resolution) instead of the Kit default DLSS, which renders lower and upscales: the far carpet speckle
+    # came out smeared (sharpness 431 vs real 1410-1790, team teleop frames 2026-12-08)
+    settings.set_int('/rtx/post/aa/op', 4)
     # Motion blur: the real D435 colour blurs by speed x exposure, 24.9 ms x px/s over 17k frames (teleop_twin bags
     # 2026-12-02) and 19-25 ms on the joint1 sine (capture_delay 2026-12-03); the render has none. RTX real-time blur
     # uses per-pixel motion vectors, so the gripper riding with the wrist camera stays sharp as on the robot.
