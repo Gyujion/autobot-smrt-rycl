@@ -177,10 +177,10 @@ def main():
     ap.add_argument('--exec-steps', type=int, default=10, help='policy: actions run from each chunk before the next query')
     ap.add_argument('--max-t', type=float, default=10.0, help='policy: episode time limit (s)')
     ap.add_argument('--port', type=int, default=7788)
-    ap.add_argument('--delay', default='0.0,0.11',
+    ap.add_argument('--delay', default='0.0,0.12',
                     help='teacher: command delay range (s), drawn per episode: the arm follows the recorded action this much '
                          'later, as the real follower does the leader. The stiff drive adds 0.050 s (smoke 2026-12-08), so the '
-                         'state trails the action 0.05-0.16 s (real grid 0/1/2 7/75/18 %%, combo 0/57/43 %%)')
+                         'state trails the action 0.05-0.17 s (real grid 0/1/2 7/75/18 %%, combo 0/57/43 %%)')
     ap.add_argument('--aa', type=int, default=4, help='/rtx/post/aa/op: 4 = DLAA (native resolution), 3 = DLSS (the Kit '
                     'default: upscaled from a lower resolution, smears the carpet speckle)')
     ap.add_argument('--floor', default='0.03,0.85', help='carpet OmniPBR albedo_add,albedo_brightness (scene.usda 0.133,0.62 '
@@ -481,8 +481,8 @@ def main():
                 ok = moved < 0.005 and turned < 3.0 and base < 0.005 and err < 0.03
                 Se, Ae = P.to_encoder(S), P.to_encoder(Ac)         # the deployed robot's frame (sag_fit:=false)
                 assert np.abs(Se + P.sag(Se) - S).max() < 1e-5
-                kr = np.random.default_rng(int(ep['ep']) * 53 + 1)  # still frames kept: real start 0-1, end 3-6
-                lo, hi = P.still_span(Ae, Se, keep_head=int(kr.integers(0, 2)), keep_tail=int(kr.integers(3, 7)))
+                kr = np.random.default_rng(int(ep['ep']) * 53 + 1)  # still frames kept: real start median 1, end 5 (0-16)
+                lo, hi = P.still_span(Ae, Se, keep_head=int(kr.integers(0, 2)), keep_tail=int(kr.integers(0, 10)))
             d = f'{out}/ep_{ep["ep"]:05d}'
             os.makedirs(f'{d}/rgb', exist_ok=True)
             if conn:

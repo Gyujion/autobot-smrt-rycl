@@ -81,7 +81,7 @@ def to_encoder(q_true):
 # (the leader's rest), so a half normal off that edge; spreads 1.5 x the real p5-p95
 START_EDGE = np.array([0.0, -0.440, -1.069, 1.994])
 START_SIDE = np.array([0, -1, 1, -1])
-START_SIGMA = np.array([0.007, 0.011, 0.024, 0.013])
+START_SIGMA = np.array([0.007, 0.011, 0.020, 0.013])
 
 
 def start_pose(rng):
@@ -366,7 +366,7 @@ class Planner:
                         return tr, None
         return None, why
 
-    MAX_SPEED = 1.4                                           # rad/s, peak of any joint (real p95 per frame ~1)
+    MAX_SPEED = 1.6                                           # rad/s, peak of any joint (real p95 per frame ~1)
 
     def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=(), above=0.0):
         """teacher: q0 -> pre (behind and above the end pose) -> [pause, lying only] -> straight slide in -> end.
@@ -602,8 +602,8 @@ def schedule(n, rng):
 def scene(pl, rng, kind, cls, lying, cls2=None, lying2=None):
     """one scene: (objects, {object index: teacher traj} for the recorded targets, q0, speed). kind one | diff | pair.
     The targets are fully in view and reachable, every recorded path clear of the other objects."""
-    q0, speed = start_pose(rng), float(rng.uniform(0.55, 1.5))   # real lengths 4.5-11 s
-    pause = lambda ly: float(rng.uniform(0.0, 1.0)) if ly else 0.0
+    q0, speed = start_pose(rng), float(rng.uniform(0.65, 1.8))   # real lengths 4.5-11 s, median 6.1 (trial 2026-12-08)
+    pause = lambda ly: float(rng.uniform(0.0, 1.5)) if ly else 0.0
     for _ in range(40):
         a, ma, ta = pl.sample_target(rng, cls, lying, q0=q0, speed=speed, pause=pause(lying))
         if kind == 'one':
