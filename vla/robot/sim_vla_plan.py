@@ -135,6 +135,13 @@ DISTRACT = {'coke_4': ('can', 'coke/coke_4.usda', 'box', (0.0341, 0.0295, 0.0525
             'coke_5': ('can', 'coke/coke_5.usda', 'cyl', (0.0264, 0.0264, 0.0352), False)}
 
 
+# lying can rolls (deg about its axis) that stay put in Isaac: 24 rolls x 3 cans dropped, kept where the can moved
+# < 1 mm while recorded and < 6 mm while settling (2026-12-09; e.g. coke_0 at 45 deg rolled 15 mm)
+STABLE_ROLL = {'coke_0': (0, 15, 30, 75, 105, 135, 150, 180, 210, 225, 240, 270, 300, 315, 330, 345),
+               'coke_1': (0, 30, 60, 75, 105, 120, 135, 165, 195, 225, 240, 255, 270, 285, 300, 315, 345),
+               'coke_2': (0, 15, 60, 90, 150, 180, 195, 225, 255, 285, 300, 315, 330)}
+
+
 def rest_pose(name, mode, yaw, facet=0):
     """rotation and centre height of an object resting on the floor. mode: up | lie (cylinder) | flat | side (carton)"""
     h = (A.get(name) or DISTRACT[name])[3]
@@ -144,7 +151,11 @@ def rest_pose(name, mode, yaw, facet=0):
         # the PET body collision is a 24-sided convex hull (vertices every 15 deg from local +x): lie it on a face,
         # rolled 7.5 + 15 k deg, or it rolls a few mm onto one after the start (12-06: 20 of 40 lying PETs failed)
         return Rz(yaw) @ Rx(math.pi / 2) @ Rz(math.radians(7.5 + 15 * facet)), h[1] * math.cos(math.radians(7.5))
-    if mode in ('lie', 'flat'):           # local y vertical (flat carton: the 48 x 115 face on the floor)
+    if mode == 'lie':                     # a can rolled about its own axis (v4 had none: every lying can showed the same
+        # plain red side up, real ones show any side). The cooked hulls are not round: only these rolls stay put
+        roll = STABLE_ROLL[name][facet % len(STABLE_ROLL[name])]
+        return Rz(yaw) @ Rx(math.pi / 2) @ Rz(math.radians(roll)), h[1]
+    if mode == 'flat':                    # local y vertical (flat carton: the 48 x 115 face on the floor)
         return Rz(yaw) @ Rx(math.pi / 2), h[1]
     if mode == 'side':                    # local x vertical (the 35 x 115 face on the floor)
         return Rz(yaw) @ Ry(math.pi / 2), h[0]
