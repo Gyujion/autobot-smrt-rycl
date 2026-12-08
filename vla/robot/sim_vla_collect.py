@@ -128,11 +128,29 @@ def stage_text(n):
 def expose(pixels, gain, target, k_prev, period=DT):
     """waffle.sensors Camera.expose(): white balance, then one brightness factor easing toward target / mean luma"""
     base = pixels.astype(np.float32) * (gain / gain[1])
-    mean = float((base[::4, ::4] @ np.array([0.299, 0.587, 0.114], np.float32)).mean())
+    small = base[::4, ::4]
+    luma = small @ np.array([0.299, 0.587, 0.114], np.float32)
+    # meter on the neutral pixels (floor, gripper): a big saturated object (a lying red can fills 30 % of the frame)
+    # otherwise pulls the whole frame up and the floor goes white (sim 162 vs real 124, 2026-12-08). The real D435
+    # leaves such a frame darker and the floor where it was.
+    hi, lo = small.max(2), small.min(2)
+    neutral = (hi - lo) < 0.24 * np.maximum(hi, 1.0)
+    mean = float(luma[neutral].mean() if neutral.mean() > 0.2 else luma.mean())
     want = target / max(mean, 1.0)
     k = want if k_prev is None else k_prev + (1.0 - math.exp(-period / AE_TAU_S)) * (want - k_prev)
     k = min(max(k, AE_K_RANGE[0]), AE_K_RANGE[1])
     return np.clip(base * k, 0, 255).astype(np.uint8), k
+
+
+def bayer_noise(rgb, read, shot, rng):
+    """sensor noise as the real D435 gets it: on the RGGB mosaic (one colour per photosite), then demosaiced, so the
+    colour noise comes in 2-3 px blobs that survive the 4:2:0 JPEG (per-pixel RGB noise is averaged away there:
+    floor colour speckle 0.61 vs real 0.75, Bayer 0.75; 2026-12-08)"""
+    import cv2
+    x = rgb.astype(np.float32); m = np.empty(x.shape[:2], np.float32)
+    m[0::2, 0::2] = x[0::2, 0::2, 0]; m[0::2, 1::2] = x[0::2, 1::2, 1]; m[1::2, 0::2] = x[1::2, 0::2, 1]; m[1::2, 1::2] = x[1::2, 1::2, 2]
+    m = np.clip(m + rng.standard_normal(m.shape, dtype=np.float32) * np.sqrt(read ** 2 + shot * m), 0, 255).astype(np.uint8)
+    return cv2.cvtColor(m, cv2.COLOR_BayerBG2RGB)       # R at (0, 0): OpenCV calls this BG (checked on a pure red mosaic)
 
 
 def xyzw_R(q):
@@ -189,12 +207,19 @@ def main():
                     'lifts the dark speckle to grey; 0.03,0.85 keeps the mean with 1.4 x the contrast, as the real carpet)')
     ap.add_argument('--floor-scale', type=float, default=100.0, help='carpet texture_scale (scene.usda 37.5 = a 1.33 m tile on '
                     'the 50 m plane: the speckle comes out 3-4 x the real carpet\'s near the floor; 100 = a 0.5 m tile)')
+    ap.add_argument('--wb', default='1.02,1,1.015', help='R,G,B factors on the camera prim ros:rgb_gain (white balance). 1.03,1,1.02 '
+                    'takes the floor from a* -1.6 (greenish) to -0.2 (real -0.1)')
+    ap.add_argument('--carton', default='chocoemon=1.4,0.04', help='asset=scale,bias;... for the carton basecolor textures '
+                    '(asset 1.8,0). A bias adds white: saturation drops at the same brightness. chocoemon 1.4,0.04 matches the '
+                    'real red top (chroma 44 vs 58 at 1.8); matchaemon stays 1.8 (picked by eye, 2026-12-09); "" keeps all')
+    ap.add_argument('--bayer', type=int, default=1, help='1: sensor noise on the Bayer mosaic + demosaic (real colour blobs); '
+                    '0: per-pixel RGB noise (look.py)')
     ap.add_argument('--arm-rough', type=float, default=0.9, help='roughness of the black arm / gripper plastics (materials.usda '
                     'rmx_frame, rmx_servo, rmx_printed 0.55: the sheen mirrors the bright HDRI, so the gripper comes out grey; '
                     'the real one is black in the frames); < 0 keeps the asset')
-    ap.add_argument('--defocus', default='0.15,0', help='k,base: blur px per diopter and everywhere (camera prim '
-                    'optics:defocus k 0.4 blurs a 10 cm object by 3 px, the real end frames read the print on the can, 0.3 does '
-                    'not). With DLAA and the 0.5 m carpet tile no base blur is needed: start-frame sharpness 1550 vs real 1410-1790')
+    ap.add_argument('--defocus', default='0.15,0.35', help='k,base: blur px per diopter and everywhere (camera prim '
+                    'optics:defocus k 0.4 blurs a 10 cm object by 3 px, the real end frames read the print on the can). base 0.35 '
+                    'with the Bayer demosaic: floor speckle contrast 8.0 and grain 2 px (real 8.4, 2 px; 0 gave 13 and 1 px)')
     ap.add_argument('--jpeg', default='90,95',
                     help='JPEG qualities applied in turn: 90,95 = the teleop path (armcam MJPEG q90, armdash saves q95, '
                          '2026-12-08); "camera" = the camera prim ros:jpeg_quality (the ROS compressed topic, q60, v1-v2)')
@@ -263,6 +288,16 @@ def main():
         for m in ('rmx_frame', 'rmx_servo', 'rmx_printed', 'light_black'):
             mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default = a.arm_rough
         print('arm roughness', [mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default for m in ('rmx_frame', 'rmx_printed')], flush=True)
+    for item in filter(None, a.carton.split(';')):   # in memory only
+        from pxr import Sdf
+        f, val = item.split('=')
+        if True:
+            lay = Sdf.Layer.FindOrOpen(f'{ASSETS}/{f}/carton.usda')
+            sc, bi = map(float, val.split(','))
+            lay.GetAttributeAtPath('/Carton/Looks/carton/basecolor.inputs:scale').default = Gf.Vec4f(sc, sc, sc, 1)
+            sh = lay.GetPrimAtPath('/Carton/Looks/carton/basecolor')
+            spec = sh.attributes.get('inputs:bias') or Sdf.AttributeSpec(sh, 'inputs:bias', Sdf.ValueTypeNames.Float4)
+            spec.default = Gf.Vec4f(bi, bi, bi, 0)
     # one update = DT of physics: without this physics caps an update at 1/30 s (6 steps) and the frames come 30 ms apart
     settings = carb.settings.get_settings()
     settings.set_int('/persistent/simulation/minFrameRate', 1)
@@ -275,7 +310,7 @@ def main():
         settings.set_int('/rtx/post/motionblur/numSamples', 16)
     roots = ['/World'] + [f'/World/env_{i}' for i in range(1, N)]
     cam = st.GetPrimAtPath(f'/World/Robot/{CAM}')
-    gain = np.array(cam.GetAttribute('ros:rgb_gain').Get(), np.float32)
+    gain = np.array(cam.GetAttribute('ros:rgb_gain').Get(), np.float32) * np.array([float(v) for v in a.wb.split(',')], np.float32)
     ae_target = float(cam.GetAttribute('ros:ae_target').Get())
     jpeg_qs = [int(cam.GetAttribute('ros:jpeg_quality').Get())] if a.jpeg == 'camera' else [int(q) for q in a.jpeg.split(',')]
     w, h = cam.GetAttribute('ros:resolution').Get()
@@ -295,6 +330,7 @@ def main():
         an = rep.AnnotatorRegistry.get_annotator('rgb'); an.attach(rp); anns.append(an)
         dp = rep.AnnotatorRegistry.get_annotator('distance_to_image_plane'); dp.attach(rp); deps.append(dp)
     print('camera look', look, flush=True)
+    look_pre = {k: v for k, v in look.items() if not (a.bayer and k == 'noise')}   # noise added on the mosaic instead
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=N)                  # OpenCV and numpy release the GIL: envs in parallel
 
@@ -306,7 +342,9 @@ def main():
         def exposed(x):
             out, e['ae'] = expose(x, gain, ae_target, e['ae'])
             return out
-        pix = LOOK.look(np.ascontiguousarray(img[..., :3]), np.asarray(deps[e['i']].get_data()), look, e['rng'], exposed)
+        pix = LOOK.look(np.ascontiguousarray(img[..., :3]), np.asarray(deps[e['i']].get_data()), look_pre, e['rng'], exposed)
+        if a.bayer and 'noise' in look:
+            pix = bayer_noise(pix, *look['noise'], e['rng'])
         bgr = cv2.cvtColor(pix, cv2.COLOR_RGB2BGR)
         for k, q in enumerate(jpeg_qs):
             buf = cv2.imencode('.jpg', bgr, [cv2.IMWRITE_JPEG_QUALITY, q])[1]
