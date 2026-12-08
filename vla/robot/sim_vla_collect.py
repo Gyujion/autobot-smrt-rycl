@@ -243,7 +243,10 @@ def main():
         adapter.use_profile('', 'approach')
 
     from isaacsim import SimulationApp
-    app = SimulationApp({'headless': not a.gui, **({'width': 1280, 'height': 720} if a.gui else {'disable_viewport_updates': True})})
+    # RTX ran out of resource descriptors after 9-33 rounds of real episodes (2026-12-08, not with 100 short rounds):
+    # larger pools (NVIDIA forum workaround for this fatal), and long runs still go in --max-eps chunks
+    app = SimulationApp({'headless': not a.gui, **({'width': 1280, 'height': 720} if a.gui else {'disable_viewport_updates': True}),
+                         'extra_args': ['--/rtx/descriptorSets=60000', '--/rtx/reservedDescriptors=500000']})
     import cv2, carb
     import omni.usd, omni.timeline, omni.physx, omni.replicator.core as rep
     import omni.physics.tensors as tensors
@@ -281,7 +284,7 @@ def main():
         k, base = map(float, a.defocus.split(','))
         look['defocus'] = (k, look['defocus'][1], base)
     settings.set_int('/rtx/post/aa/op', a.aa)
-    print('rtx aa', settings.get('/rtx/post/aa/op'), flush=True)
+    print('rtx aa', settings.get('/rtx/post/aa/op'), 'descriptors', settings.get('/rtx/descriptorSets'), settings.get('/rtx/reservedDescriptors'), flush=True)
     floor = st.GetPrimAtPath('/World/Environment/GroundPlane/class_room_floor/Shader')
     for k, v in zip(('albedo_add', 'albedo_brightness'), map(float, a.floor.split(','))):
         floor.GetAttribute(f'inputs:{k}').Set(v)
