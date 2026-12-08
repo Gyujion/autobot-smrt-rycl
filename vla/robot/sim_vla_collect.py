@@ -212,6 +212,11 @@ def main():
     ap.add_argument('--carton', default='chocoemon=1.4,0.04', help='asset=scale,bias;... for the carton basecolor textures '
                     '(asset 1.8,0). A bias adds white: saturation drops at the same brightness. chocoemon 1.4,0.04 matches the '
                     'real red top (chroma 44 vs 58 at 1.8); matchaemon stays 1.8 (picked by eye, 2026-12-09); "" keeps all')
+    ap.add_argument('--can-red', default='0.42,0.01/0.012/0.008', help='scale,biasR/biasG/biasB applied in linear light to the red print of the coke '
+                    'texture only (white print kept), written as a texture copy next to the output. Default: close-up red L 35, chroma 68 '
+                    '(real 37, 61; asset 46, 88; 2026-12-09 picked by eye)')
+    ap.add_argument('--can-label', default='0.3,0.7,0.7', help='metallic_scale,roughness_scale,clearcoat,basecolor_scale,basecolor_bias (one value or R/G/B) of the coke label '
+                    '(asset 0.5,0.5,1: the red print shines like red chrome, chroma 1.5-2.4 x the real can); "" keeps the asset')
     ap.add_argument('--bayer', type=int, default=1, help='1: sensor noise on the Bayer mosaic + demosaic (real colour blobs); '
                     '0: per-pixel RGB noise (look.py)')
     ap.add_argument('--arm-rough', type=float, default=0.9, help='roughness of the black arm / gripper plastics (materials.usda '
@@ -288,6 +293,44 @@ def main():
         for m in ('rmx_frame', 'rmx_servo', 'rmx_printed', 'light_black'):
             mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default = a.arm_rough
         print('arm roughness', [mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default for m in ('rmx_frame', 'rmx_printed')], flush=True)
+    red_tex = None
+    if a.can_red:              # texture copy: the red print darker and duller, the white print as it was
+        import cv2 as _cv
+        rs_, rb_ = a.can_red.split(',')
+        rs_, rb_ = float(rs_), [float(x) for x in rb_.split('/')]
+        red_tex = os.path.join(os.path.dirname(out), 'coke_basecolor_red%s.png' % a.can_red.replace('/', '_').replace(',', '_'))
+        if not os.path.exists(red_tex):
+            t = _cv.imread(f'{ASSETS}/texture/coke/coke_basecolor.png')[..., ::-1].astype(np.float32) / 255
+            lin = np.where(t <= 0.04045, t / 12.92, ((t + 0.055) / 1.055) ** 2.4)
+            hi, lo = t.max(2), t.min(2)
+            w = np.clip(((hi - lo) / np.maximum(hi, 1e-3) - 0.4) / 0.3, 0, 1) * (t[..., 0] >= hi - 1e-6)   # saturated, red-led
+            new = lin * rs_ + np.array(rb_, np.float32)
+            lin = lin * (1 - w[..., None]) + new * w[..., None]
+            srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.clip(lin, 0, None) ** (1 / 2.4) - 0.055)
+            _cv.imwrite(red_tex, (np.clip(srgb, 0, 1) * 255 + 0.5).astype(np.uint8)[..., ::-1])
+    if a.can_label or red_tex:  # in memory only, every coke asset that has the label material
+        from pxr import Sdf
+        vals = (a.can_label or '0.5,0.5,1').split(',')
+        ms, rs, cc, bs = (list(map(float, vals[:4])) + [1.0])[:4]
+        bb = [float(x) for x in vals[4].split('/')] if len(vals) > 4 else [0.0]
+        bb = bb * 3 if len(bb) == 1 else bb                # one bias, or R/G/B
+        for k in range(6):
+            lay = Sdf.Layer.FindOrOpen(f'{ASSETS}/coke/coke_{k}.usda')
+            for name, v in (('metallic', ms), ('roughness', rs)):
+                at = lay.GetAttributeAtPath(f'/coke/Looks/label/{name}.inputs:scale')
+                if at:
+                    at.default = Gf.Vec4f(v, v, v, 1)
+            bc = lay.GetPrimAtPath('/coke/Looks/label/basecolor')
+            if bc and red_tex:
+                bc.attributes['inputs:file'].default = Sdf.AssetPath(red_tex)
+            if bc:
+                spec = bc.attributes.get('inputs:scale') or Sdf.AttributeSpec(bc, 'inputs:scale', Sdf.ValueTypeNames.Float4)
+                spec.default = Gf.Vec4f(bs, bs, bs, 1)
+                spec = bc.attributes.get('inputs:bias') or Sdf.AttributeSpec(bc, 'inputs:bias', Sdf.ValueTypeNames.Float4)
+                spec.default = Gf.Vec4f(bb[0], bb[1], bb[2], 0)
+            at = lay.GetAttributeAtPath('/coke/Looks/label/surface.inputs:clearcoat')
+            if at:
+                at.default = cc
     for item in filter(None, a.carton.split(';')):   # in memory only
         from pxr import Sdf
         f, val = item.split('=')
