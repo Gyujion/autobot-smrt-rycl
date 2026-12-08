@@ -348,7 +348,9 @@ def main():
     if a.exposure > 0:          # = sim/run_virtual.py motion blur, matched to the real D435 (fraction counts updates)
         settings.set_bool('/omni/replicator/captureMotionBlur', True)
         settings.set_bool('/rtx/post/motionblur/enabled', True)
-        settings.set_float('/rtx/post/motionblur/exposureFraction', a.exposure / DT * 5.2)
+        # x2 here (run_virtual uses x5.2 at 0.01 s updates): at 0.1 s updates x5.2 smeared the floor at any motion,
+        # x2 follows the real blur-vs-speed curve (floor gradient anisotropy 0.30 -> 0.46 over 3-60 deg/s, real 0.30 -> 0.53)
+        settings.set_float('/rtx/post/motionblur/exposureFraction', a.exposure / DT * 2.0)
         settings.set_float('/rtx/post/motionblur/maxBlurDiameterFraction', 0.05)
         settings.set_int('/rtx/post/motionblur/numSamples', 16)
     roots = ['/World'] + [f'/World/env_{i}' for i in range(1, N)]
