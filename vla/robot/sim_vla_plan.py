@@ -273,19 +273,20 @@ class Planner:
         return None
 
     UP_TILTS = (0, 10, 20, 30, 40)                            # upright end pitch, tried in this order (deg down)
-    # v3: finger top edge relative to the object top, per the real teleop team's rule (2026-12-07): can and carton with
-    # the finger top level with the object top; PET on its thick body (cap r 11, neck/shoulder r 16-19 mm down to ~55 mm
-    # under the top, body r 27 below 60), so the finger top 65 mm under the top. v2 had 0 for all.
-    UP_ABOVE = {'can': 0.0, 'carton': 0.0, 'bottle': -0.065}
+    # finger top edge relative to the object top, tried in order. v3 (real teleop team rule, 2026-12-07): can and carton
+    # with the finger top level with the object top. v4 (team rule, 2026-12-08): a standing PET by its red cap first
+    # (finger top level with the cap top, the pads on the cap and neck), on its thick body (65 mm under the top) only
+    # where the cap grip finds no path.
+    UP_ABOVE = {'can': (0.0,), 'carton': (0.0,), 'bottle': (0.0, -0.065)}
     UP_DROPS = (0.0, 0.02, 0.04)                              # level first; where no tilt works, any grip lower down
 
-    def grasp_target(self, o, mode, rng, tilt=0.0, drop=0.0):
+    def grasp_target(self, o, mode, rng, tilt=0.0, drop=0.0, above=0.0):
         """(eef position, pitch deg) for the end pose, or None"""
         rad = o.c[:2] - [J1_X, 0]; rad /= np.linalg.norm(rad)
         if mode == 'up':
-            # fingers round the object's top part, the finger top edge UP_ABOVE[cls] above the object top. Level when
+            # fingers round the object's top part, the finger top edge above (UP_ABOVE) the object top. Level when
             # the arm can; tilted down (tilt) where a level hand would put the wrist into the chassis (close cans and cartons)
-            top = o.c[2] + o.h[2] + self.UP_ABOVE[o.cls] - drop
+            top = o.c[2] + o.h[2] + above - drop
             return np.r_[o.c[:2] + rad * rng.uniform(-0.003, 0.003),
                          top - FINGER_TOP * math.cos(math.radians(tilt)) + rng.uniform(-0.002, 0.002)], tilt + rng.uniform(0, 3)
         # lying: down onto the body (gripper ~80 deg down, its underside along the object top), fingers either side.
@@ -330,20 +331,22 @@ class Planner:
         if mode != 'up':
             return self._trajectory(o, mode, rng, **kw)
         why = None
-        for drop in self.UP_DROPS:
-            for tilt in self.UP_TILTS:
-                tr, why = self._trajectory(o, mode, rng, tilt, drop, **kw)
-                if tr is not None:
-                    return tr, None
+        for above in self.UP_ABOVE[o.cls]:
+            for drop in self.UP_DROPS:
+                for tilt in self.UP_TILTS:
+                    tr, why = self._trajectory(o, mode, rng, tilt, drop, above=above, **kw)
+                    if tr is not None:
+                        tr['info']['above'] = above
+                        return tr, None
         return None, why
 
     MAX_SPEED = 1.4                                           # rad/s, peak of any joint (real p95 per frame ~1)
 
-    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=()):
+    def _trajectory(self, o, mode, rng, tilt=0.0, drop=0.0, q0=None, speed=1.0, pause=0.0, others=(), above=0.0):
         """teacher: q0 -> pre (behind and above the end pose) -> [pause, lying only] -> straight slide in -> end.
         q0: true start pose (start_pose), speed: tempo factor (real operators 0.7-1.4), pause: s held at the pre pose
         before going down, others: second objects the arm must keep clear of. Returns (dict, None) or (None, reason)."""
-        p_end, pitch = self.grasp_target(o, mode, rng, tilt, drop)
+        p_end, pitch = self.grasp_target(o, mode, rng, tilt, drop, above)
         rad = p_end[:2] - [J1_X, 0]; rad /= np.linalg.norm(rad)
         q_end = self.ik(p_end, pitch)
         if q_end is None:
@@ -508,9 +511,9 @@ def foot(name, mode):
 
 
 def layout(rng, objs):
-    """robot pose, 3 boxes and 2-5 distractors in one maze (env frame) around the scene objects objs (robot frame,
-    each with .mode; one or two, all in the work zone). The map always holds a can, a bottle and a carton (objs
-    included). Distractors stay out of the arm's work zone. Returns dict or None (no room)."""
+    """robot pose, 3 boxes and the remaining objects in one maze (env frame) around the scene objects objs (robot
+    frame, each with .mode; one to three, all in the work zone). The map holds exactly one can, one bottle and one
+    carton (objs included); the ones not in objs stay out of the arm's work zone. Returns dict or None (no room)."""
     for _ in range(2000):
         p, h = np.array([rng.uniform(0.3, 2.0), rng.uniform(0.3, 1.7)]), rng.uniform(-math.pi, math.pi)
         Rh = Rz(h)[:2, :2]
@@ -526,10 +529,11 @@ def layout(rng, objs):
         c = np.array([rng.uniform(*INNER[0::2]), rng.uniform(*INNER[1::2])])
         if free(c, BOX_R, circles):
             boxes.append([*c.round(4), round(rng.uniform(0, math.pi / 2), 4)]); circles.append((c, BOX_R))
-    names = list(A) + list(DISTRACT)
+    # the arena always holds exactly one can, one bottle and one carton (team rule, 2026-12-08): the classes not in
+    # the work zone go somewhere else in the maze (crushed cans coke_4 / coke_5 count as the can)
     need = [c for c in ('can', 'bottle', 'carton') if c not in {o.cls for o in objs}]
-    picks = [CLASSES[c][int(rng.integers(len(CLASSES[c])))] for c in need]
-    picks += [names[int(rng.integers(len(names)))] for _ in range(int(rng.integers(0, 4)))]
+    pool = {**CLASSES, 'can': CLASSES['can'] + list(DISTRACT)}
+    picks = [pool[c][int(rng.integers(len(pool[c])))] for c in need]
     used = {}
     for o in objs:
         used[o.name] = used.get(o.name, 0) + 1
@@ -555,30 +559,22 @@ def layout(rng, objs):
     return dict(robot=[*p.round(4), round(h, 5)], boxes=boxes, distractors=out, objects=world)
 
 
-SHARE_TWO, SHARE_SAME, LYING = 0.5, 0.2, 0.4                # two-object scenes, same-class share of them, lying share
-THIRD = 0.1                                               # two-object scenes with a third object
-CL3 = ('can', 'bottle', 'carton')
+SHARE_TWO, LYING = 0.5, 0.4                               # two-object scenes, lying share
+THIRD = 0.1                                               # two-object scenes with the third class in view too
 
 
 def schedule(n, rng):
-    """scene kinds for n episodes: half one-object; of the two-object ones 20 % same class, the different-class ones
-    half paired (one layout recorded twice, once per object: 'pair' = 2 episodes) and half unpaired"""
-    n_two = int(round(n * SHARE_TWO)); n_same = int(round(n_two * SHARE_SAME)); n_diff = n_two - n_same
-    n_pair = n_diff // 4
-    kinds = ['one'] * (n - n_two) + ['diff'] * (n_diff - 2 * n_pair) + ['same'] * n_same + ['pair'] * n_pair
+    """scene kinds for n episodes: half one-object; the two-object ones (always two classes: one object per class in
+    the map) half paired (one layout recorded twice, once per object: 'pair' = 2 episodes) and half unpaired"""
+    n_two = int(round(n * SHARE_TWO))
+    n_pair = n_two // 4
+    kinds = ['one'] * (n - n_two) + ['diff'] * (n_two - 2 * n_pair) + ['pair'] * n_pair
     rng.shuffle(kinds)
     return kinds
 
 
-def pick_same(a, b):
-    """same-class scene: the target is the standing one if only one stands, else the one nearer the arm"""
-    if (a.mode == 'up') != (b.mode == 'up'):
-        return 0 if a.mode == 'up' else 1
-    return 0 if np.hypot(a.c[0] - J1_X, a.c[1]) <= np.hypot(b.c[0] - J1_X, b.c[1]) else 1
-
-
 def scene(pl, rng, kind, cls, lying, cls2=None, lying2=None):
-    """one scene: (objects, {object index: teacher traj} for the recorded targets, q0, speed). kind one | diff | same | pair.
+    """one scene: (objects, {object index: teacher traj} for the recorded targets, q0, speed). kind one | diff | pair.
     The targets are fully in view and reachable, every recorded path clear of the other objects."""
     q0, speed = start_pose(rng), float(rng.uniform(0.55, 1.5))   # real lengths 4.5-11 s
     pause = lambda ly: float(rng.uniform(0.0, 1.0)) if ly else 0.0
@@ -592,9 +588,10 @@ def scene(pl, rng, kind, cls, lying, cls2=None, lying2=None):
         except RuntimeError:
             continue
         objs = [a, b]
-        if rng.random() < THIRD:                  # a third object in view, any class, not a target
+        if rng.random() < THIRD:                  # the third class in view too, never a target
+            third = next(x for x in CLASSES if x not in (cls, cls2))
             try:
-                objs.append(pl.sample_target(rng, CL3[int(rng.integers(3))], bool(rng.random() < LYING), tries=600,
+                objs.append(pl.sample_target(rng, third, bool(rng.random() < LYING), tries=600,
                                              avoid=objs, reach=False)[0])
             except RuntimeError:
                 pass
@@ -602,17 +599,24 @@ def scene(pl, rng, kind, cls, lying, cls2=None, lying2=None):
         ta, _ = pl.trajectory(a, ma, rng, q0=q0, speed=speed, pause=pa, others=objs[1:])       # clear of the others
         if ta is None:
             continue
-        if len(objs) == 3 and kind != 'diff':     # b's path again, now clear of the third object too
+        if len(objs) == 3 and kind == 'pair':     # b's path again, now clear of the third object too
             tb, _ = pl.trajectory(b, mb, rng, q0=q0, speed=speed, pause=pb, others=[objs[0]] + objs[2:])
             if tb is None:
                 continue
         if kind == 'pair':
             return objs, {0: ta, 1: tb}, q0, speed
-        if kind == 'same':
-            k = pick_same(a, b)
-            return objs, {k: (ta, tb)[k]}, q0, speed
         return objs, {0: ta}, q0, speed
     raise RuntimeError(f'no {kind} scene for {cls} {cls2}')
+
+
+def plan_part(path, seed, kinds):
+    """one --jobs worker: make_plan on its share of the schedule, kept in path (a rerun reuses a finished part)"""
+    import json
+    if os.path.exists(path):
+        return json.load(open(path))
+    eps = make_plan(0, seed, kinds=kinds)
+    json.dump(eps, open(path + '.tmp', 'w')); os.replace(path + '.tmp', path)
+    return eps
 
 
 def make_plan(n, seed, cls=None, lying=None, ep0=0, kinds=None):
@@ -624,14 +628,23 @@ def make_plan(n, seed, cls=None, lying=None, ep0=0, kinds=None):
     c = 0
     for sc, kind in enumerate(kinds):
         ca = cls or CL[c % 3]; la = lying if lying is not None else bool(rng.random() < LYING)
-        cb = {'pair': CL[(c + 1) % 3], 'same': ca}.get(kind) or [x for x in CL if x != ca][int(rng.integers(2))]
+        cb = CL[(c + 1) % 3] if kind == 'pair' else [x for x in CL if x != ca][int(rng.integers(2))]
         lb = bool(rng.random() < LYING)
         c += 2 if kind == 'pair' else 1
-        while True:
-            objs, trs, q0, speed = scene(pl, rng, kind, ca, la, cb, lb)
+        for attempt in range(6):
+            try:
+                objs, trs, q0, speed = scene(pl, rng, kind, ca, la, cb, lb)
+            except RuntimeError as err:       # hard pose pair: draw the poses again, then fall back to diff
+                print(f'scene {sc}: {err}, retry', flush=True)
+                la, lb = bool(rng.random() < LYING), bool(rng.random() < LYING)
+                if attempt >= 3 and kind == 'pair':
+                    kind, cb = 'diff', [x for x in CL if x != ca][int(rng.integers(2))]
+                continue
             lay = layout(rng, objs)
             if lay:
                 break
+        else:
+            raise RuntimeError(f'scene {sc} ({kind} {ca} {cb}) failed')
         for k, tr in trs.items():
             o = objs[k]; w = lay['objects'][k]
             others = [x for i, x in enumerate(lay['objects']) if i != k]
@@ -701,8 +714,9 @@ def main():
         if a.jobs > 1:                            # chunks with their own seeds, then numbered through
             from multiprocessing import Pool
             kinds = schedule(a.n, np.random.default_rng(a.seed))   # one schedule, dealt out (pairs stay whole)
+            out = os.path.expanduser(a.out)
             with Pool(a.jobs) as p:
-                parts = p.starmap(make_plan, [(0, a.seed * 1000 + k, None, None, 0, kinds[k::a.jobs]) for k in range(a.jobs)])
+                parts = p.starmap(plan_part, [(f'{out}.part{k}', a.seed * 1000 + k, kinds[k::a.jobs]) for k in range(a.jobs)])
             eps, sc0 = [], 0
             for part in parts:
                 for e in part:
