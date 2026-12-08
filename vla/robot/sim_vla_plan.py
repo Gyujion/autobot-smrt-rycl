@@ -174,6 +174,12 @@ HAND = {'gripper_left_link': dense_box((0.01, -0.0004, 0), (0.01, 0.013, 0.038))
         'gripper_right_link': dense_box((0.01, 0.0004, 0), (0.01, 0.013, 0.038)) + dense_box((0.01915, 0.0011, 0), (0.0083, 0.0228, 0.0346)),
         'camera_link': dense_box((-0.008225, -0.0175, 0), (0.02505, 0.09, 0.025)),
         'link5': dense_box((0.04, 0, 0), (0.08, 0.045, 0.04))}
+# finger roots as Isaac collides them (sim/waffle finger_hull_collision, mesh vertices with x < 23 mm in the finger
+# frame, 2 mm grid; finger_root_points.npz): they curl ~10 mm further in toward the other finger than the URDF root
+# boxes, so at low pitch along a lying object the root hit it (user watching the v5 failures, 2026-12-09)
+_FR = np.load(os.path.join(HERE, 'finger_root_points.npz'))
+FINGER_ROOT = {k: list(_FR[k]) for k in _FR.files}
+ROOT_CLEAR = 0.007                                        # failures had 2-6 mm to the mesh vertices, successes 5-15
 # arm bodies (URDF collision mesh bounding boxes) and the robot parts they can hit when the hand goes low and near:
 # the joint4 servo meets the chassis front at joint2 ~1.4 (sim, 2026-12-06), so only these are checked against them
 def bbox(lo, hi, n=5):
@@ -301,12 +307,9 @@ class Planner:
             return 'hand'
         if o.inside(pad, 0.002).any():
             return 'pad'
+        if o.inside(self.arm.points(q, FINGER_ROOT), ROOT_CLEAR).any():
+            return 'finger root'
         arm_body = self.arm.points(q, BODY)
-        # the wrist (link5: servo + camera bracket) over a lying object: at pitches under ~60 deg it sat on the object
-        # and pushed it and the robot 1-21 mm at the end pose (19 of 26 v5 failures, 2026-12-09); it was only checked
-        # against the floor and the chassis
-        if o.inside(arm_body, 0.004).any():
-            return 'wrist'
         body = np.vstack([arm_body, hand])
         if body[:, 2].min() < 0.004:
             return 'floor'
@@ -353,8 +356,8 @@ class Planner:
 
     @staticmethod
     def lie_shifts(o):
-        """grasp points along a lying object's long axis toward the arm (m): at low pitch the wrist then stays off the
-        object (v5: 19 of 26 failures were the wrist sitting on it). Pads stay 5 mm inside the end; a bottle whose cap
+        """grasp points along a lying object's long axis toward the arm (m): at low pitch the finger roots behind the
+        pads then come off the object's near end (v5 failures: the roots hit the object). Pads stay 5 mm inside the end; a bottle whose cap
         points at the arm is not shifted (it would be held by the neck)"""
         lim = o.h[2] - PAD_HALF_X - 0.005
         if o.cls == 'bottle':
@@ -636,6 +639,7 @@ def layout(rng, objs):
 
 SHARE_TWO, LYING = 0.5, 0.4                               # two-object scenes, lying share
 THIRD = 0.1                                               # two-object scenes with the third class in view too
+STOP_SHARE, LYING_TEMPO = 0.17, 0.72                      # short mid-motion stop share; lying targets' speed factor
 
 
 def schedule(n, rng):
@@ -652,13 +656,17 @@ def scene(pl, rng, kind, cls, lying, cls2=None, lying2=None):
     """one scene: (objects, {object index: teacher traj} for the recorded targets, q0, speed). kind one | diff | pair.
     The targets are fully in view and reachable, every recorded path clear of the other objects."""
     q0, speed = start_pose(rng), float(rng.uniform(0.65, 1.8))   # real lengths 4.5-11 s, median 6.1 (trial 2026-12-08)
-    pause = lambda ly: float(rng.uniform(0.0, 1.5)) if ly else 0.0
+    # real teleop (grid + combo, 2026-12-09): a stop >= 0.3 s mid-motion in 19 % of the standing and 14 % of the lying
+    # episodes, at most ~0.4 s (p90), no extra hesitation before lying objects; lying ones are just slower (6.1 s like
+    # the standing ones although their paths are shorter). v5 paused 0-1.5 s before every lying object (86 %, 0.8 s).
+    pause = lambda ly: float(rng.uniform(0.2, 0.5)) if rng.random() < STOP_SHARE else 0.0
+    tempo = lambda ly: speed * (LYING_TEMPO if ly else 1.0)
     for _ in range(40):
-        a, ma, ta = pl.sample_target(rng, cls, lying, q0=q0, speed=speed, pause=pause(lying))
+        a, ma, ta = pl.sample_target(rng, cls, lying, q0=q0, speed=tempo(lying), pause=pause(lying))
         if kind == 'one':
             return [a], {0: ta}, q0, speed
         try:     # unpaired different class: b is never a target, so partly in view and out of reach are fine
-            b, mb, tb = pl.sample_target(rng, cls2, lying2, tries=400, avoid=[a], reach=kind != 'diff', q0=q0, speed=speed,
+            b, mb, tb = pl.sample_target(rng, cls2, lying2, tries=400, avoid=[a], reach=kind != 'diff', q0=q0, speed=tempo(lying2),
                                          pause=pause(lying2))
         except RuntimeError:
             continue
@@ -671,11 +679,11 @@ def scene(pl, rng, kind, cls, lying, cls2=None, lying2=None):
             except RuntimeError:
                 pass
         pa, pb = pause(lying), pause(lying2)
-        ta, _ = pl.trajectory(a, ma, rng, q0=q0, speed=speed, pause=pa, others=objs[1:])       # clear of the others
+        ta, _ = pl.trajectory(a, ma, rng, q0=q0, speed=tempo(lying), pause=pa, others=objs[1:])       # clear of the others
         if ta is None:
             continue
         if len(objs) == 3 and kind == 'pair':     # b's path again, now clear of the third object too
-            tb, _ = pl.trajectory(b, mb, rng, q0=q0, speed=speed, pause=pb, others=[objs[0]] + objs[2:])
+            tb, _ = pl.trajectory(b, mb, rng, q0=q0, speed=tempo(lying2), pause=pb, others=[objs[0]] + objs[2:])
             if tb is None:
                 continue
         if kind == 'pair':
