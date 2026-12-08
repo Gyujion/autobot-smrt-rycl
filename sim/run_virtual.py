@@ -90,6 +90,17 @@ try:
         settings.set_float('/rtx/post/motionblur/exposureFraction', args.exposure / dt * 5.2)
         settings.set_float('/rtx/post/motionblur/maxBlurDiameterFraction', 0.05)  # 32 px at 640, real peak ~15 px
         settings.set_int('/rtx/post/motionblur/numSamples', 16)
+        if not args.headless:  # the camera render products keep the blur; the viewport (people watching) does not
+            from omni.kit.viewport.utility import get_active_viewport
+            from pxr import Sdf, Usd
+            stage = omni.usd.get_context().get_stage()
+            product = stage.GetPrimAtPath(get_active_viewport().render_product_path)
+            if not product.IsValid():
+                print('[run_virtual] no viewport render product yet: the viewport keeps the motion blur', flush=True)
+            else:
+                with Usd.EditContext(stage, stage.GetSessionLayer()):  # a product's USD setting overrides the carb one
+                    product.AddAppliedSchema('OmniRtxPostMotionBlurAPI_1')
+                    product.CreateAttribute('omni:rtx:post:motionblur:enabled', Sdf.ValueTypeNames.Bool).Set(False)
     # Physics writes poses to Fabric, which the renderer and the sensors read, instead of to USD: ~0.7 ms an update
     # less for the awake robot (USD prims keep their authored poses while playing)
     from isaacsim.core.simulation_manager import SimulationManager
