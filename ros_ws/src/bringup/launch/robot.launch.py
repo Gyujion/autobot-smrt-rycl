@@ -3,6 +3,9 @@ mode:=virtual is the same OpenCR path against the virtual board of Isaac (/tmp/v
 and camera itself, and /clock: every node here runs with use_sim_time, like the board's firmware); mode:=mock replaces
 the board with mock_components (no hardware, no IMU).
 
+picam: the Pi front camera (camera_ros, /camera/front/...) starts only with picam:=true (mode:=hardware); off by
+default.
+
 The screen shows scripts/bringup_status.py: one line per part (board and servos, IMU, LiDAR, camera, odometry,
 controllers, arm to stow) and a green BRINGUP READY at the end. The other nodes' start-up info (controller loading,
 the joint limiter settings, the spawner's parameters, the camera's device info) goes to the launch log only; their
@@ -115,7 +118,8 @@ def start(context):
     # Checks each part as it comes up and, with stow:=true, sends the arm to stow (the stack starts by holding the
     # present pose) once the controllers are active
     nodes.append(Node(package='waffle_bringup', executable='bringup_status.py', output='screen',
-                      parameters=[{'mode': mode, 'stow': arg('stow').lower() == 'true', 'stow_joints': stow_joints,
+                      parameters=[{'mode': mode, 'picam': arg('picam').lower() == 'true',
+                                   'stow': arg('stow').lower() == 'true', 'stow_joints': stow_joints,
                                    'stow_positions': stow_positions, 'controllers': controllers}]))
     if sim_time['use_sim_time']:
         # With use_sim_time and no /clock every node here waits without an error: say so once.
@@ -143,28 +147,31 @@ def start(context):
                     # stereo matching)
                     'config_file': str(Path(share('waffle_bringup')) / f"config/{'d435_stereo' if stereo else 'd435'}.yaml"),
                 }.items())]),
-            # Raspberry Pi camera (Camera Module v2, CSI) through libcamera: /camera/front/image_raw, camera_info,
-            # image_raw/compressed. Same size and rate as the D435 and the Isaac pi_camera (sim/build_robot.py).
-            # use_node_time: the sensor timestamp is the boot clock, not the ROS (system) time the TF and the other
-            # sensors use. camera_info from config/pi_camera.yaml (checkerboard calibration, 2026-12-03).
-            Node(package='camera_ros', executable='camera_node', namespace='camera', name='front',
-                 ros_arguments=['--log-level', 'warn'],
-                 # format BGR888: libcamera's name for R, G, B bytes in memory, published as rgb8 like the sim (unset,
-                 # libcamera picks XRGB8888 and the image goes out as bgra8)
-                 # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (65 deg wide, up to 41 fps), scaled to
-                 # 640x480 by the ISP. Left on auto, libcamera picks the 640x480 mode, a centre crop 26.5 deg wide.
-                 # orientation 180: the bracket hangs upside down under the plate since 2026-12-04 (model/waffle.urdf);
-                 # the sensor reads out flipped (hflip + vflip), so the image comes out upright at no CPU cost
-                 parameters=[{'camera': 0, 'format': 'BGR888', 'sensor_mode': '1640:1232', 'width': 640, 'height': 480,
-                              'orientation': 180,
-                              'frame_id': 'pi_camera_optical_frame',
-                              'camera_info_url': 'file://' + str(Path(share('waffle_bringup')) / 'config/pi_camera.yaml'),
-                              'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
-                              'jpeg_quality': 80, 'use_node_time': True,
-                              # images best effort, keep last 1 (a late frame is worth nothing; camera_info stays reliable)
-                              **{f'qos_overrides./camera/front/{t}.publisher.{k}': v for t in ('image_raw', 'image_raw/compressed')
-                                 for k, v in (('reliability', 'best_effort'), ('history', 'keep_last'), ('depth', 1))}}]),
         ]
+        if arg('picam').lower() == 'true':
+            nodes += [
+                # Raspberry Pi camera (Camera Module v2, CSI) through libcamera: /camera/front/image_raw, camera_info,
+                # image_raw/compressed. Same size and rate as the D435 and the Isaac pi_camera (sim/build_robot.py).
+                # use_node_time: the sensor timestamp is the boot clock, not the ROS (system) time the TF and the other
+                # sensors use. camera_info from config/pi_camera.yaml (checkerboard calibration, 2026-12-03).
+                Node(package='camera_ros', executable='camera_node', namespace='camera', name='front',
+                     ros_arguments=['--log-level', 'warn'],
+                     # format BGR888: libcamera's name for R, G, B bytes in memory, published as rgb8 like the sim (unset,
+                     # libcamera picks XRGB8888 and the image goes out as bgra8)
+                     # sensor_mode 1640:1232: the IMX219's full sensor read 2x2 binned (65 deg wide, up to 41 fps), scaled to
+                     # 640x480 by the ISP. Left on auto, libcamera picks the 640x480 mode, a centre crop 26.5 deg wide.
+                     # orientation 180: the bracket hangs upside down under the plate since 2026-12-04 (model/waffle.urdf);
+                     # the sensor reads out flipped (hflip + vflip), so the image comes out upright at no CPU cost
+                     parameters=[{'camera': 0, 'format': 'BGR888', 'sensor_mode': '1640:1232', 'width': 640, 'height': 480,
+                                  'orientation': 180,
+                                  'frame_id': 'pi_camera_optical_frame',
+                                  'camera_info_url': 'file://' + str(Path(share('waffle_bringup')) / 'config/pi_camera.yaml'),
+                                  'FrameDurationLimits': [66666, 66666],  # us per frame: 15 fps
+                                  'jpeg_quality': 80, 'use_node_time': True,
+                                  # images best effort, keep last 1 (a late frame is worth nothing; camera_info stays reliable)
+                                  **{f'qos_overrides./camera/front/{t}.publisher.{k}': v for t in ('image_raw', 'image_raw/compressed')
+                                     for k, v in (('reliability', 'best_effort'), ('history', 'keep_last'), ('depth', 1))}}]),
+            ]
     return nodes
 
 
@@ -175,6 +182,7 @@ def generate_launch_description():
                               description='empty: /dev/ttyACM0, or /tmp/vopencr for mode:=virtual'),
         DeclareLaunchArgument('lidar_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('stereo', default_value='false', description='D435 infra pair on, emitter off'),
+        DeclareLaunchArgument('picam', default_value='false', description='mode:=hardware: start the Pi front camera'),
         DeclareLaunchArgument('stow', default_value='true', description='move the arm to stow once the controllers are up'),
         DeclareLaunchArgument('wheel_radius_multiplier', default_value='',
                               description='empty: 0.95 for mode:=hardware (lab floor), 1.0 otherwise'),
