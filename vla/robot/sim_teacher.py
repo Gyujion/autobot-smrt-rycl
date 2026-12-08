@@ -17,7 +17,6 @@ IK grasp·lift 관절값을 계산해 자세 파일에 쓰고, demo_pick.py --si
 import argparse, itertools, json, os, subprocess, sys, time, xml.etree.ElementTree as ET
 import numpy as np
 import yaml
-from scipy.optimize import least_squares
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
@@ -109,6 +108,7 @@ class Arm:
             M = self.fk(q)
             return np.r_[M[:3, 3] - p, np.radians(self.pitch_of(M) - pitch) * 0.1]
         lo, hi = zip(*(LIM[j] for j in ARM))
+        from scipy.optimize import least_squares   # IK only; FK / collision users need no scipy
         q = least_squares(f, np.clip(seed, lo, hi), bounds=(lo, hi)).x
         M = self.fk(q)
         if np.linalg.norm(M[:3, 3] - p) > 0.002 or abs(self.pitch_of(M) - pitch) > 1.0:

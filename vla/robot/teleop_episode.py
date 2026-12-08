@@ -7,10 +7,13 @@
 이 스크립트가 /leader/joint_states 를 회차 중에만 넘긴다. 문을 닫으면 teleop.py 는 0.5 s 뒤 연결을 끊고(leader lost),
 그동안 이 스크립트가 팔을 ready 로 옮기고 그리퍼를 연다.
 
+teleop.py 는 변화량 추종이라 리더와 팔 모양이 같을 필요가 없다. 그래도 리더도 ready 모양으로 보내(/leader/goto,
+leader_real.py 가 torque 를 켜고 옮김) 사람이 같은 감각으로 시작하게 한다.
+
 한 회차:
-  Enter  → 문 닫힘, 팔 ready·그리퍼 열기 (팔을 먼저 리더로 종이팩 위쪽 빈 곳에 두면 안전)
-         → 종이팩을 표시한 자리에 놓음 → Enter → 문 열림, 녹화 시작
-         → 리더를 ready 모양에 맞추면 teleop 연결(engaged) = 에피소드 시작(/autobot/episode)
+  Enter  → 문 닫힘, 팔 ready·그리퍼 열기, 리더도 ready 모양으로 (팔을 먼저 리더로 종이팩 위쪽 빈 곳에 두면 안전)
+         → 종이팩을 표시한 자리에 놓고 리더를 손으로 잡음 → Enter → 리더 torque off, 문 열림, 녹화 시작
+         → 문이 열리면 teleop 이 바로 연결(engaged) = 에피소드 시작(/autobot/episode)
          → 잡고 들어 1~2 s 유지 → s(성공) 또는 f(실패) + Enter = 녹화 끝
          → 리더로 종이팩을 내려놓음 → 다음 회차 Enter. q + Enter = 끝
 10 s 넘거나 끝에 그리퍼 전류가 0.1 A 미만(vla_node 가 빈손으로 판정)이면 s 를 눌러도 fail 로 기록해 학습에서 빠진다.
@@ -31,7 +34,7 @@ from rclpy.qos import QoSProfile, DurabilityPolicy
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
+from std_msgs.msg import Empty, String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,6 +67,8 @@ class Gate(Node):
         self.arm = ActionClient(self, FollowJointTrajectory, '/arm_controller/follow_joint_trajectory')
         self.grip = ActionClient(self, FollowJointTrajectory, '/gripper_controller/follow_joint_trajectory')
         self.meta = None
+        self.leader_goto = self.create_publisher(JointState, '/leader/goto', 10)
+        self.leader_free = self.create_publisher(Empty, '/leader/free', 10)
 
     def on_js(self, m):
         self.joints.update(zip(m.name, m.position))
@@ -129,9 +134,10 @@ def main():
             print('/joint_states 없음'); continue
         if not path_safe(q, READY):
             print('지금 자세에서 ready 로 곧게 가면 차체·카메라에 닿음: 리더로 팔을 위쪽으로 옮긴 뒤 다시'); node.open = True; continue
+        node.leader_goto.publish(JointState(name=mapping.LEADER, position=mapping.leader_pose(READY).tolist()))
         if not (node.move(node.arm, ARM, READY, 3.0) and node.move(node.grip, [GRIP], [GRIP_OPEN], 1.0)):
             print('ready·그리퍼 이동 실패'); continue
-        if input('종이팩을 표시한 자리에 놓고 [Enter] (r = 다시) ').strip() == 'r':
+        if input('종이팩을 표시한 자리에 놓고 리더를 손으로 잡은 채 [Enter] (r = 다시) ').strip() == 'r':
             continue
 
         n = sum(1 for _ in open(meta_path)) if os.path.exists(meta_path) else 0
@@ -157,8 +163,9 @@ def main():
             os.killpg(bag.pid, signal.SIGINT); bag.wait(timeout=30); shutil.rmtree(bag_dir, ignore_errors=True)
             die(f'{color} 없음: Pi 카메라 topic 이름 확인(옛 bringup 이면 --camera /camera)')
         node.meta, node.engaged_t = meta, None
+        node.leader_free.publish(Empty())
         node.open = True
-        print('녹화 중: 리더를 ready 모양에 맞추면 연결됨')
+        print('녹화 중: 리더 torque off, 바로 연결됨')
         ans = ''
         try:
             while ans not in ('s', 'f'):

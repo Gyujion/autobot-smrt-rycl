@@ -126,6 +126,26 @@ D435_RGB_GAIN = (1.66, 1.71, 1.58)
 # to this whole-frame mean luma: the real D435 frames sit at 110-123 (median 118) on carpet, a white board filling the
 # view, driving and teleop bags alike (2026-11-30 .. 12-05). Without it the fixed gain clipped a white board to 255.
 D435_AE_TARGET = 118.0
+# D435 colour look (waffle.sensors look.py, after the render): matched on the team teleop frames at START_POSE
+# (logicat-teleop teleop_example ep_00000/1 frame 0, 640x480 q95) against the sim at START_POSE (2026-12-06).
+# optics:defocus: the fixed-focus colour lens blurs what is a few cm from it. The finger's top edge (~10 cm), averaged
+# over 30 columns, rises over 6 px (10-90 %) in the real frame and 2 px in the render; k 0.40 px per dioptre beyond
+# the 0.4 m focus gives 6 px (sigma 3.1 px there, 6 px cap on the gripper body at ~4.5 cm, 0 on the floor). No base
+# blur: the far carpet is crisper in the real frames (finer texture, colour noise), not softer.
+# optics:shading_rg / _bg: the real lens shading, R/G and B/G of carpet pixels by radius, the same in all eight
+# 2026-12-02 teleop_twin bags of this robot (40-200 frames each, the q60 topic a policy gets): R/G 0.90 at the centre
+# to 1.02 at the corners (teal centre, reddish rim), B/G 0.97 to 1.02; the team robot similar (R/G 0.92 to 1.03). The
+# render is flat (R/G 0.99-1.01, B/G 0.96-0.98). The R and B gains below take the rendered START_POSE frame (after the
+# white balance and exposure) onto this robot's R/G and B/G at radius 0.1 .. 0.9, within 0.003 (3 fixed-point steps).
+# noise:rgb: the real finger plastic reads 3.2 counts of fine grain at luma 40 (q95), the sim 2.9 before this (render
+# sampling) and 1.7 after q60; sigma(I) = sqrt(2.5^2 + 0.05 I): 2.9 at 40, 3.6 at 130 before the JPEG.
+# ros:tone: left at (1, 1): on carpet alone the real and the sim already agree (RGB 132/131/131 vs 134/136/132,
+# saturation 11.5 vs 7.3); the stronger contrast and colour of whole sim frames came from their content (red cans,
+# boxes, the near gripper), not the camera. The real carpet's finer texture (high-pass 11.4 vs 4.1) is the floor
+# asset's texture, not the camera, and is not faked here.
+D435_LOOK = {'optics:defocus': ('Float3', (0.40, 0.4, 0.0)), 'noise:rgb': ('Float2', (2.5, 0.05)), 'ros:tone': ('Float2', (1.0, 1.0)),
+             'optics:shading_rg': ('FloatArray', [0.913, 0.953, 1.002, 1.044, 1.043]),
+             'optics:shading_bg': ('FloatArray', [0.997, 1.013, 1.019, 1.022, 1.062])}
 # ros:jpeg_quality: the robot's compressed colour (config/d435.yaml 60, robot.launch.py Pi camera 80), so a policy sees the
 # same JPEG artefacts in the sim.
 # frame: (prim name under the frame (what the viewport's camera list shows), (fx, fy, cx, cy) in px at 640x480,
@@ -142,7 +162,7 @@ CAMERAS = {'camera_color_optical_frame': ('d435', (606.29, 605.92, 323.38, 240.7
                                           [('/camera/wrist/color/image_raw', 'rgb8', None),
                                            ('/camera/wrist/aligned_depth_to_color/image_raw', '16UC1', None)],
                                           {**DEPTH_NOISE, 'ros:jpeg_quality': ('Int', 60), 'ros:rgb_gain': ('Float3', D435_RGB_GAIN),
-                                           'ros:ae_target': ('Float', D435_AE_TARGET)}),
+                                           'ros:ae_target': ('Float', D435_AE_TARGET), **D435_LOOK}),
            'pi_camera_optical_frame': ('pi_camera', (497.38, 497.06, 316.68, 232.57),
                                        [('/camera/front/image_raw', 'rgb8', None)], {'ros:jpeg_quality': ('Int', 80)})}
 # The real D435 runs 640x480 at 15 fps (team choice, 2026-12-02; robot.launch.py realsense profiles); the Pi camera
@@ -167,9 +187,12 @@ IMU_NOISE = {'noise:gyro_std_dps': ('Float', 0.015 * 51 ** 0.5), 'noise:accel_st
 # Black parts: 0.02 rendered the gripper at sRGB ~32 in the wrist D435 against the real's dark grey ~53 (same pose,
 # carpet at the same brightness, capture_delay 2026-12-03 vs sim 2026-12-06). It also mattered to the auto exposure
 # (waffle.sensors): the gripper fills ~20 % of that view, so too dark a gripper brightened everything else ~4 %.
-LOOKS = {'light_black': ((0.06, 0.06, 0.066), 0.0, 0.55), 'rmx_servo': ((0.06, 0.06, 0.066), 0.0, 0.55),
-         'rmx_frame': ((0.06, 0.06, 0.066), 0.0, 0.55), 'rmx_printed': ((0.06, 0.06, 0.066), 0.0, 0.55),
-         'rmx_pad': ((0.045, 0.045, 0.045), 0.0, 0.9), 'rubber_black': ((0.045, 0.045, 0.045), 0.0, 0.9),
+# 0.06 then came out at ~63 once the auto exposure and the colour look ran (2026-12-06, START_POSE, carpet ~135),
+# brighter than the real for its carpet: this robot's 2026-12-02 teleop_twin bags 55-65 (median 60) on carpet ~145,
+# capture_delay 53, the team robot 40 on 134. 0.036 (x0.6 linear, ~x0.79 in sRGB) aims at ~50.
+LOOKS = {'light_black': ((0.036, 0.036, 0.04), 0.0, 0.55), 'rmx_servo': ((0.036, 0.036, 0.04), 0.0, 0.55),
+         'rmx_frame': ((0.036, 0.036, 0.04), 0.0, 0.55), 'rmx_printed': ((0.036, 0.036, 0.04), 0.0, 0.55),
+         'rmx_pad': ((0.027, 0.027, 0.027), 0.0, 0.9), 'rubber_black': ((0.027, 0.027, 0.027), 0.0, 0.9),
          # steel and rmx_screw share one colour, so the asset transformer keeps one material for both (whichever it meets first)
          'steel': ((0.85, 0.85, 0.86), 1.0, 0.15), 'rmx_screw': ((0.85, 0.85, 0.86), 1.0, 0.15),
          'aluminum': ((0.72, 0.73, 0.75), 1.0, 0.45), 'mount_white': ((0.75, 0.75, 0.71), 0.0, 0.5)}

@@ -18,7 +18,7 @@ teleop/
 | `scripts/teleop.py` | `/leader/joint_states` → RMX52 `arm_controller`·`gripper_controller` 명령. 연결(engage) 판단, 속도 제한 |
 | `scripts/mapping.py` | SO-101 관절각 → RMX52 관절각 변환, 관절 한계·충돌 금지 영역(`KEEP_OUT`, `FLOOR_Z`) |
 | `scripts/kin.py` | 두 팔의 FK (mapping, 시뮬 리더 IK가 쓴다) |
-| `scripts/leader_real.py` | 실물 SO-101 리더 encoder → `/leader/joint_states` |
+| `scripts/leader_real.py` | 실물 SO-101 리더 encoder → `/leader/joint_states`. `/leader/goto`·`/leader/free`로 자세 이동·torque off |
 | `scripts/gta_joy.py` | 게임패드로 주행: `/joy` → `/cmd_vel` |
 | `sim/run_sim.py` | Isaac 시뮬 리더: 바닥 + waffle + SO-101 리더. gizmo로 리더를 움직이면 `/leader/joint_states` |
 | `sim/build_leader.py` | `model/so101.urdf` → `sim/so101/` USD 빌드 |
@@ -72,7 +72,7 @@ teleop/teleop.sh [wheel|arm|all] [virtual] [teleop.py 인자]
 | `arm` | `leader_real.py`(실물 SO-101 리더) + `teleop.py` (팔) |
 | `all` | 위 둘 다 |
 | `virtual` | 가상 봇용. `gta_joy.py`가 sim 시간(`use_sim_time`)을 쓴다. 없으면 실물용(PC 시계). 팔 리더는 어느 쪽이든 실물 SO-101 |
-| 그 밖의 인자 | `teleop.py`로 넘긴다(`--max-vel 0.3`, `--tol 0.05` 등) |
+| 그 밖의 인자 | `teleop.py`로 넘긴다(`--max-vel 0.3` 등) |
 
 ```bash
 teleop/teleop.sh                    # 실물 주행
@@ -117,7 +117,7 @@ $ISAAC_SIM_PYTHON teleop/sim/build_leader.py
 
 - viewport에서 주황 구(`/World/LeaderTarget`)를 클릭하고 `W`(이동)·`E`(회전) gizmo를 끈다. 구 = SO-101 jaw 끝, 빨간 원뿔(+Z) = jaw 방향.
 - 창 "SO-101 leader": gripper 슬라이더(0 닫힘, 1 열림), "Reset: align leader to the arm" 버튼. 팔이 안 따라오면 먼저 Reset.
-- bringup이 뜨면 처음 한 번 자동 Reset되어 `engaged`가 찍힌다. 그 뒤 target을 움직인다.
+- bringup이 뜨면 처음 한 번 자동 Reset되고 `engaged`가 찍힌다. 그 뒤 target을 움직인다. 변화량 추종이라 Reset 점프는 연결을 끊었다가 그 자리에서 다시 잇는다.
 
 headless 점검 (다른 sim과 같이 돌릴 때는 port·domain을 바꾼다). `--sweep 55`는 55초 대기 뒤 target을 정해진 자세들로 자동 이동시킨다:
 
@@ -163,17 +163,20 @@ teleop/teleop.sh arm
 
 - 리더를 손으로 움직이며 `ros2 topic echo /leader/joint_states` 부호를 시뮬 리더와 비교한다. 반대인 서보는 `scripts/leader_real.py`의 `SIGN`을 −1로 바꾼다.
 - 리더 그리퍼를 끝까지 닫고 연 값을 `scripts/mapping.py`의 `LEADER_GRIPPER_RANGE`에 넣는다.
-- 두 팔을 같은 모양으로 놓고 남는 관절별 차이를 `scripts/mapping.py`의 `TRIM`에 넣는다.
 - 처음에는 `teleop/teleop.sh arm --max-vel 0.3`으로 시작한다.
 
-## 연결(engage) 규칙
+## 연결(engage) 규칙: 변화량 추종
 
-1. `teleop.py`는 처음에 명령을 보내지 않고 관절별 차이만 0.5초마다 찍는다.
-2. 네 관절 차이가 모두 `--tol`(기본 0.1 rad) 안이면 연결한다. 리더를 로봇 팔 자세에 맞추면 된다.
-3. 연결 뒤 `--max-vel`(기본 1.0 rad/s)로 제한해 따라간다.
-4. 리더 메시지가 0.5초 끊기거나 0.3 rad 넘게 점프하면 연결을 끊고 팔은 그 자리에 선다. 다시 리더를 팔 자세에 맞추면 이어진다(시뮬은 Reset).
+1. `teleop.py`는 첫 리더 메시지에서 바로 연결한다. 그 순간의 리더 값과 팔 값을 기준으로 저장한다.
+2. 팔 목표 = 팔 기준값 + (리더 현재값 − 리더 기준값). 관절 방향(`SIGN`)만 맞추고, 두 팔 모양이 달라도 연결 순간 팔이 튀지 않는다. 그래서 `TRIM`이나 정렬 단계가 필요 없다.
+3. 연결 뒤 `--max-vel`(기본 1.0 rad/s)로 제한해 따라간다. 목표는 RMX52 관절 한계로 자른다.
+4. 리더 메시지가 0.5초 끊기거나 0.3 rad 넘게 점프하면 연결을 끊고 팔은 그 자리에 선다. 다음 리더 메시지에서 그때의 두 팔 값을 새 기준으로 다시 연결한다.
 
-팔을 리더 쪽으로 보간 이동시키지 않는다. 직선 관절 경로가 D435 mount를 칠 수 있어서다.
+리더 쪽 차이(예: 리더를 ready로 보낼 때 SO-101 손목 한계에 걸려 잘린 값)는 그대로 남는다. 팔은 리더의 변화만 따른다.
+
+## 리더를 자세로 보내기 (`/leader/goto`)
+
+`leader_real.py`는 `/leader/goto`(JointState, 리더 관절 이름, rad)를 받으면 그 서보의 torque를 켜고 천천히(약 0.6 rad/s) 옮긴다. `/leader/free`(std_msgs/Empty)를 받으면 torque를 모두 끈다. free 전에는 리더를 손으로 잡는다. 안 잡으면 중력으로 떨어지고 팔이 그 변화를 따라간다. 녹화 도구 `vla/robot/teleop_episode.py`는 회차마다 Enter 한 번으로 팔과 리더를 SRDF `ready`로 보낸다(리더 값은 `mapping.leader_pose`, SO-101 한계 안으로 자른 값).
 
 매핑 self-check:
 

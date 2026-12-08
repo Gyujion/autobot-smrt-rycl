@@ -87,6 +87,12 @@ def arm_to_leader(arm):
     return SIGN * (np.asarray(arm) - OFFSET - TRIM)
 
 
+def leader_pose(arm, margin=0.05):
+    """Leader 4 joints to send the real leader to so it looks like the arm at `arm`, kept `margin` rad inside the SO-101
+    limits (the SRDF ready wrist, 1.985, maps past the leader's wrist_flex limit). Delta following needs no exact match."""
+    return np.clip(arm_to_leader(arm), _so.lower[:4] + margin, _so.upper[:4] - margin)
+
+
 def is_safe(arm):
     """True if no arm frame from joint2 on, nor the tool tip, is in KEEP_OUT or below FLOOR_Z."""
     T, frames = _rx_body.fk(arm, all_frames=True)
@@ -113,5 +119,6 @@ if __name__ == '__main__':
         assert np.allclose(arm_to_leader(qr), ql)
     assert is_safe(STOW), 'stow must pass the keep-out check'
     assert not is_safe([0.0, 1.2, 0.6, 0.6]), 'reaching down into the camera mount must fail'
+    assert np.all(np.abs(leader_pose([0.0, -0.446, -1.072, 1.985]) - arm_to_leader([0.0, -0.446, -1.072, 1.985]))[:3] < 1e-9)
     print('stow as leader angles (rad):', arm_to_leader(STOW), '| SO-101 limits', _so.lower[:4], _so.upper[:4])
     print('ok')

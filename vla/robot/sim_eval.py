@@ -3,7 +3,10 @@
 (학습에 없던 위치) 배치마다 Isaac → bringup → sim_eval_episode.py 1회 → 종료. 결과는 <out>/runs.jsonl, 요약은 끝에 출력.
 
 ROS 2 Lyrical + 레포의 ros_ws/install source, ROS_DOMAIN_ID 실물과 다르게. move_group은 쓰지 않음(정책이 직접 궤적).
+--fsm: feat/integration 배포 경로 그대로 평가. 배치는 sim_collect --style smooth와 같은 FSM 정지 자리(sample_fsm),
+      정책은 vla_node.py(15 Hz, 100 step, "pick up the carton")가 돌리고 sim_eval_pick.py가 Pick 목표를 보냄.
 예)  python3 sim_eval.py --ckpt ~/autobot_data/train/paper_sim_v1/checkpoints/last/pretrained_model --poses 30
+     python3 sim_eval.py --fsm --ckpt ~/autobot_data/train/carton_integ_v1/checkpoints/last/pretrained_model --poses 30
 """
 import argparse, collections, json, os, subprocess, sys, time
 import numpy as np
@@ -29,6 +32,14 @@ def run_one(k, c, R, info, a, logdir):
                                       stdout=open(L['bringup'], 'w'), stderr=subprocess.STDOUT, start_new_session=True))
         if C.wait_log(L['bringup'], ['BRINGUP READY', 'FAIL'], 180, procs[-1]) != 'BRINGUP READY':
             return 'bringup'
+        if a.fsm:
+            procs.append(subprocess.Popen(['ros2', 'run', 'recycling_manipulation', 'vla_node.py', '--python', VENV_PY,
+                                           '--policy', a.ckpt], stdout=open(L['policy'] + '.node', 'w'),
+                                          stderr=subprocess.STDOUT, start_new_session=True))
+            rc = subprocess.run([sys.executable, os.path.join(T.HERE, 'sim_eval_pick.py'), '--out', a.out,
+                                 '--info', json.dumps(dict(info, k=k))],
+                                stdout=open(L['policy'], 'w'), stderr=subprocess.STDOUT).returncode
+            return 'ok' if rc == 0 else f'pick rc={rc}'
         task = f"pick up the {info['pose']} paper pack"
         rc = subprocess.run([VENV_PY, os.path.join(T.HERE, 'sim_eval_episode.py'), '--ckpt', a.ckpt, '--task', task,
                              '--out', a.out, '--seed', str(a.seed + k), '--info', json.dumps(dict(info, k=k))],
@@ -56,6 +67,7 @@ def main():
     ap.add_argument('--seed', type=int, default=777, help='수집 seed와 다르게(학습에 없던 위치)')
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/sim_eval/run'))
     ap.add_argument('--urdf', default=os.path.join(C.SIM, 'model/waffle.urdf'))
+    ap.add_argument('--fsm', action='store_true', help='vla_node + FSM 정지 자리 배치(feat/integration 배포 경로)')
     a = ap.parse_args()
     if subprocess.run(['pgrep', '-f', 'sim/run_virtual.py'], capture_output=True).stdout.strip():
         sys.exit('이미 run_virtual 실행 중: 끄고 다시')
@@ -64,7 +76,7 @@ def main():
     rng = np.random.default_rng(a.seed); arm = T.Arm(open(a.urdf).read()); axis_x = arm.fk([0, 0, 0, 0], 'link2')[0, 3]
     for k, (face, phi_bin) in enumerate(C.schedule(a.poses)):
         try:
-            c, R, info = C.sample(rng, arm, face, axis_x, phi_bin)
+            c, R, info = C.sample_fsm(rng, arm) if a.fsm else C.sample(rng, arm, face, axis_x, phi_bin)
         except RuntimeError as e:
             print(f'[{k}] 건너뜀: {e}', flush=True); continue
         t0 = time.time(); res = run_one(k, c, R, info, a, logdir)
