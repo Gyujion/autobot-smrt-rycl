@@ -19,11 +19,12 @@ They also scrub through turns: wheel odom turned 12 % more than the LiDAR scan m
 multiplier is 1.12 x 0.95 = 1.06. mode:=hardware defaults to these; the sim wheels neither sink nor scrub, so the
 other modes default to 1.0. Another floor needs its own values.
 
-arm_sag_rad_per_nm: joint2 and joint3 bend under gravity behind their encoders, so the real arm sits below the pose
+sag_fit: joint2 and joint3 bend under gravity behind their encoders, so the real arm sits below the pose
 the servos report. A tape from the floor to the fingertip at 12 poses (2026-12-04) put it 10-31 mm low, and a sag of
 3.14 and 2.94 deg per N m of gravity torque (joint2, joint3) left 1.4 mm rms. waffle_hardware reports the real pose and
-aims the servos above the commanded one by that much. mode:=hardware and mode:=virtual default to these (the Isaac
-virtual OpenCR bends its arm the same way by default, run_virtual.py --arm-sag); mock has no sag and defaults to 0."""
+aims the servos above the commanded one by that much when sag_fit:=true. The default sag_fit:=false leaves it off:
+the joint values are the encoder angles, as in the VLA teleop data (leader-follower arm without compensation). The
+Isaac virtual OpenCR bends its arm the same way (run_virtual.py --sag, default true). mock never sags."""
 import tempfile
 from pathlib import Path
 from xml.dom import minidom
@@ -80,7 +81,7 @@ def start(context):
     model = xacro.process_file(str(Path(share('waffle_description')) / 'urdf/waffle.urdf.xacro'), mappings={
         'mock': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port') or {'virtual': '/tmp/vopencr'}.get(mode, '/dev/ttyACM0'),
-        'arm_sag': arg('arm_sag_rad_per_nm') or ('0.0548 0.0513' if mode in ('hardware', 'virtual') else '0 0'),
+        'arm_sag': '0.0548 0.0513' if arg('sag_fit') == 'true' and mode != 'mock' else '0 0',
     })
     if mode == 'hardware':
         drop_driver_frames(model)
@@ -188,8 +189,8 @@ def generate_launch_description():
                               description='empty: 0.95 for mode:=hardware (lab floor), 1.0 otherwise'),
         DeclareLaunchArgument('wheel_separation_multiplier', default_value='',
                               description='empty: 1.06 for mode:=hardware (lab floor), 1.0 otherwise'),
-        DeclareLaunchArgument('arm_sag_rad_per_nm', default_value='',
-                              description="empty: '0.0548 0.0513' (joint2 joint3) for hardware and virtual, '0 0' for mock"),
+        DeclareLaunchArgument('sag_fit', default_value='false', choices=['true', 'false'],
+                              description='arm sag compensation (joint2 0.0548, joint3 0.0513 rad per N m)'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description="mode:=virtual only: Isaac's /clock; false for the board without Isaac"),
         OpaqueFunction(function=start),
