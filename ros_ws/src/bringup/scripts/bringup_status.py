@@ -30,6 +30,7 @@ class Status:
         self.node = rclpy.create_node('bringup_status')
         p = self.node.declare_parameter
         self.mode = p('mode', 'hardware').value
+        self.picam = p('picam', False).value
         self.stow = p('stow', True).value
         self.stow_joints = p('stow_joints', ['joint1']).value
         self.stow_positions = p('stow_positions', [0.0]).value
@@ -75,7 +76,7 @@ class Status:
             checks += [('IMU', Imu, '/imu', True), ('LiDAR', LaserScan, '/scan', True),
                        ('camera color', CameraInfo, '/camera/wrist/color/camera_info', True),
                        ('camera depth', CameraInfo, '/camera/wrist/aligned_depth_to_color/camera_info', True)]
-            if self.mode == 'hardware':  # Isaac has no Pi camera sensor (only its model)
+            if self.mode == 'hardware' and self.picam:  # Isaac has no Pi camera sensor (only its model)
                 checks.append(('Pi camera', CameraInfo, '/camera/front/camera_info', True))
         checks.append(('odometry', Odometry, '/odom', False))
         result = self.rates([(msg_type, topic, qos) for _, msg_type, topic, qos in checks])
