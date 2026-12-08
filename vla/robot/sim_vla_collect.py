@@ -9,7 +9,8 @@ late (the follower's lag). Saved in the encoder frame (true = enc + sag(enc), th
 with the sim's true angles alongside (state_true, action_true).
 image = render (DLAA) -> depth-of-field blur -> D435 white balance + auto exposure (waffle.sensors expose()) -> tone ->
 sensor noise (waffle.sensors look.py, the prim's optics:defocus / ros:tone / noise:rgb) -> JPEG q90 -> q95 (teleop path).
-The carpet and arm-plastic tweaks (--floor, --floor-scale, --arm-rough) match the real frames (2026-12-08 smoke).
+The camera look and the materials (floor, arm plastics, carton, coke label) live in sim/ (matched on the team teleop
+frames 2026-12-09); this script only adds DLAA (--aa) and its own motion blur scale for 0.1 s updates.
 
   python3 sim_vla_plan.py --n 1500 --seed 4 --jobs 16 --out ~/autobot_data/sim_vla_v4/plan.json
   ~/IsaacSim_venv/bin/python sim_vla_collect.py --plan ~/autobot_data/sim_vla_v4/plan.json --out ~/autobot_data/sim_vla_v4/1_raw
@@ -126,31 +127,13 @@ def stage_text(n):
 
 
 def expose(pixels, gain, target, k_prev, period=DT):
-    """waffle.sensors Camera.expose(): white balance, then one brightness factor easing toward target / mean luma"""
+    """waffle.sensors Camera.expose(): white balance, then one brightness factor easing toward target / neutral luma"""
     base = pixels.astype(np.float32) * (gain / gain[1])
-    small = base[::4, ::4]
-    luma = small @ np.array([0.299, 0.587, 0.114], np.float32)
-    # meter on the neutral pixels (floor, gripper): a big saturated object (a lying red can fills 30 % of the frame)
-    # otherwise pulls the whole frame up and the floor goes white (sim 162 vs real 124, 2026-12-08). The real D435
-    # leaves such a frame darker and the floor where it was.
-    hi, lo = small.max(2), small.min(2)
-    neutral = (hi - lo) < 0.24 * np.maximum(hi, 1.0)
-    mean = float(luma[neutral].mean() if neutral.mean() > 0.2 else luma.mean())
+    mean = LOOK.meter(base)                     # neutral pixels only (look.py)
     want = target / max(mean, 1.0)
     k = want if k_prev is None else k_prev + (1.0 - math.exp(-period / AE_TAU_S)) * (want - k_prev)
     k = min(max(k, AE_K_RANGE[0]), AE_K_RANGE[1])
     return np.clip(base * k, 0, 255).astype(np.uint8), k
-
-
-def bayer_noise(rgb, read, shot, rng):
-    """sensor noise as the real D435 gets it: on the RGGB mosaic (one colour per photosite), then demosaiced, so the
-    colour noise comes in 2-3 px blobs that survive the 4:2:0 JPEG (per-pixel RGB noise is averaged away there:
-    floor colour speckle 0.61 vs real 0.75, Bayer 0.75; 2026-12-08)"""
-    import cv2
-    x = rgb.astype(np.float32); m = np.empty(x.shape[:2], np.float32)
-    m[0::2, 0::2] = x[0::2, 0::2, 0]; m[0::2, 1::2] = x[0::2, 1::2, 1]; m[1::2, 0::2] = x[1::2, 0::2, 1]; m[1::2, 1::2] = x[1::2, 1::2, 2]
-    m = np.clip(m + rng.standard_normal(m.shape, dtype=np.float32) * np.sqrt(read ** 2 + shot * m), 0, 255).astype(np.uint8)
-    return cv2.cvtColor(m, cv2.COLOR_BayerBG2RGB)       # R at (0, 0): OpenCV calls this BG (checked on a pure red mosaic)
 
 
 def xyzw_R(q):
@@ -203,28 +186,6 @@ def main():
                          'state trails the action 0.05-0.17 s (real grid 0/1/2 7/75/18 %%, combo 0/57/43 %%)')
     ap.add_argument('--aa', type=int, default=4, help='/rtx/post/aa/op: 4 = DLAA (native resolution), 3 = DLSS (the Kit '
                     'default: upscaled from a lower resolution, smears the carpet speckle)')
-    ap.add_argument('--floor', default='0.03,0.85', help='carpet OmniPBR albedo_add,albedo_brightness (scene.usda 0.133,0.62 '
-                    'lifts the dark speckle to grey; 0.03,0.85 keeps the mean with 1.4 x the contrast, as the real carpet)')
-    ap.add_argument('--floor-scale', type=float, default=100.0, help='carpet texture_scale (scene.usda 37.5 = a 1.33 m tile on '
-                    'the 50 m plane: the speckle comes out 3-4 x the real carpet\'s near the floor; 100 = a 0.5 m tile)')
-    ap.add_argument('--wb', default='1.02,1,1.015', help='R,G,B factors on the camera prim ros:rgb_gain (white balance). 1.03,1,1.02 '
-                    'takes the floor from a* -1.6 (greenish) to -0.2 (real -0.1)')
-    ap.add_argument('--carton', default='chocoemon=1.4,0.04', help='asset=scale,bias;... for the carton basecolor textures '
-                    '(asset 1.8,0). A bias adds white: saturation drops at the same brightness. chocoemon 1.4,0.04 matches the '
-                    'real red top (chroma 44 vs 58 at 1.8); matchaemon stays 1.8 (picked by eye, 2026-12-09); "" keeps all')
-    ap.add_argument('--can-red', default='0.42,0.01/0.012/0.008', help='scale,biasR/biasG/biasB applied in linear light to the red print of the coke '
-                    'texture only (white print kept), written as a texture copy next to the output. Default: close-up red L 35, chroma 68 '
-                    '(real 37, 61; asset 46, 88; 2026-12-09 picked by eye)')
-    ap.add_argument('--can-label', default='0.3,0.7,0.7', help='metallic_scale,roughness_scale,clearcoat,basecolor_scale,basecolor_bias (one value or R/G/B) of the coke label '
-                    '(asset 0.5,0.5,1: the red print shines like red chrome, chroma 1.5-2.4 x the real can); "" keeps the asset')
-    ap.add_argument('--bayer', type=int, default=1, help='1: sensor noise on the Bayer mosaic + demosaic (real colour blobs); '
-                    '0: per-pixel RGB noise (look.py)')
-    ap.add_argument('--arm-rough', type=float, default=0.9, help='roughness of the black arm / gripper plastics (materials.usda '
-                    'rmx_frame, rmx_servo, rmx_printed 0.55: the sheen mirrors the bright HDRI, so the gripper comes out grey; '
-                    'the real one is black in the frames); < 0 keeps the asset')
-    ap.add_argument('--defocus', default='0.15,0.35', help='k,base: blur px per diopter and everywhere (camera prim '
-                    'optics:defocus k 0.4 blurs a 10 cm object by 3 px, the real end frames read the print on the can). base 0.35 '
-                    'with the Bayer demosaic: floor speckle contrast 8.0 and grain 2 px (real 8.4, 2 px; 0 gave 13 and 1 px)')
     ap.add_argument('--jpeg', default='90,95',
                     help='JPEG qualities applied in turn: 90,95 = the teleop path (armcam MJPEG q90, armdash saves q95, '
                          '2026-12-08); "camera" = the camera prim ros:jpeg_quality (the ROS compressed topic, q60, v1-v2)')
@@ -287,60 +248,6 @@ def main():
     while ctx.get_stage_loading_status()[2]:
         app.update()
     st = ctx.get_stage()
-    if a.arm_rough >= 0:       # in memory only: the asset file stays as it is
-        from pxr import Sdf
-        mat = Sdf.Layer.FindOrOpen(f'{SIM}/waffle/payloads/materials.usda')
-        for m in ('rmx_frame', 'rmx_servo', 'rmx_printed', 'light_black'):
-            mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default = a.arm_rough
-        print('arm roughness', [mat.GetAttributeAtPath(f'/Materials/{m}.inputs:roughness').default for m in ('rmx_frame', 'rmx_printed')], flush=True)
-    red_tex = None
-    if a.can_red:              # texture copy: the red print darker and duller, the white print as it was
-        import cv2 as _cv
-        rs_, rb_ = a.can_red.split(',')
-        rs_, rb_ = float(rs_), [float(x) for x in rb_.split('/')]
-        red_tex = os.path.join(os.path.dirname(out), 'coke_basecolor_red%s.png' % a.can_red.replace('/', '_').replace(',', '_'))
-        if not os.path.exists(red_tex):
-            t = _cv.imread(f'{ASSETS}/texture/coke/coke_basecolor.png')[..., ::-1].astype(np.float32) / 255
-            lin = np.where(t <= 0.04045, t / 12.92, ((t + 0.055) / 1.055) ** 2.4)
-            hi, lo = t.max(2), t.min(2)
-            w = np.clip(((hi - lo) / np.maximum(hi, 1e-3) - 0.4) / 0.3, 0, 1) * (t[..., 0] >= hi - 1e-6)   # saturated, red-led
-            new = lin * rs_ + np.array(rb_, np.float32)
-            lin = lin * (1 - w[..., None]) + new * w[..., None]
-            srgb = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.clip(lin, 0, None) ** (1 / 2.4) - 0.055)
-            _cv.imwrite(red_tex, (np.clip(srgb, 0, 1) * 255 + 0.5).astype(np.uint8)[..., ::-1])
-    if a.can_label or red_tex:  # in memory only, every coke asset that has the label material
-        from pxr import Sdf
-        vals = (a.can_label or '0.5,0.5,1').split(',')
-        ms, rs, cc, bs = (list(map(float, vals[:4])) + [1.0])[:4]
-        bb = [float(x) for x in vals[4].split('/')] if len(vals) > 4 else [0.0]
-        bb = bb * 3 if len(bb) == 1 else bb                # one bias, or R/G/B
-        for k in range(6):
-            lay = Sdf.Layer.FindOrOpen(f'{ASSETS}/coke/coke_{k}.usda')
-            for name, v in (('metallic', ms), ('roughness', rs)):
-                at = lay.GetAttributeAtPath(f'/coke/Looks/label/{name}.inputs:scale')
-                if at:
-                    at.default = Gf.Vec4f(v, v, v, 1)
-            bc = lay.GetPrimAtPath('/coke/Looks/label/basecolor')
-            if bc and red_tex:
-                bc.attributes['inputs:file'].default = Sdf.AssetPath(red_tex)
-            if bc:
-                spec = bc.attributes.get('inputs:scale') or Sdf.AttributeSpec(bc, 'inputs:scale', Sdf.ValueTypeNames.Float4)
-                spec.default = Gf.Vec4f(bs, bs, bs, 1)
-                spec = bc.attributes.get('inputs:bias') or Sdf.AttributeSpec(bc, 'inputs:bias', Sdf.ValueTypeNames.Float4)
-                spec.default = Gf.Vec4f(bb[0], bb[1], bb[2], 0)
-            at = lay.GetAttributeAtPath('/coke/Looks/label/surface.inputs:clearcoat')
-            if at:
-                at.default = cc
-    for item in filter(None, a.carton.split(';')):   # in memory only
-        from pxr import Sdf
-        f, val = item.split('=')
-        if True:
-            lay = Sdf.Layer.FindOrOpen(f'{ASSETS}/{f}/carton.usda')
-            sc, bi = map(float, val.split(','))
-            lay.GetAttributeAtPath('/Carton/Looks/carton/basecolor.inputs:scale').default = Gf.Vec4f(sc, sc, sc, 1)
-            sh = lay.GetPrimAtPath('/Carton/Looks/carton/basecolor')
-            spec = sh.attributes.get('inputs:bias') or Sdf.AttributeSpec(sh, 'inputs:bias', Sdf.ValueTypeNames.Float4)
-            spec.default = Gf.Vec4f(bi, bi, bi, 0)
     # one update = DT of physics: without this physics caps an update at 1/30 s (6 steps) and the frames come 30 ms apart
     settings = carb.settings.get_settings()
     settings.set_int('/persistent/simulation/minFrameRate', 1)
@@ -355,27 +262,19 @@ def main():
         settings.set_int('/rtx/post/motionblur/numSamples', 16)
     roots = ['/World'] + [f'/World/env_{i}' for i in range(1, N)]
     cam = st.GetPrimAtPath(f'/World/Robot/{CAM}')
-    gain = np.array(cam.GetAttribute('ros:rgb_gain').Get(), np.float32) * np.array([float(v) for v in a.wb.split(',')], np.float32)
+    gain = np.array(cam.GetAttribute('ros:rgb_gain').Get(), np.float32)
     ae_target = float(cam.GetAttribute('ros:ae_target').Get())
     jpeg_qs = [int(cam.GetAttribute('ros:jpeg_quality').Get())] if a.jpeg == 'camera' else [int(q) for q in a.jpeg.split(',')]
     w, h = cam.GetAttribute('ros:resolution').Get()
     look = LOOK.params_of(cam)
-    if 'defocus' in look:
-        k, base = map(float, a.defocus.split(','))
-        look['defocus'] = (k, look['defocus'][1], base)
     settings.set_int('/rtx/post/aa/op', a.aa)
-    print('rtx aa', settings.get('/rtx/post/aa/op'), 'descriptors', settings.get('/rtx/descriptorSets'), settings.get('/rtx/reservedDescriptors'), flush=True)
-    floor = st.GetPrimAtPath('/World/Environment/GroundPlane/class_room_floor/Shader')
-    for k, v in zip(('albedo_add', 'albedo_brightness'), map(float, a.floor.split(','))):
-        floor.GetAttribute(f'inputs:{k}').Set(v)
-    floor.GetAttribute('inputs:texture_scale').Set(Gf.Vec2f(a.floor_scale, a.floor_scale))
+    print('rtx aa', settings.get('/rtx/post/aa/op'), flush=True)
     anns, deps = [], []
     for r in roots:
         rp = rep.create.render_product(f'{r}/Robot/{CAM}', (int(w), int(h)))
         an = rep.AnnotatorRegistry.get_annotator('rgb'); an.attach(rp); anns.append(an)
         dp = rep.AnnotatorRegistry.get_annotator('distance_to_image_plane'); dp.attach(rp); deps.append(dp)
     print('camera look', look, flush=True)
-    look_pre = {k: v for k, v in look.items() if not (a.bayer and k == 'noise')}   # noise added on the mosaic instead
     from concurrent.futures import ThreadPoolExecutor
     pool = ThreadPoolExecutor(max_workers=N)                  # OpenCV and numpy release the GIL: envs in parallel
 
@@ -387,9 +286,7 @@ def main():
         def exposed(x):
             out, e['ae'] = expose(x, gain, ae_target, e['ae'])
             return out
-        pix = LOOK.look(np.ascontiguousarray(img[..., :3]), np.asarray(deps[e['i']].get_data()), look_pre, e['rng'], exposed)
-        if a.bayer and 'noise' in look:
-            pix = bayer_noise(pix, *look['noise'], e['rng'])
+        pix = LOOK.look(np.ascontiguousarray(img[..., :3]), np.asarray(deps[e['i']].get_data()), look, e['rng'], exposed)
         bgr = cv2.cvtColor(pix, cv2.COLOR_RGB2BGR)
         for k, q in enumerate(jpeg_qs):
             buf = cv2.imencode('.jpg', bgr, [cv2.IMWRITE_JPEG_QUALITY, q])[1]
