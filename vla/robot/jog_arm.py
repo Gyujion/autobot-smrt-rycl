@@ -21,7 +21,7 @@ GRIP = 'gripper_left_joint'
 M = 0.03  # URDF 한계 안쪽 여유(rad)
 # 12/1 로봇 URDF와 develop(f48b5ca) URDF·joint_limits.yaml의 교집합. joint4 하한 -1.5, 그리퍼 -0.0063(닫힘)
 LIM = {'joint1': (-2.827 + M, 2.827 - M), 'joint2': (-1.791 + M, 1.571 - M),
-       'joint3': (-1.080 + M, 1.382 - M), 'joint4': (-1.500 + M, 2.042 - M),
+       'joint3': (-1.830 + M, 1.382 - M), 'joint4': (-1.530 + M, 2.180 - M),
        GRIP: (-0.0063, 0.019)}
 KEYS = {'q': ('joint1', +1), 'a': ('joint1', -1), 'w': ('joint2', +1), 's': ('joint2', -1),
         'e': ('joint3', +1), 'd': ('joint3', -1), 'r': ('joint4', +1), 'f': ('joint4', -1),
