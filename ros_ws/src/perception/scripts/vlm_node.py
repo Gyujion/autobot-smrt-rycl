@@ -55,9 +55,10 @@ def quat_matrix(q):
 
 
 class Worker:
-    def __init__(self, python):
+    def __init__(self, python, adapter=''):
         env = {k: v for k, v in os.environ.items() if k not in ('PYTHONPATH', 'AMENT_PREFIX_PATH')}
-        self.proc = subprocess.Popen([python, '-I', str(HERE / 'vlm_worker.py')], stdin=subprocess.PIPE,
+        cmd = [python, '-I', str(HERE / 'vlm_worker.py')] + (['--adapter', adapter] if adapter else [])
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, env=env)
         self.lock = threading.Lock()
         self.ready = self.read(180.0)
@@ -202,15 +203,18 @@ def main():
     ap.add_argument('--margin', type=float, default=float(os.environ.get('VLM_MARGIN', 0.2)),
                     help='1st - 2nd probability below this = unknown -> REINSPECT ($VLM_MARGIN)')
     ap.add_argument('--save', default=os.environ.get('VLM_SAVE'), help='save each inspected image + answer here')
+    ap.add_argument('--adapter', default=os.environ.get('VLM_ADAPTER', ''),
+                    help='LoRA folder for vlm_worker (label-score fine-tune, e.g. lora_v2/epoch_3; $VLM_ADAPTER)')
     args, _ = ap.parse_known_args()
     if not args.python:
         ap.error('--python (or VLM_PYTHON): the VLM venv Python, e.g. vla/.venv_vlm/bin/python')
     rclpy.init()
-    worker = Worker(os.path.expanduser(args.python))
+    worker = Worker(os.path.expanduser(args.python), os.path.expanduser(args.adapter) if args.adapter else '')
     if not worker.ready:
-        raise SystemExit('vlm_worker did not start: the --python venv needs torch and transformers')
+        raise SystemExit('vlm_worker did not start: the --python venv needs torch and transformers (+ peft for --adapter)')
     node = VlmNode(worker, args.ask, args.save, args.margin)
-    node.get_logger().info(f"{worker.ready['model']} on {worker.ready['device']}, loaded in {worker.ready['load_s']} s")
+    node.get_logger().info(f"{worker.ready['model']} (adapter {worker.ready.get('adapter') or 'none'}) "
+                           f"on {worker.ready['device']}, loaded in {worker.ready['load_s']} s")
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     try:
