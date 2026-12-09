@@ -6,7 +6,9 @@
 
 - 명세 v1.0(v2 데이터): state 4 = 팔로워 joint1~4 측정값, action 4 = 그 시점 팔로워 목표 joint1~4 (rad, URDF), 10 fps(12/7 변경)
 - 영상: rgb/*.jpg(640×480) → observation.images.camera1. 녹화 격자(1/fps)를 그대로 사용(재샘플링 없음)
-- 명령문: meta.json의 task (armdash --task). 허용 6개 밖이면 제외
+- 명령문: meta.json의 task (armdash --task)를 학습 지시문 `approach the {standing|lying} {can|bottle|carton}`(상대 조 logicat-teleop 의
+  `approach the` 형식 + 자세 단어, 12-08 결정)으로 바꿔 저장. 받는 원문: `approach the {standing|lying} {item}` 또는
+  `pick up the {standing|lying} {item}`. 그 밖(자세 단어 없는 `approach the {item}` 포함)이면 제외(원문은 report 에 남김)
 - 제외 기준(armcheck와 같은 기준 + 명세 검사):
     success=False(실패) / meta fps ≠ --fps / joints ≠ joint1~4 / 프레임 수 불일치·--min-frames 미만
     프레임 간격 > 1.5T 비율 > 5% / 간격 < 0.2T 비율 > 5% / 영상 나이 중앙값 > 1T
@@ -26,7 +28,10 @@ import numpy as np
 
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4']
 START_POSE = np.array([0.0, -0.446, -1.072, 1.985])
-TASK_RE = re.compile(r'^pick up the (upright|lying) (can|plastic bottle|paper pack)$')
+# 12-08: 학습 지시문 `approach the {standing|lying} {item}`(서 있음/누움에 따라 끝 자세가 완전히 다름: 서 있는 캔은 옆에서,
+# 누운 캔은 위에서). 실물 시연(grid_20261208_1133 · combo_20261208_1231) 원문 `pick up the {standing|lying} {item}` 을 받음
+TASK_RE = re.compile(r'^(?:approach|pick up) the (standing|lying) (can|bottle|carton)$')
+TRAIN_TASK = 'approach the {} {}'
 
 
 def list_episodes(run):
@@ -78,8 +83,10 @@ def check_episode(ep, a, ref_shape):
 
     if not meta.get('success') and not a.include_failed:
         return rej('success=False')
-    if not TASK_RE.match(str(meta.get('task', ''))):
+    m = TASK_RE.match(str(meta.get('task', '')))
+    if not m:
         return rej(f"명령문 허용 목록 밖: {meta.get('task')!r}")
+    qc['task_original'], qc['task'] = meta.get('task'), TRAIN_TASK.format(m.group(1), m.group(2))
     if meta.get('fps') is None or abs(float(meta['fps']) - a.fps) > 1e-6:
         return rej(f"fps {meta.get('fps')} ≠ {a.fps}")
     if list(meta.get('joints', JOINTS)) != JOINTS:
