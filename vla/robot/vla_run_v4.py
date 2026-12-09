@@ -2,13 +2,16 @@
 """vla_run_v4.py : SmolVLA 4차원(팔 접근 전용) 실물 실행 1회 — 노트북 GPU 추론 → 어댑터 v1.1-4d → pa24 팔.
 
 기본은 미전송(온라인 드라이런: 실제 영상·관절로 추론·검사·기록만). --send 를 줄 때만 로봇이 움직임.
+--session: 모델·ROS 연결을 한 번 만들고 회차를 이어서 실행(명령문 번호·회차 ID·조건을 회차마다 입력, q로 끝)
 흐름
   (--send) 그리퍼 열기 → 시작 자세 [0, −0.46, −1.05, 2.04] → [엔터]
   → 반복{ 최신 영상·관절 → 추론 chunk[50×4] → 앞 --exec-steps 스텝 어댑터 검사
           → 통과: 궤적 전송·완료 대기 / 거부: 미전송·중단(사유 기록) }
      접근 끝 = 실행 구간 이동량 < --still rad (2번째 chunk부터) 또는 --max-chunks
-  → (--send, 확인 후) 스크립트 집기: 닫기 → 시작 자세로 들기 → 2 s 유지 → held 판정(그리퍼 위치 ≥ --held-min)
-  → 사람 판정 y/n/u → (선택) 그리퍼 열기
+  → (--send, 확인 후) 스크립트 집기(팀 mission_fsm grasp()와 같게): 끝까지 닫기(−0.0063) → 판정 → carry 자세로 들기
+     → 2 s → held = 위치 > −0.0033 그리고 |전류| ≥ 0.1 A
+  → 사람 판정 y/n/u → (--place) 팀 SRDF place/place_can 자세 → 열기 → carry → 놓기 판정 / 아니면 그리퍼 열기
+--place-test place|place_can : VLA 없이 carry → 놓기 자세 → carry (수거함과 부딪히는지 물체 없이 확인)
 기록 (<out>/<trial_id>/)
   chunks.jsonl : chunk마다 원출력·변환값·거부 사유·전송 여부·환경·입력 출처·모델·어댑터
   cNN.jpg      : 그 chunk에 넣은 입력 영상(받은 JPEG 그대로)
@@ -17,7 +20,8 @@
 
 실행 환경: 노트북 Ubuntu 24.04, ROS 2 Lyrical source + ~/git/team_project/autobot-smrt-rycl/vla/.venv
   (Python 3.12, lerobot 0.7.0, PyTorch CUDA 12.8). 예상 VRAM 약 1 GB, 추론 약 90 ms/chunk(드라이런 88 ms)
-  DDS: .bashrc의 FASTDDS_DEFAULT_PROFILES_FILE 끄고 FASTDDS_BUILTIN_TRANSPORTS=LARGE_DATA (12/9)
+  DDS(12/9 오후 확정): 노트북·pa24 모두 팀 XML(~/.ros/autobot_fastdds.xml, UDP+SHM, peer range 64) + 서로 ROS_STATIC_PEERS,
+       LARGE_DATA 안 씀. (LARGE_DATA + 고정 peer는 찾기 성공률 35%, 팀 XML 양쪽은 8/8)
 """
 import argparse
 import datetime
@@ -51,7 +55,29 @@ from adapter_v4 import (ARM, DATA_REF, SMOOTH, START_POSE_ROS, TASK_RE, adapt, a
 
 FPS = 10                       # 학습 데이터 fps
 GRIP = 'gripper_left_joint'
-GRIP_OPEN, GRIP_CLOSE = 0.0189, -0.001     # adapter.py v0.2와 같은 값
+GRIP_OPEN = 0.0189            # adapter.py v0.2와 같은 값(팀 SRDF open 0.0225보다 덜 엶: 접근 중 물체 건드림 줄임)
+# 잡기 판정은 팀 mission_fsm.py(develop)와 같게(12/9 오후): 끝까지 닫기 명령 → 위치 + 전류
+GRIP_CLOSE = -0.0063          # 팀 GRIPPER_CLOSED. 서보 전류 제한 모드라 물체에 닿으면 거기서 멈춤
+GRASP_MARGIN = 0.003          # 팀 GRASP_MARGIN: 완전히 닫힌 위치까지 이만큼 남기고 멈췄으면 물체에 막힌 것
+HELD_A = 0.1                  # 팀 HELD_A(A): 쥐면 약 0.21 A, 빈손 끝까지 닫힘 0.02 A 이하(팀 12-05 측정)
+# held 규칙 v2(12/9 16:30, 연습 p23~p28 실측, 평가 전 확정): carry 2 s 뒤 |전류| ≥ HELD_A_V2 이면 잡음(위치 조건 없음).
+#   빈손 끝까지 닫힘(p25·26) 전류 0.000 / 찌그러진 팩(p24·27·28) 0.046~0.078 / 병(p23) 0.191.
+#   팀 규칙(위치 > −0.0033 & 전류 ≥ 0.1)은 찌그러진 팩 3/3을 '못 잡음'으로 판정 → 팀 공유 필요. 팀 규칙 결과도 함께 기록
+HELD_A_V2 = 0.025
+# 팀 model/waffle.srdf(develop) 팔 프리셋. place·place_can은 URDF 계산값(실물 티칭 전)
+ARM_PRESETS = {'carry': [0.0, -0.86, -0.38, 1.43],
+               'place': [0.0, 1.35, -0.45, -1.0],
+               'place_can': [-0.52, 1.35, -0.9, -0.2],
+               # 12/9 실물: place는 내려가는 중 수거함 뒷벽에 닿을 듯 말 듯 → 손끝 방향(q2+q3+q4) 유지하고 덜 뻗는 후보.
+               # FK 끝점 x 0.253→0.230, 경로 최대 x 0.272→0.254(1.8 cm 덜 감), z 0.098→0.104. 실물 확인 후 팀 SRDF 반영 여부 결정
+               'place_v2': [0.0, 1.2, -0.1, -1.2],
+               # 12/9 p_1209_24: place_v2로 가는 높은 구간에서 든 물체가 파이캠에 닿음 → 사용자 제안 "위에서 떨어뜨리기".
+               # FK 끝 (0.244, 0, 0.204), 손끝은 실측상 약 3 cm 낮음(≈ 0.17 m, 수거함 벽 0.16 m 바로 위), 경로가 끝점보다 앞으로 안 나감,
+               # carry에서 관절 최대 이동 1.4 rad(place_v2는 2.6). 앞 턱이 2.5 cm뿐이라 튀어 나가는지 확인 필요
+               'place_high': [0.0, 0.54, -0.36, 0.22],
+               # 12/9 p25~28: 팀 carry 자세에서 든 물체가 파이캠에 닿음. 오전 p01~p22는 시작 자세로 들었고 닿았다는 보고 없음
+               #   → 운반 자세 후보 = VLA 시작 자세(= 팀 SRDF observe와 거의 같음). FK 손끝 x 0.001(몸체 안), z 0.363
+               'start': [0.0, -0.46, -1.05, 2.04]}
 IMG_SIZE = (640, 480)
 DEFAULT_CKPT = '~/autobot_data/train/teleop_v4_0_s20k/checkpoints/020000/pretrained_model'
 
@@ -70,6 +96,7 @@ class Runner(Node):
         super().__init__('vla_run_v4')
         self.lock = threading.Lock()
         self.meas, self.t_js, self.img, self.t_img, self.urdf = {}, 0.0, None, 0.0, None
+        self.eff = {}
         self.active = []
         self.create_subscription(JointState, '/joint_states', self.cb_js, 10)
         # best effort, 최신 1장: 느린 Wi-Fi 수신자가 Pi 발행을 붙잡지 않게
@@ -99,6 +126,9 @@ class Runner(Node):
         with self.lock:
             for n, p in zip(m.name, m.position):
                 self.meas[n] = p
+            if len(m.effort) == len(m.name):          # 전류(effort)를 안 내보내는 드라이버면 비워 둠(팀 FSM과 같음)
+                for n, e in zip(m.name, m.effort):
+                    self.eff[n] = e
             self.t_js = time.time()
 
     def cb_img(self, m):
@@ -112,6 +142,19 @@ class Runner(Node):
     def joint(self, name):
         with self.lock:
             return self.meas.get(name)
+
+    def effort(self, name):
+        with self.lock:
+            return self.eff.get(name)
+
+    def holding(self):
+        """반환 (held_v2, held_team, 위치, 전류).
+        held_team = 팀 mission_fsm.holding(): 완전히 닫히기 전에 멈췄고 전류 ≥ HELD_A(전류가 없으면 위치만)
+        held_v2   = |전류| ≥ HELD_A_V2(전류가 없으면 팀 규칙)"""
+        pos, cur = self.joint(GRIP), self.effort(GRIP)
+        team = pos is not None and pos > GRIP_CLOSE + GRASP_MARGIN and (cur is None or abs(cur) >= HELD_A)
+        v2 = team if cur is None else abs(cur) >= HELD_A_V2
+        return v2, team, pos, cur
 
     def obs(self, max_age):
         with self.lock:
@@ -180,8 +223,11 @@ def ask(prompt, choices):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--ckpt', default=DEFAULT_CKPT)
-    ap.add_argument('--task', required=True, help='명세 v1.2: pick up the {standing|lying} {can|bottle|carton}')
-    ap.add_argument('--trial-id', default=None, help='회차 ID(없으면 v4_MMDD_HHMMSS)')
+    ap.add_argument('--task', default=None, help='명세 v1.2: pick up the {standing|lying} {can|bottle|carton}. --session이면 회차마다 물음')
+    ap.add_argument('--trial-id', default=None, help='회차 ID(없으면 v4_MMDD_HHMMSS). --session이면 회차마다 물음')
+    ap.add_argument('--session', action='store_true',
+                    help='모델·ROS 연결을 한 번만 만들고 여러 회차를 이어서 실행(12/9: 회차마다 새로 접속하면 영상 연결이 번갈아 실패)')
+    ap.add_argument('--prefix', default=None, help='--session 회차 ID 앞부분(기본 p_MMDD_, eval_unit이면 e_MMDD_)')
     ap.add_argument('--mode', default='practice', choices=['practice', 'eval_unit', 'eval_full'])
     ap.add_argument('--cond', default='', help='시험 조건 메모(물체·위치·각도 등). 예: "lying bottle 0deg center"')
     ap.add_argument('--img-topic', default='/camera/wrist/color/image_raw/compressed')
@@ -196,8 +242,12 @@ def main():
     ap.add_argument('--still', type=float, default=None,
                     help='(구 기준, 비교용) 실행 구간 최대 관절 이동 < 이 값(rad)이면 접근 끝. 주면 still-cm 대신 사용')
     ap.add_argument('--grasp', action='store_true', help='접근 끝나면 묻지 않고 집기 진행')
-    ap.add_argument('--held-min', type=float, default=0.0003,
-                    help='들고 2 s 뒤 그리퍼 위치 ≥ 이 값이면 held. 12/9 빈 집기 −0.0010(p04·p10), 가장 작은 물체값 누운 캔 0.0016(p12)의 중간')
+    ap.add_argument('--place', default='none', choices=['none', 'place', 'place_can', 'place_v2', 'place_high'],
+                    help='잡은 뒤 놓기: 팀 SRDF 프리셋(place = PET·carton 수거함, place_can = 캔 수거함). 로봇을 수거함에 도킹한 위치에 두고 사용')
+    ap.add_argument('--carry', default='start', choices=['start', 'carry'],
+                    help='들기·운반 자세. start = VLA 시작 자세(기본, 12/9 팀 carry는 든 물체가 파이캠에 닿음), carry = 팀 SRDF')
+    ap.add_argument('--place-test', default=None, choices=['place', 'place_can', 'place_v2', 'place_high'],
+                    help='VLA 없이 carry → 놓기 자세 → carry만(물체 없이 수거함과 부딪히는지 확인). 그리퍼는 그대로')
     ap.add_argument('--wait', type=float, default=40, help='첫 입력(영상·관절·URDF) 대기 한계(s)')
     ap.add_argument('--max-age', type=float, default=0.5, help='영상 최대 나이(s, 노트북 수신 시각 기준)')
     ap.add_argument('--smooth', type=int, default=SMOOTH, help='원출력 이동평균 창(1 = 끔 = 어댑터 v1.1-4d)')
@@ -206,26 +256,23 @@ def main():
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/vla_runs'))
     a = ap.parse_args()
 
-    if not TASK_RE.match(a.task):
-        raise SystemExit(f'명령문이 명세 v1.2 밖: {a.task!r}')
+    if not a.session and not a.place_test:
+        if not a.task: raise SystemExit('--task 필요(또는 --session, --place-test)')
+        if not TASK_RE.match(a.task): raise SystemExit(f'명령문이 명세 v1.2 밖: {a.task!r}')
     ckpt = os.path.expanduser(a.ckpt)
-    trial = a.trial_id or f"v4_{datetime.datetime.now():%m%d_%H%M%S}"
-    tdir = os.path.join(a.out, trial)
-    if os.path.exists(tdir):
-        raise SystemExit(f'회차 ID 중복: {tdir}')
-    os.makedirs(tdir)
     dt = 1.0 / FPS / a.speed
     offset = not a.no_offset
     ADAPTER = adapter_name(a.smooth)
+    os.makedirs(a.out, exist_ok=True)
 
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
     policy = SmolVLAPolicy.from_pretrained(ckpt); policy.to(dev).eval()
     pre, post = make_pre_post_processors(policy.config, pretrained_path=ckpt)
 
-    def infer(x, state_model, seed):
+    def infer(x, state_model, seed, task):
         torch.manual_seed(seed); policy.reset()
         batch = pre({'observation.state': torch.from_numpy(state_model.astype(np.float32)),
-                     'observation.images.camera1': x, 'task': a.task})
+                     'observation.images.camera1': x, 'task': task})
         t0 = time.perf_counter()
         with torch.inference_mode():
             out = policy.predict_action_chunk(batch)
@@ -239,20 +286,8 @@ def main():
     ex = MultiThreadedExecutor(); ex.add_node(node)
     threading.Thread(target=ex.spin, daemon=True).start()
 
-    run = dict(trial_id=trial, mode=a.mode, cond=a.cond, env='real', robot='pa24', send=a.send, goto_start=a.goto_start,
-               model=ckpt_name(ckpt), model_path=ckpt, data=DATA_REF, adapter=ADAPTER, smooth=a.smooth, offset=offset, task=a.task,
-               speed=a.speed, dt_exec=round(dt, 3), exec_steps=a.exec_steps, max_chunks=a.max_chunks,
-               still=a.still, still_cm=a.still_cm, held_min=a.held_min, seed=a.seed, img_topic=a.img_topic,
-               start=datetime.datetime.now().isoformat(timespec='seconds'))
-    f = open(os.path.join(tdir, 'chunks.jsonl'), 'a')
-
-    def log(rec):
-        f.write(json.dumps(rec, ensure_ascii=False) + '\n'); f.flush()
-        node.pub_log.publish(String(data=json.dumps(rec, ensure_ascii=False)))
-
-    approach_end = None
-    try:
-        # 1) 입력·URDF 대기(최대 --wait s, Wi-Fi discovery가 늦을 때가 있음). 3 s마다 무엇이 없는지 출력
+    def wait_inputs(run):
+        """영상·관절·URDF 대기(최대 --wait s). 3 s마다 무엇이 없는지 출력"""
         t0, t_print = time.time(), 0.0
         while True:
             try:
@@ -266,116 +301,210 @@ def main():
                     node.resub_img(); print(f'  영상 구독 다시 만듦({node.n_resub}회)')
                 if el - t_print >= 3:
                     t_print = el
+                    try: n_nodes = len(node.get_node_names())
+                    except Exception: n_nodes = -1
                     print(f'  대기 {el:4.1f} s: 영상 {"O" if node.img else "X"}  관절 {"O" if node.meas else "X"}  '
-                          f'URDF {"O" if node.urdf else "X"}  ({e})')
+                          f'URDF {"O" if node.urdf else "X"}  찾은 노드 {n_nodes}개  ({e})')
                 time.sleep(0.2)
         run['wait_s'] = round(time.time() - t0, 1); run['img_resub'] = node.n_resub
-        lim = make_limits(urdf_limits(node.urdf))
-        run['limits'] = {k: [round(v[0], 3), round(v[1], 3)] for k, v in lim.items()}
-        print('[한계 ROS 기준]', run['limits'])
+        try: run['n_nodes'] = len(node.get_node_names())
+        except Exception: pass
+        run['dds_profile'] = os.environ.get('FASTDDS_DEFAULT_PROFILES_FILE', '')
+        run['static_peers'] = os.environ.get('ROS_STATIC_PEERS', '')
 
-        # 2) 시작 자세
-        if a.send or a.goto_start:
-            for c in (node.arm, node.grip):
-                if not c.wait_for_server(timeout_sec=15): raise RuntimeError('액션 서버 없음(15 s)')
-            node.wait(node.send(node.grip, [GRIP], [[GRIP_OPEN]], 1.0 / a.speed), 5 / a.speed)
-            node.wait(node.send(node.arm, ARM, [START_POSE_ROS], 3.0 / a.speed), 10 / a.speed)
-            time.sleep(0.5)
-            _, s, _, _ = node.obs(a.max_age)
-            dev_start = float(np.max(np.abs(s - START_POSE_ROS)))
-            run['start_dev'] = round(dev_start, 3)
-            if dev_start > 0.05: raise RuntimeError(f'시작 자세 도달 실패(최대 차이 {dev_start:.3f} rad)')
-            input('\n시작 자세 도착. 물체 배치·주변 확인 후 엔터 (중단: Ctrl+C) ')
-        else:
-            _, s, _, _ = node.obs(a.max_age)
-            run['start_dev'] = round(float(np.max(np.abs(s - START_POSE_ROS))), 3)
-            if run['start_dev'] > 0.05:      # 학습 분포 밖 입력 → 의미 없는 출력. 먼저 시작 자세로
-                raise RuntimeError(f"시작 자세 아님(최대 차이 {run['start_dev']} rad) → --goto-start 추가")
+    def run_trial(task, trial, cond):
+        tdir = os.path.join(a.out, trial)
+        os.makedirs(tdir)
+        run = dict(trial_id=trial, mode=a.mode, cond=cond, env='real', robot='pa24', send=a.send,
+                   goto_start=a.goto_start, session=a.session, model=ckpt_name(ckpt), model_path=ckpt, data=DATA_REF,
+                   adapter=ADAPTER, smooth=a.smooth, offset=offset, task=task,
+                   speed=a.speed, dt_exec=round(dt, 3), exec_steps=a.exec_steps, max_chunks=a.max_chunks,
+                   still=a.still, still_cm=a.still_cm, held_rule=f'v2: |effort|>={HELD_A_V2} after lift (team: pos>{GRIP_CLOSE + GRASP_MARGIN:.4f} & |effort|>={HELD_A})',
+                   carry=a.carry,
+                   place=a.place, seed=a.seed, img_topic=a.img_topic,
+                   start=datetime.datetime.now().isoformat(timespec='seconds'))
+        f = open(os.path.join(tdir, 'chunks.jsonl'), 'a')
 
-        x, s, _, _ = node.obs(a.max_age); infer(x, to_model_state(s, offset), a.seed)   # 예열, 실행 안 함
-        print(f'[{trial}] 시작  send={a.send}  speed={a.speed}  dt={dt:.3f} s  {a.task}  기록 {tdir}')
+        def log(rec):
+            f.write(json.dumps(rec, ensure_ascii=False) + '\n'); f.flush()
+            node.pub_log.publish(String(data=json.dumps(rec, ensure_ascii=False)))
 
-        # 3) VLA 접근
-        run['t_start'] = time.time()
-        approach_end, n_sent = 'max_chunks', 0
-        for c in range(a.max_chunks):
-            x, state, jpg, src = node.obs(a.max_age)
-            with open(os.path.join(tdir, f'c{c:02d}.jpg'), 'wb') as im:
-                im.write(jpg)
-            sm = to_model_state(state, offset)
-            raw, lat = infer(x, sm, a.seed + c)
-            k = min(a.exec_steps, len(raw))
-            raw_s = smooth_chunk(raw, sm, a.smooth)
-            cmd, ok, reasons, notes = adapt(raw_s[:k], state, dt, lim, offset)
-            move = float(np.max(np.abs(cmd[-1] - state))) if ok else None
-            rec = dict(trial_id=trial, chunk=c, time=datetime.datetime.now().isoformat(timespec='milliseconds'),
-                       mode=a.mode, env='real', input_source=dict(src, topic=a.img_topic, jpg=f'c{c:02d}.jpg'),
-                       model=ckpt_name(ckpt), adapter=ADAPTER, task=a.task, state_ros=state.round(5).tolist(),
-                       state_model=sm.round(5).tolist(), latency_ms=round(lat, 1),
-                       raw_chunk=raw.round(5).tolist(), cmd_exec=cmd.round(5).tolist(), move=move,
-                       ok=ok, reasons=reasons[:10], n_reasons=len(reasons), notes=notes, sent=False)
-            print(f'chunk {c:2d}  ok={ok}  {lat:4.0f} ms  img_age {src["img_age_s"]:.2f}  '
-                  f'cmd[-1] {np.round(cmd[-1], 3).tolist()}' + (f'  거부: {reasons[0]}' if reasons else '')
-                  + ''.join(f'  {n}' for n in notes if not n.startswith('ee_end')))
-            if not ok:
-                log(rec); approach_end = 'rejected'
-                raise RuntimeError(f'어댑터 거부(chunk {c}): {reasons[0]}')
-            if a.send:
-                gh = node.send(node.arm, ARM, cmd, dt)
-                rec['sent'] = True; n_sent += 1
-                rec['arm_result'] = list(node.wait(gh, k * dt + 5))
-            else:
-                time.sleep(k * dt)
-            log(rec)
-            d_ee_cm = float(np.linalg.norm(fk(cmd[-1]) - fk(cmd[0])) * 100)
-            rec_still = (float(np.max(np.abs(cmd[-1] - cmd[0]))) < a.still) if a.still is not None else (d_ee_cm < a.still_cm)
-            print(f'          그리퍼 끝 이동 {d_ee_cm:.1f} cm')
-            if c >= 1 and rec_still:
-                approach_end = 'still'; break
-        run.update(approach_end=approach_end, n_chunks=c + 1, n_sent=n_sent,
-                   approach_s=round(time.time() - run['t_start'], 2))
-        print(f"\n접근 끝: {approach_end}  chunk {c + 1}개  {run['approach_s']} s")
-
-        # 4) 스크립트 집기 → held 판정
-        run['auto_held'] = None
-        if a.send:
-            go = 'y' if a.grasp else ask('집기 진행(닫기→들기)? (y/n): ', ('y', 'n'))
-            if go == 'y':
-                gh = node.send(node.grip, [GRIP], [[GRIP_CLOSE]], 1.5 / a.speed)
-                try: node.wait(gh, 6 / a.speed)
-                except RuntimeError: node.cancel_all()          # 물체에 막혀 시간 초과여도 진행
-                time.sleep(0.5)
-                g_closed = node.joint(GRIP)
-                node.wait(node.send(node.arm, ARM, [START_POSE_ROS], 3.0 / a.speed), 10 / a.speed)
-                time.sleep(2.0)
-                g_hold = node.joint(GRIP)
-                held = g_hold is not None and g_hold >= a.held_min
-                run.update(grip_closed=g_closed, grip_hold=g_hold, auto_held=held,
-                           cycle_s=round(time.time() - run['t_start'], 2))
-                print(f'그리퍼 닫힘 {g_closed}  들고 2 s {g_hold}  → held={held} (기준 ≥ {a.held_min})')
-            r = ask('\n성공? (y=들어올린 채 2초 유지 / n=실패 / u=미확인): ', ('y', 'n', 'u'))
-            run['result'] = {'y': 'success', 'n': 'fail', 'u': 'unknown'}[r]
-            if ask('그리퍼 열기(물체를 손으로 받을 준비 후)? (y/n): ', ('y', 'n')) == 'y':
-                node.wait(node.send(node.grip, [GRIP], [[GRIP_OPEN]], 1.0 / a.speed), 5 / a.speed)
-        else:
-            run['result'] = 'dry'
-    except (RuntimeError, ValueError, KeyboardInterrupt) as e:
-        node.cancel_all()
-        run['result'] = 'aborted'; run['reason'] = str(e) or 'Ctrl+C'
-        run.setdefault('approach_end', approach_end or 'before_start')
-        print(f'\n중단: {run["reason"]}')
-        if not isinstance(e, KeyboardInterrupt): traceback.print_exc()
-    finally:
-        run['end'] = datetime.datetime.now().isoformat(timespec='seconds')
-        with open(os.path.join(a.out, 'runs.jsonl'), 'a') as rf:
-            rf.write(json.dumps(run, ensure_ascii=False) + '\n')     # 실패·중단도 기록(분모 포함)
+        approach_end = None
         try:
-            node.pub_log.publish(String(data=json.dumps(dict(run, kind='run_summary'), ensure_ascii=False)))
+            # 1) 입력 대기
+            wait_inputs(run)
+            lim = make_limits(urdf_limits(node.urdf))
+            run['limits'] = {k: [round(v[0], 3), round(v[1], 3)] for k, v in lim.items()}
+            print('[한계 ROS 기준]', run['limits'])
+
+            # 2) 시작 자세
+            if a.send or a.goto_start:
+                for c in (node.arm, node.grip):
+                    if not c.wait_for_server(timeout_sec=15): raise RuntimeError('액션 서버 없음(15 s)')
+                node.wait(node.send(node.grip, [GRIP], [[GRIP_OPEN]], 1.0 / a.speed), 5 / a.speed)
+                node.wait(node.send(node.arm, ARM, [START_POSE_ROS], 3.0 / a.speed), 10 / a.speed)
+                time.sleep(0.5)
+                _, s, _, _ = node.obs(a.max_age)
+                dev_start = float(np.max(np.abs(s - START_POSE_ROS)))
+                run['start_dev'] = round(dev_start, 3)
+                if dev_start > 0.05: raise RuntimeError(f'시작 자세 도달 실패(최대 차이 {dev_start:.3f} rad)')
+                input('\n시작 자세 도착. 물체 배치·주변 확인 후 엔터 (중단: Ctrl+C) ')
+            else:
+                _, s, _, _ = node.obs(a.max_age)
+                run['start_dev'] = round(float(np.max(np.abs(s - START_POSE_ROS))), 3)
+                if run['start_dev'] > 0.05:      # 학습 분포 밖 입력 → 의미 없는 출력. 먼저 시작 자세로
+                    raise RuntimeError(f"시작 자세 아님(최대 차이 {run['start_dev']} rad) → --goto-start 추가")
+
+            x, s, _, _ = node.obs(a.max_age); infer(x, to_model_state(s, offset), a.seed, task)   # 예열, 실행 안 함
+            print(f'[{trial}] 시작  send={a.send}  speed={a.speed}  dt={dt:.3f} s  {task}  기록 {tdir}')
+
+            # 3) VLA 접근
+            run['t_start'] = time.time()
+            approach_end, n_sent = 'max_chunks', 0
+            for c in range(a.max_chunks):
+                x, state, jpg, src = node.obs(a.max_age)
+                with open(os.path.join(tdir, f'c{c:02d}.jpg'), 'wb') as im:
+                    im.write(jpg)
+                sm = to_model_state(state, offset)
+                raw, lat = infer(x, sm, a.seed + c, task)
+                k = min(a.exec_steps, len(raw))
+                raw_s = smooth_chunk(raw, sm, a.smooth)
+                cmd, ok, reasons, notes = adapt(raw_s[:k], state, dt, lim, offset)
+                move = float(np.max(np.abs(cmd[-1] - state))) if ok else None
+                d_ee_cm = float(np.linalg.norm(fk(cmd[-1]) - fk(cmd[0])) * 100) if ok else None
+                rec = dict(trial_id=trial, chunk=c, time=datetime.datetime.now().isoformat(timespec='milliseconds'),
+                           mode=a.mode, env='real', input_source=dict(src, topic=a.img_topic, jpg=f'c{c:02d}.jpg'),
+                           model=ckpt_name(ckpt), adapter=ADAPTER, task=task, state_ros=state.round(5).tolist(),
+                           state_model=sm.round(5).tolist(), latency_ms=round(lat, 1),
+                           raw_chunk=raw.round(5).tolist(), cmd_exec=cmd.round(5).tolist(), move=move,
+                           ee_move_cm=d_ee_cm, ok=ok, reasons=reasons[:10], n_reasons=len(reasons), notes=notes,
+                           sent=False)
+                print(f'chunk {c:2d}  ok={ok}  {lat:4.0f} ms  img_age {src["img_age_s"]:.2f}  '
+                      f'cmd[-1] {np.round(cmd[-1], 3).tolist()}' + (f'  거부: {reasons[0]}' if reasons else '')
+                      + ''.join(f'  {n}' for n in notes if not n.startswith('ee_end')))
+                if not ok:
+                    log(rec); approach_end = 'rejected'
+                    raise RuntimeError(f'어댑터 거부(chunk {c}): {reasons[0]}')
+                if a.send:
+                    gh = node.send(node.arm, ARM, cmd, dt)
+                    rec['sent'] = True; n_sent += 1
+                    rec['arm_result'] = list(node.wait(gh, k * dt + 5))
+                else:
+                    time.sleep(k * dt)
+                log(rec)
+                still = (float(np.max(np.abs(cmd[-1] - cmd[0]))) < a.still) if a.still is not None else (d_ee_cm < a.still_cm)
+                print(f'          그리퍼 끝 이동 {d_ee_cm:.1f} cm')
+                if c >= 1 and still:
+                    approach_end = 'still'; break
+            run.update(approach_end=approach_end, n_chunks=c + 1, n_sent=n_sent,
+                       approach_s=round(time.time() - run['t_start'], 2))
+            print(f"\n접근 끝: {approach_end}  chunk {c + 1}개  {run['approach_s']} s")
+
+            # 4) 스크립트 집기 → held 판정(팀 FSM grasp(): 닫기 → 판정 → carry로 들기 → 다시 판정) → (선택) 놓기
+            run['auto_held'] = None
+            placed = False
+            if a.send:
+                go = 'y' if a.grasp else ask('집기 진행(닫기→들기)? (y/n): ', ('y', 'n'))
+                if go == 'y':
+                    gh = node.send(node.grip, [GRIP], [[GRIP_CLOSE]], 1.5 / a.speed)
+                    try: node.wait(gh, 6 / a.speed)
+                    except RuntimeError:                            # 물체에 막혀 목표에 못 감 = 정상. 취소하지 않음
+                        node.active = [h for h in node.active if h is not gh]   # (취소하면 목표가 현재 위치로 바뀌어 쥐는 힘이 빠짐)
+                    time.sleep(0.5)
+                    h1, t1, p1, c1 = node.holding()
+                    run['t_grasp_s'] = round(time.time() - run['t_start'], 2)
+                    node.wait(node.send(node.arm, ARM, [ARM_PRESETS[a.carry]], 3.0 / a.speed), 10 / a.speed)
+                    time.sleep(2.0)
+                    h2, t2, p2, c2 = node.holding()
+                    run.update(grip_closed=p1, grip_closed_effort=c1, held_closed=h1,
+                               grip_hold=p2, grip_hold_effort=c2, auto_held=h2, auto_held_team=t2,
+                               cycle_s=round(time.time() - run['t_start'], 2))
+                    print(f'닫힘: 위치 {p1} 전류 {c1}   {a.carry} 2 s: 위치 {p2} 전류 {c2}'
+                          f'  → held(v2, |전류|≥{HELD_A_V2})={h2}  팀 규칙={t2}')
+                r = ask('\n집기 성공? (y=들어 올린 자세에서 2초 물고 있음 / n=실패 / u=미확인): ', ('y', 'n', 'u'))
+                run['result'] = {'y': 'success', 'n': 'fail', 'u': 'unknown'}[r]
+                if a.place != 'none' and go == 'y':
+                    if ask(f'놓기 진행({a.place})? (y/n): ', ('y', 'n')) == 'y':
+                        tp = time.time()
+                        node.wait(node.send(node.arm, ARM, [ARM_PRESETS[a.place]], 4.0 / a.speed), 12 / a.speed)
+                        time.sleep(0.5)
+                        node.wait(node.send(node.grip, [GRIP], [[GRIP_OPEN]], 1.0 / a.speed), 5 / a.speed)
+                        time.sleep(0.5)
+                        node.wait(node.send(node.arm, ARM, [ARM_PRESETS[a.carry]], 4.0 / a.speed), 12 / a.speed)
+                        placed = True
+                        run['place_s'] = round(time.time() - tp, 2)
+                        run['cycle_place_s'] = round(time.time() - run['t_start'], 2)
+                        pr = ask('놓기 성공? (y=수거함 안 / n=밖·걸림 / u=미확인): ', ('y', 'n', 'u'))
+                        run['place_result'] = {'y': 'success', 'n': 'fail', 'u': 'unknown'}[pr]
+                        run['place_note'] = input('놓기 메모(위치·걸림 등, 엔터=없음): ').strip()
+                if not placed and ask('그리퍼 열기(물체를 손으로 받을 준비 후)? (y/n): ', ('y', 'n')) == 'y':
+                    node.wait(node.send(node.grip, [GRIP], [[GRIP_OPEN]], 1.0 / a.speed), 5 / a.speed)
+            else:
+                run['result'] = 'dry'
+        except (RuntimeError, ValueError, KeyboardInterrupt) as e:
+            node.cancel_all()
+            run['result'] = 'aborted'; run['reason'] = str(e) or 'Ctrl+C'
+            run.setdefault('approach_end', approach_end or 'before_start')
+            print(f'\n중단: {run["reason"]}')
+            if not isinstance(e, KeyboardInterrupt): traceback.print_exc()
+        finally:
+            run['end'] = datetime.datetime.now().isoformat(timespec='seconds')
+            with open(os.path.join(a.out, 'runs.jsonl'), 'a') as rf:
+                rf.write(json.dumps(run, ensure_ascii=False) + '\n')     # 실패·중단도 기록(분모 포함)
+            try:
+                node.pub_log.publish(String(data=json.dumps(dict(run, kind='run_summary'), ensure_ascii=False)))
+                time.sleep(0.2)
+            except Exception:
+                pass                                                    # Ctrl+C로 ROS가 먼저 꺼진 경우
+            print(json.dumps(run, ensure_ascii=False, indent=1))
+            f.close()
+        return run
+
+    def place_test(preset):
+        """VLA 없이 운반 자세(--carry) → 놓기 자세 → 운반 자세. 그리퍼 끝 위치(FK)를 출력해 수거함 치수와 비교"""
+        t0 = time.time()
+        while node.joint('joint1') is None:
+            if time.time() - t0 > a.wait: raise RuntimeError('관절값 없음')
             time.sleep(0.2)
-        except Exception:
-            pass                                                    # Ctrl+C로 ROS가 먼저 꺼진 경우
-        print(json.dumps(run, ensure_ascii=False, indent=1))
-        f.close()
+        for c in (node.arm,):
+            if not c.wait_for_server(timeout_sec=15): raise RuntimeError('액션 서버 없음(15 s)')
+        for name in (a.carry, preset, a.carry):
+            q = np.array(ARM_PRESETS[name])
+            print(f'  → {name} {q.tolist()}  그리퍼 끝(FK) {np.round(fk(q), 3).tolist()} m')
+            input('    엔터 = 이동 (Ctrl+C = 중단) ')
+            node.wait(node.send(node.arm, ARM, [q], 4.0 / a.speed), 12 / a.speed)
+        print('놓기 자세 시험 끝')
+
+    try:
+        if a.place_test:
+            place_test(a.place_test)
+        elif not a.session:
+            trial = a.trial_id or f"v4_{datetime.datetime.now():%m%d_%H%M%S}"
+            if os.path.exists(os.path.join(a.out, trial)): raise SystemExit(f'회차 ID 중복: {trial}')
+            run_trial(a.task, trial, a.cond)
+        else:
+            tasks = [f'pick up the {p} {o}' for p in ('standing', 'lying') for o in ('can', 'bottle', 'carton')]
+            prefix = a.prefix or (('e_' if a.mode == 'eval_unit' else 'p_') + f'{datetime.datetime.now():%m%d}_')
+            summary = []
+            print(f'\n[세션] mode={a.mode} send={a.send} 접두어 {prefix}  (끝내기: 명령문 번호에서 q)')
+            while True:
+                print('\n명령문: ' + '  '.join(f'{i + 1}) {t[12:]}' for i, t in enumerate(tasks)))
+                v = input('번호(1~6, q=끝): ').strip().lower()
+                if v == 'q': break
+                if v not in [str(i) for i in range(1, 7)]: continue
+                task = tasks[int(v) - 1]
+                nums = [int(d[len(prefix):]) for d in os.listdir(a.out)
+                        if d.startswith(prefix) and d[len(prefix):].isdigit()]
+                sug = f'{prefix}{(max(nums) + 1 if nums else 1):02d}'
+                trial = input(f'회차 ID (엔터 = {sug}): ').strip() or sug
+                if os.path.exists(os.path.join(a.out, trial)):
+                    print(f'  회차 ID 중복: {trial}'); continue
+                cond = input('조건 메모(위치·방향·방해물 등): ').strip()
+                r = run_trial(task, trial, cond)
+                summary.append((trial, task[12:], r.get('result'), r.get('auto_held'), r.get('cycle_s')))
+            print('\n[세션 요약]')
+            for row in summary: print('  ', *row)
+    finally:
         try: rclpy.shutdown()
         except Exception: pass
 
