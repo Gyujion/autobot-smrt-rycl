@@ -140,8 +140,11 @@ def start(context):
                 launch_arguments={
                     'camera_namespace': '', 'camera_name': 'camera', 'align_depth.enable': 'true', 'log_level': 'warn',
                     'enable_sync': 'true',
-                    'rgb_camera.color_profile': '640,480,15', 'depth_module.depth_profile': '640,480,15',
-                    'depth_module.infra_profile': '640,480,15',
+                    # depth 6 fps: it streams all the time (localizer, 5 Hz) and at 15 fps the depth copies flooded the
+                    # Pi's Wi-Fi (bag 2026-12-05: /scan 2.7 Hz, collision_monitor stopped the robot). Color stays at
+                    # 15 fps: only INSPECT / PICK subscribe to it, and the VLA runs at 15 Hz
+                    'rgb_camera.color_profile': '640,480,15', 'depth_module.depth_profile': '640,480,6',
+                    'depth_module.infra_profile': '640,480,6',
                     'enable_infra1': str(stereo).lower(), 'enable_infra2': str(stereo).lower(),
                     # compressed formats (color JPEG, depth PNG); stereo also turns the IR emitter off (its pattern spoils
                     # stereo matching)

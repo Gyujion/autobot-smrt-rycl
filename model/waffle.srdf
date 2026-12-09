@@ -26,29 +26,40 @@
         <joint name="joint3" value="1.2303"/>
         <joint name="joint4" value="0.7583"/>
     </group_state>
-    <!-- PATROL observation pose G (12-03, wrist D435 sees the floor 0.20-1.0 m ahead; arm inside the body at any joint1) -->
+    <!-- PATROL observation pose = the team VLA demo start pose (docs/data/teleop_v3.md, armdash x, 12-08 user): the demos start here.
+         Wrist D435 sees the floor 0.00-0.54 m ahead of the bumper (centre 0.20; the old pose G saw 0.11-1.11 m).
+         Old G: -0.86, -0.38, 1.43 -->
     <group_state name="observe" group="arm">
         <joint name="joint1" value="0"/>
-        <joint name="joint2" value="-0.86"/>
-        <joint name="joint3" value="-0.38"/>
-        <joint name="joint4" value="1.43"/>
+        <joint name="joint2" value="-0.446"/>
+        <joint name="joint3" value="-1.072"/>
+        <joint name="joint4" value="1.985"/>
     </group_state>
-    <!-- INSPECT/REINSPECT close look (pose D, 12-03: floor 0.20-0.70 m ahead) -->
+    <!-- INSPECT/REINSPECT close look (pose D, 12-03: floor 0.20-0.70 m ahead). Used with the gripper fully open (0.0225):
+         mission_fsm move_arm('look') opens it (12-08) -->
     <group_state name="look" group="arm">
         <joint name="joint1" value="0"/>
         <joint name="joint2" value="-1.11"/>
         <joint name="joint3" value="1.01"/>
         <joint name="joint4" value="0.27"/>
     </group_state>
-    <!-- PICK start (12-05, set in the sim GUI): the wrist camera sees the whole object at the PICK_X 0.22 m stop, clear
-         of the fingers, and +-30 deg around it. The SmolVLA sim carton demos start here; floor beyond ~0.3 m is out of view. -->
+    <!-- PICK start = the team VLA demo start pose (docs/data/teleop_v3.md, 12-08 user), where the approach demos start; same as
+         observe. Old (12-05 sim GUI, vla/ sim teacher): -0.62, -0.58, 1.9 -->
     <group_state name="ready" group="arm">
         <joint name="joint1" value="0"/>
-        <joint name="joint2" value="-0.62"/>
-        <joint name="joint3" value="-0.58"/>
-        <joint name="joint4" value="1.9"/>
+        <joint name="joint2" value="-0.446"/>
+        <joint name="joint3" value="-1.072"/>
+        <joint name="joint4" value="1.985"/>
     </group_state>
-    <!-- carrying to a bin: the observe pose G, inside the body at any joint1 (handoff_tools/arm_reach.py) -->
+    <!-- CHECK_BINS: read the AprilTag on the bin's inner back wall when docked: stow with the wrist raised (joint4 0.76 -> 0.60).
+         Real robot 12-09: tag36h11 id 32 seen, 74 px wide, centre (416, 116) in the 640x480 wrist colour image -->
+    <group_state name="bin_tag" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="-1.7191"/>
+        <joint name="joint3" value="1.2303"/>
+        <joint name="joint4" value="0.60"/>
+    </group_state>
+    <!-- carrying to a bin: the old observe pose G (12-03), inside the body at any joint1 (handoff_tools/arm_reach.py) -->
     <group_state name="carry" group="arm">
         <joint name="joint1" value="0"/>
         <joint name="joint2" value="-0.86"/>
