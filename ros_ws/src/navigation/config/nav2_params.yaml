@@ -175,11 +175,13 @@ controller_server:
       # --- MPPI ---
       time_steps: 40
       model_dt: 0.05
-      model_delay_vx: 0.0
+      # the real robot answers a command 0.22 s later (cmd_vel -> odom cross-correlation 0.99, Wi-Fi + Pi 50 Hz loop,
+      # bag 12-09 mission_1209_7): with 0 delay and odom feedback MPPI over-corrected every cycle (fwd/back 49 flips/min)
+      model_delay_vx: 0.22
       model_delay_vy: 0.0
-      model_delay_wz: 0.0
+      model_delay_wz: 0.22
       batch_size: 1000
-      open_loop: false
+      open_loop: true  # start each cycle from the last command, not the 0.22 s late odom velocity
       ax_max: 1.0
       ax_min: -1.0
       ay_max: 0.0
@@ -189,7 +191,7 @@ controller_server:
       vy_std: 0.0
       wz_std: 0.6
       vx_max: 0.18
-      vx_min: 0.0  # no reversing (was -0.08): fwd/back flipped 124 times in 288 s, median 0.25 s, a third of motion backwards (bag 12-09 mission_1209_5); DOCK/UNDOCK/APPROACH drive /cmd_vel directly
+      vx_min: -0.08  # reversing allowed: vx_min 0 clipped half the samples at 0 and the validator rejected the rest (1028 soft resets, patrol legs all timed out, bag 12-09 mission_1209_6)
       vy_max: 0.0
       wz_max: 1.0
       iteration_count: 1
@@ -240,7 +242,7 @@ controller_server:
         enabled: true
         cost_power: 1
         cost_weight: 5.0
-        threshold_to_consider: 0.3
+        threshold_to_consider: 0.3  # 0.0 (also near the goal) doubled the flips (26 -> 49 /min, bag 12-09 mission_1209_7)
       # footprint, not a circle: the robot is a 0.29 x 0.32 box in a 1.86 m arena
       CostCritic:
         enabled: true
