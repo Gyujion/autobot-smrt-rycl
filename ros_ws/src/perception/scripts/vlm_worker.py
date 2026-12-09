@@ -15,7 +15,7 @@ torch와 transformers >= 5가 있는 다른 가상환경도 사용할 수 있다
   none(바닥) 점수도 같이 내지만 물체 유무는 깊이(localizer)로 정한다(팀 결정): vlm_node 는 none 1 등을 '모름' 으로 다룸.
 출력: 최초 한 번 {"ready": true, ...}. 이후 요청마다
 {"jpeg": base64, "box": [x0, y0, x1, y1] 또는 null, "ask": bool} ->
-{"probs": {"can": p, "bottle": p, "carton": p, "none": p}, "margin": 1등-2등, "ms": n}
+{"probs": {"can": p, "bottle": p, "carton": p, "box": p, "none": p}, "margin": 1등-2등, "ms": n}
 (+ "ask" 면 기록용 자유 답 "answer"). 오류 시 {"error": ...}.
 """
 import base64
@@ -32,9 +32,12 @@ MODEL = 'HuggingFaceTB/SmolVLM2-500M-Video-Instruct'
 QUESTION = 'What is this object?'
 PREFIX = 'The object is a'
 # 종류 이름 = VLA 지시문 단어("approach the {can|bottle|carton}"). 동의어는 실물 첫 프레임 자유 답에서 자주 나온 표현
+# box(12-09 bag): 경기장 장애물 상자(갈색 골판지 205 x 205 x 70 mm)가 carton 으로 잡혀 수거함 앞을 막음 -> 따로 둠.
+# 그래서 carton 에서 그냥 'box' 는 뺌(juice box · box of milk 는 종이팩 표현이라 남김)
 SYNONYMS = {'can': ['can', 'soda can', 'can of soda', 'Coca-Cola can'],
             'bottle': ['bottle', 'plastic bottle', 'water bottle', 'bottle of water'],
-            'carton': ['carton', 'box', 'milk carton', 'juice box', 'box of milk'],
+            'carton': ['carton', 'milk carton', 'juice box', 'box of milk', 'juice carton'],
+            'box': ['cardboard box', 'brown box', 'shipping box', 'brown cardboard box'],
             'none': ['floor', 'carpet']}
 
 

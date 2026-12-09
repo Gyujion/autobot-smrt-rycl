@@ -11,8 +11,12 @@
   /perception/recycling_pose        geometry_msgs/PoseStamped, base_footprint 좌표계. 위 조건의 최근접 물체
                                     (APPROACH용). position.z = 바닥 위 최고 높이(0.10 m 초과면 서 있음), orientation = yaw
 파라미터: depth_topic, info_topic, rate(Hz), gripper_mask(정규화한 손가락 영역 x0 y0 x1 y1 ...),
-wall_clearance(지도 점유 셀에서 떨어질 거리, m).
+wall_clearance(지도 점유 셀에서 떨어질 거리, m), bin_zone_x(이 x 넘는 후보 = 수거함 칸 안, 버림, m).
+후보에서 빼는 것(12-09 bag): 장애물 상자(localize.is_obstacle), 잘리지 않고 본 상자 자리 BOX_R 안(잘려 작게 보여도),
+지도 벽 근처, 수거함 구역. 디버그(bag · RViz): /perception/candidates_debug(JSON, 군집마다 크기 · 판정) ·
+/perception/candidate_markers(MarkerArray: 초록 = 후보, 빨강 = 뺀 것 + 이유).
 """
+import json
 import math
 import threading
 
@@ -21,6 +25,8 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Pose, PoseArray, PoseStamped
 from nav_msgs.msg import OccupancyGrid
+from std_msgs.msg import String
+from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
@@ -30,6 +36,7 @@ from tf2_ros import Buffer, TransformListener
 from localize import is_obstacle, objects, points_from_depth, transform
 
 RESULT = QoSProfile(depth=1)
+BOX_R = 0.20  # 단위 m: 잘리지 않고 본 장애물 상자 자리에서 이 안의 후보는 버림(상자가 일부만 보여 작게 나와도)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
@@ -59,6 +66,8 @@ class Localizer(Node):
         # 들어오는 로봇 부품이 실물에서 보이면 그것만 가림. 측정 도구 handoff_tools/measure_gripper_mask.py
         self.mask_boxes = list(p('gripper_mask', [0.0, 0.0, 0.0, 0.0]).value)
         self.wall_clearance = p('wall_clearance', 0.06).value
+        self.bin_zone_x = p('bin_zone_x', 1.85).value  # map_6: 수거함 입구 x 1.95, 칸막이 끝 1.95~2.05
+        self.boxes = []  # map (x, y): 잘리지 않고 본 장애물 상자
         rate = p('rate', 5.0).value
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
@@ -69,6 +78,8 @@ class Localizer(Node):
         self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         self.candidates = self.create_publisher(PoseArray, '/perception/recycling_candidates', RESULT)
         self.nearest = self.create_publisher(PoseStamped, '/perception/recycling_pose', RESULT)
+        self.debug_pub = self.create_publisher(String, '/perception/candidates_debug', 10)
+        self.markers_pub = self.create_publisher(MarkerArray, '/perception/candidate_markers', 10)
         self.create_timer(1.0 / rate, self.tick)
 
     def on_map(self, msg):
@@ -83,6 +94,49 @@ class Localizer(Node):
         c, r = int((x - i.origin.position.x) / i.resolution), int((y - i.origin.position.y) / i.resolution)
         inside = 0 <= r < self.dist.shape[0] and 0 <= c < self.dist.shape[1]
         return not inside or self.dist[r, c] < self.wall_clearance
+
+    def verdict(self, o, mx, my):
+        """군집 판정: candidate 또는 뺀 이유(box · box_memory · bin_zone · wall)."""
+        if is_obstacle(o):
+            if not o['edge'] and all(math.hypot(mx - x, my - y) > 0.10 for x, y in self.boxes):
+                self.boxes.append((float(mx), float(my)))  # 잘리지 않은 상자: 자리 기억(나중에 잘려 작게 보여도 버림)
+            return 'box'
+        if any(math.hypot(mx - x, my - y) < BOX_R for x, y in self.boxes):
+            return 'box_memory'
+        if mx > self.bin_zone_x:
+            return 'bin_zone'
+        if self.near_wall(mx, my):
+            return 'wall'
+        return 'candidate'
+
+    def publish_markers(self, debug, stamp):
+        """RViz: 이번 프레임 군집(초록 = 후보, 빨강 = 뺀 것) + 판정 글자, 기억한 상자 자리(갈색). 0.5 s 뒤 사라짐."""
+        arr = MarkerArray()
+        for i, c in enumerate(debug):
+            for k, kind in enumerate((Marker.SPHERE, Marker.TEXT_VIEW_FACING)):
+                m = Marker(type=kind, id=2 * i + k, ns='localizer_clusters')
+                m.header.frame_id, m.header.stamp = 'map', stamp
+                m.pose.position.x, m.pose.position.y, m.pose.orientation.w = c['x'], c['y'], 1.0
+                m.lifetime.nanosec = 500_000_000
+                ok = c['verdict'] == 'candidate'
+                if kind == Marker.SPHERE:
+                    m.scale.x = m.scale.y = m.scale.z = 0.05
+                    m.pose.position.z = c['top']
+                    m.color.r, m.color.g, m.color.b = (0.1, 0.9, 0.1) if ok else (0.95, 0.1, 0.1)
+                else:
+                    m.scale.z, m.pose.position.z = 0.04, c['top'] + 0.08
+                    m.text = f"{c['verdict']} h{c['top'] * 100:.0f} L{c['size'] * 100:.0f}{' edge' if c['edge'] else ''}"
+                    m.color.r = m.color.g = m.color.b = 1.0
+                m.color.a = 1.0
+                arr.markers.append(m)
+        for i, (x, y) in enumerate(self.boxes):
+            m = Marker(type=Marker.CUBE, id=i, ns='localizer_boxes')
+            m.header.frame_id, m.header.stamp = 'map', stamp
+            m.pose.position.x, m.pose.position.y, m.pose.position.z, m.pose.orientation.w = x, y, 0.1, 1.0
+            m.scale.x, m.scale.y, m.scale.z = 0.2, 0.2, 0.2
+            m.color.r, m.color.g, m.color.b, m.color.a = 0.55, 0.35, 0.15, 0.6
+            arr.markers.append(m)
+        self.markers_pub.publish(arr)
 
     def mask(self, h, w):
         m = np.zeros((h, w), bool)
@@ -113,20 +167,22 @@ class Localizer(Node):
                 base = self.tf.lookup_transform('map', 'base_footprint', Time())
             except Exception:
                 return
-        pts = points_from_depth(d, info.k, mask=self.mask(*d.shape))
+        pts, edge = points_from_depth(d, info.k, mask=self.mask(*d.shape), edges=True)
         t = cam.transform
-        found = objects(transform(pts, quat_matrix(t.rotation), [t.translation.x, t.translation.y, t.translation.z]))
+        found = objects(transform(pts, quat_matrix(t.rotation), [t.translation.x, t.translation.y, t.translation.z]), edge)
         b = base.transform
         rb, tb = quat_matrix(b.rotation), np.array([b.translation.x, b.translation.y, b.translation.z])
         base_yaw = math.atan2(rb[1, 0], rb[0, 0])
         arr = PoseArray()
         arr.header.frame_id, arr.header.stamp = 'map', depth.header.stamp
-        keep = []
+        keep, debug = [], []
         for o in found:
-            if is_obstacle(o):
-                continue
             mx, my, _ = rb @ [o['x'], o['y'], 0.0] + tb
-            if self.near_wall(mx, my):
+            verdict = self.verdict(o, mx, my)
+            debug.append(dict(x=round(float(mx), 3), y=round(float(my), 3), bx=round(o['x'], 3), by=round(o['y'], 3),
+                              top=round(o['top'], 3), size=round(o['size'], 3), width=round(o['width'], 3),
+                              points=o['points'], edge=o['edge'], verdict=verdict))
+            if verdict != 'candidate':
                 continue
             pose = Pose()
             pose.position.x, pose.position.y, pose.position.z = float(mx), float(my), o['top']
@@ -134,6 +190,9 @@ class Localizer(Node):
             arr.poses.append(pose)
             keep.append(o)
         self.candidates.publish(arr)
+        self.debug_pub.publish(String(data=json.dumps(dict(stamp=stamp.nanoseconds * 1e-9, clusters=debug,
+                                                           boxes=[[round(x, 3), round(y, 3)] for x, y in self.boxes]))))
+        self.publish_markers(debug, depth.header.stamp)
         if keep:
             o = min(keep, key=lambda o: math.hypot(o['x'], o['y']))
             msg = PoseStamped()
