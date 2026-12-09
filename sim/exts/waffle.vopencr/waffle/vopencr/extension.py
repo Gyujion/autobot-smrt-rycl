@@ -69,9 +69,14 @@ WHEEL_MAX_EFFORT = 3.0  # Nm, the drive's cap (XM430-W210 stall)
 # it is the load, not the cable); sliding (sweeps at 0.2 / 0.5 rad/s) lift 0.13-0.15 x (0.04-0.13 before), back-drive
 # 0.38-0.59 x (unchanged). The stow sag when lifting in ends where the drive meets the sliding limit, so the lift
 # sliding value sets it (real 2.06-2.28 deg).
+# Lift sliding 0.14 -> 0 (2026-12-09, run.py arm and joint3, the bringup on the Pi against the same runs sim-only):
+# with it the sim stopped every lift at the sliding balance (1 + 0.14) x gravity / stiffness, 0.3-0.7 deg below the
+# real joint2 and joint3 (the real step stops at gravity / stiffness, a fast raw step above it); without it the lift
+# stops are 0.2-0.4 deg closer and the lifting sweep current is the real one (joint2 -0.288 / real -0.277 A, was
+# -0.329; joint3 -0.30 / -0.32, was -0.34). Why the 12-02 sweeps read 0.13-0.15 is not known.
 # (static, sliding) x |gravity torque|, plus a constant (joint1 has no load):
 ARM_FRICTION_BACK = (0.75, 0.48)
-ARM_FRICTION_LIFT = (0.4, 0.14)
+ARM_FRICTION_LIFT = (0.4, 0.0)
 ARM_FRICTION_C = (0.015, 0.01)  # Nm
 ARM_STICK_VEL = 0.01  # rad/s: a slipping joint slower than this sticks again
 # The stick spring: stiff against the servo's 18.9 Nm/rad (0.1 deg at the limit) and inside the explicit-step limits of
@@ -235,8 +240,12 @@ class Plant:
         sliding limit until the joint stops again. A sign(velocity) switch chattered at 0.1 rad/s here (low inertia,
         explicit effort at 200 Hz) around the frictionless sag. The limit on the side that holds the joint up against
         gravity is the back-drive one, on the other side the lift one. Also with the torque off: the gears are still
-        there."""
-        q, qd = self.arm_q[:4], self.arm_qd[:4]
+        there. The gears hold the servo side, which the encoders read, not the link behind the hidden sag: when the
+        gravity torque changes (another joint moves) the stuck servo stays and the link bends by gain x the change, as
+        the real joint2 reading did (2026-12-09 parallel: +1.73 -> +0.90 deg as joint3 went 1 -> -46 deg, 0.72 deg from
+        the sag gain; anchored at the link the sim read a constant)."""
+        q = self.arm_q[:4] - arm_sag(self.arm_q, self.sag_gain)[:4]
+        qd = self.arm_qd[:4]
         gravity = np.array(self.j.view.get_gravity_compensation_forces())[0, self.gravity_cols]
         if self.anchor is None:
             self.anchor, self.slipping = q.copy(), np.zeros(4, bool)
