@@ -124,7 +124,10 @@ INSTANT_S = 1.0        # 이보다 빨리 끝난 실패 = 즉시 실패
 STUCK_N = 6            # 연속 즉시 실패 이만큼이면 NAV_STUCK 으로 정지(INIT)
 GOAL_SHIFT = 0.30      # 목표가 장애물 위면 이 반경 안 가장 가까운 빈 칸으로 옮김
 PATROL_NEAR = 0.20     # 순찰 점은 이만큼 가까우면 도착(12-09 1209_9: 14 cm 앞에서 MPPI 가 36 s 머뭇거림)
-REINSPECT_TURN = 0.35  # REINSPECT: 제자리에서 이만큼(rad, 20°) 돌아 손가락이 물체를 가리지 않게(12-09 1209_8 look 자세에서 가림)
+# REINSPECT 손가락 피하기(12-09 1209_8 look 자세에서 손가락이 종이팩을 가림): 손목 컬러 640 px 에서 손가락은 x 165~300 px
+# (화면 가운데보다 왼쪽, 빈 바닥 프레임에서 잼, 카메라와 같은 link5 라 팔 자세와 무관). 물체(반폭 OBJ_HALF m)가 손가락 오른쪽
+# 또는 왼쪽으로 완전히 나오는 회전 중 작은 쪽만 돎(정면 물체면 반시계 5~8°), 이미 안 가리면 안 돎, 최대 MAX_TURN
+FINGER_PX, IMG_CX, FOCAL_PX, OBJ_HALF, MAX_TURN = (165, 300), 320, 462.0, 0.05, 0.35
 # 수거함 준비 위치가 막혔을 때(12-09 bag: 수거함 앞 장애물 상자) 옮겨 볼 자리: 수거함 정면 선을 따라 뒤로(-x) 당기고 y 를 조금
 BIN_PULL = (0.0, 0.05, 0.10, 0.15, 0.20, 0.25)
 BIN_SIDE = (0.0, 0.04, -0.04, 0.07, -0.07)  # 수거함 칸 반폭 0.12: DOCK 직진에서 뒷벽이 정면 LiDAR 에 남는 범위
@@ -316,10 +319,10 @@ class MissionFSM(Node):
                 o = next((o for o in self.seen_objects if math.hypot(o['x'] - x, o['y'] - y) < OBJECT_MERGE), None)
                 q = p.orientation  # localizer: z = 바닥 위 최고 높이, yaw = 긴 축(PCA, map)
                 top, axis = p.position.z, math.atan2(2 * q.w * q.z, 1 - 2 * q.z * q.z)
-                if o:
-                    o.update(x=x, y=y, top=top, axis=axis, hits=o['hits'] + 1, miss=0)  # 밀려 움직였으면 새 자리로
+                if o:  # 밀려 움직였으면 새 자리로. top_max: 지금까지 잰 가장 높은 꼭대기(화면 끝에 잘리면 낮게 잼)
+                    o.update(x=x, y=y, top=top, axis=axis, hits=o['hits'] + 1, miss=0, top_max=max(o.get('top_max', 0.0), top))
                 else:
-                    o = dict(x=x, y=y, top=top, axis=axis, hits=1, miss=0)
+                    o = dict(x=x, y=y, top=top, axis=axis, hits=1, miss=0, top_max=top)
                     self.seen_objects.append(o)
                 matched.add(id(o))
             gone = self.count_misses(matched)
@@ -1112,10 +1115,11 @@ class MissionFSM(Node):
             self.fault('NO_VLM', 'no /perception/inspect')
             return None
         target = self.pose(*self.goal)
-        with self.obj_lock:  # z = 기억한 꼭대기 높이(vlm_node: 15 cm 미만이면 box 를 carton 으로, 12-09 1209_8 종이팩)
+        with self.obj_lock:  # z = 지금까지 잰 가장 높은 꼭대기(vlm_node: 15 cm 미만이면 box 를 carton 으로, 12-09 1209_8 종이팩).
+            # 최댓값: 1209_8 의 위가 잘린 장애물 상자는 프레임마다 2.3~19.4 cm(중간 11.5)로 재졌음 -> 마지막 값이면 carton 이 될 수 있었음
             o = min(self.seen_objects, key=lambda o: math.hypot(o['x'] - self.goal[0], o['y'] - self.goal[1]), default=None)
         if o and math.hypot(o['x'] - self.goal[0], o['y'] - self.goal[1]) < SAME:
-            target.pose.position.z = float(o.get('top', 0.0))
+            target.pose.position.z = float(o.get('top_max', o.get('top', 0.0)))
         reply = self.wait(self.inspector.call_async(Inspect.Request(target=target)), 30.0)
         if reply is None:
             self.fault('TIMEOUT_INSPECT', 'no VLM answer in 30 s')
@@ -1182,8 +1186,27 @@ class MissionFSM(Node):
         12-09 1209_8: look 자세에서는 손가락이 종이팩 앞을 가려 더 나빴음."""
         if not self.move_arm('observe'):
             return 'INIT'
-        self.turn_by(REINSPECT_TURN)
+        turn = self.finger_clear_turn()
+        if turn:
+            self.event(f'reinspect: turn {math.degrees(turn):+.0f} deg so the finger does not cover the object')
+            self.turn_by(turn)
         return self.judge(self.ask_vlm(), again=True)
+
+    def finger_clear_turn(self):
+        """물체가 손가락(FINGER_PX)에 안 가리게 하는 최소 제자리 회전(rad, + = 반시계 = 물체가 화면 오른쪽으로). 0 = 안 돎."""
+        r = self.robot()
+        if r is None:
+            return 0.0
+        dx, dy = self.goal[0] - r[0], self.goal[1] - r[1]
+        dist = max(0.1, math.hypot(dx, dy))
+        b = math.remainder(math.atan2(dy, dx) - r[2], 2 * math.pi)  # 물체 방위(+ = 왼쪽)
+        x = IMG_CX - FOCAL_PX * math.tan(b)  # 화면 x(px)
+        hw = FOCAL_PX * OBJ_HALF / dist + 10  # 물체 반폭(px) + 여유
+        if x - hw >= FINGER_PX[1] or x + hw <= FINGER_PX[0]:
+            return 0.0
+        turns = [b - math.atan((IMG_CX - tx) / FOCAL_PX) for tx in (FINGER_PX[1] + hw, FINGER_PX[0] - hw)]
+        turn = min(turns, key=abs)
+        return max(-MAX_TURN, min(MAX_TURN, turn))
 
     def turn_by(self, angle, w=0.4):
         """FSM 직접 제자리 회전(odom yaw 기준). 바퀴를 못 넘겨받으면 안 돎."""
