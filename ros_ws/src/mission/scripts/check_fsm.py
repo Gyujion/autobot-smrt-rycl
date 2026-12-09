@@ -16,6 +16,7 @@
 6. 접근은 되고 그리퍼가 헛잡음(FSM 잡기 판정): 그리퍼 열고 재시도, 두 번이면 blacklisted, 수거함으로 안 감.
 7. 장애물 상자(VLM box): obstacle 로 기억하고 안 집음, 캔은 집음.
 8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 기다리다 NAV_STUCK 으로 INIT.
+9. 가짜 후보를 VLM 이 nothing 이라 함: ignored 로 지우고 캔만 수거.
 독립 ROS domain에서 실행해야 한다. 같은 domain의 다른 노드는 검증에 영향을 준다.
 """
 import threading
@@ -155,6 +156,16 @@ def main():
     assert not t.is_alive() and status == [('box', 'obstacle'), ('can', 'picked')], fsm.summary
     assert fake.picks == ['can'], fake.picks
 
+    # 9. 가짜 후보(VLM nothing): ignored 로 기억하고 장애물에서 지움, 캔만 수거
+    fake.reset_world([('can', 0.95, 0.60), ('nothing', 0.90, 1.30)])
+    fake.picks, fsm.history, fsm.n_objects = [], [], 1
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    t.join(300.0)
+    status = sorted((o['category'], o['status']) for o in fsm.summary)
+    assert not t.is_alive() and ('can', 'picked') in status and ('', 'ignored') in status, fsm.summary
+    assert fake.picks == ['can'], fake.picks
+
     # 8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 뒤로 빠지고 기다리다 STUCK_N 번이면 NAV_STUCK 으로 INIT
     fake.reset_world()
     fake.fail, fsm.history, fsm.n_objects = {'nav_now'}, [], 3
@@ -169,7 +180,7 @@ def main():
 
     print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk and stop refused; '
           f'bin unreachable: PUT_DOWN, patrol on; pick fails: blacklisted, not counted; empty grasp: opened, blacklisted; '
-          f'box: obstacle, not picked; Nav2 failing at once: NAV_STUCK after {h.count("PATROL")} tries in {took:.0f} s)')
+          f'box: obstacle, not picked; VLM nothing: ignored; Nav2 failing at once: NAV_STUCK after {h.count("PATROL")} tries in {took:.0f} s)')
     executor.shutdown()
     spin.join(2.0)
     rclpy.try_shutdown()

@@ -320,6 +320,9 @@ class FakeServers(Node):
         response.pose = request.target
         if not near or (self.absent_first and self.inspections == 1):
             return response
+        if near[0]['category'] == 'nothing':  # 가짜 후보(기둥 받침 등): LoRA 가 nothing 이라 함 -> 물체 없음
+            response.detail = 'nothing 0.95; margin 0.90 -> nothing'
+            return response
         response.present, response.category = True, near[0]['category']
         response.confidence = 0.5 if (self.unsure_first and self.inspections == 1) else 0.9
         return response

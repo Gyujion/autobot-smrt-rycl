@@ -12,9 +12,11 @@
                                     (APPROACH용). position.z = 바닥 위 최고 높이(0.10 m 초과면 서 있음), orientation = yaw
 파라미터: depth_topic, info_topic, rate(Hz), gripper_mask(정규화한 손가락 영역 x0 y0 x1 y1 ...),
 wall_clearance(지도 점유 셀에서 떨어질 거리, m), bin_zone_x(이 x 넘는 후보 = 수거함 칸 안, 버림, m).
-후보에서 빼는 것(12-09 bag): 장애물 상자(localize.is_obstacle), 잘리지 않고 본 상자 자리 BOX_R 안(잘려 작게 보여도),
-지도 벽 근처, 수거함 구역, 고정물(낮은 덩어리 바로 위에 LiDAR 점 = 기둥 받침 · 칸막이 끝). 디버그(bag · RViz): /perception/candidates_debug(JSON, 군집마다 크기 · 판정) ·
-/perception/candidate_markers(MarkerArray: 초록 = 후보, 빨강 = 뺀 것 + 이유).
+역할(12-09 사용자): "바닥 위 어디에 뭔가 있다"만. 무엇인지 · 진짜 물체인지는 VLM(INSPECT, LoRA)이 정함.
+높이 · 크기로 거르지 않음(잘린 덩어리는 높이 · 크기가 엉망이라 상자 판정이 PET · 종이팩을 버리거나 상자를 남겼음).
+위치로만 빼는 것: 지도 벽 근처(wall_clearance), 수거함 칸 안(bin_zone_x).
+디버그(bag · RViz): /perception/candidates_debug(JSON, 군집마다 크기 · 판정) · /perception/candidate_markers
+(MarkerArray: 초록 = 후보, 빨강 = 뺀 것 + 이유).
 """
 import json
 import math
@@ -30,17 +32,12 @@ from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, CompressedImage, LaserScan
+from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_ros import Buffer, TransformListener
 
-from localize import is_obstacle, objects, points_from_depth, transform
+from localize import objects, points_from_depth, transform
 
 RESULT = QoSProfile(depth=1)
-# 고정물(12-09 bag 1209_9): 낮은 덩어리(꼭대기 FIXTURE_TOP 미만 = LiDAR 높이 0.138 m 아래)인데 FIXTURE_R 안에 LiDAR 점이
-# 있으면 그 위로 키 큰 것(기둥 · 칸막이 끝)이 서 있다는 뜻 -> 받침 · 끝단. 진짜 물체는 LiDAR 점에서 0.35~0.61 m(can · pet ·
-# carton), I1 끝 (1.4, 0.4) 덩어리는 0.06 m. 서 있는 PET 처럼 키 큰 물체는 자기 몸이 LiDAR 에 걸리므로 낮은 것만 봄
-FIXTURE_TOP, FIXTURE_R = 0.12, 0.10
-BOX_R = 0.20  # 단위 m: 잘리지 않고 본 장애물 상자 자리에서 이 안의 후보는 버림(상자가 일부만 보여 작게 나와도)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
@@ -71,7 +68,6 @@ class Localizer(Node):
         self.mask_boxes = list(p('gripper_mask', [0.0, 0.0, 0.0, 0.0]).value)
         self.wall_clearance = p('wall_clearance', 0.06).value
         self.bin_zone_x = p('bin_zone_x', 1.85).value  # map_6: 수거함 입구 x 1.95, 칸막이 끝 1.95~2.05
-        self.boxes = []  # map (x, y): 잘리지 않고 본 장애물 상자
         rate = p('rate', 5.0).value
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
@@ -80,8 +76,6 @@ class Localizer(Node):
         self.create_subscription(CompressedImage, depth_topic, lambda m: setattr(self, 'depth', m), qos_profile_sensor_data)
         self.create_subscription(CameraInfo, info_topic, lambda m: setattr(self, 'info', m), 10)
         self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
-        self.scan = None
-        self.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
         self.candidates = self.create_publisher(PoseArray, '/perception/recycling_candidates', RESULT)
         self.nearest = self.create_publisher(PoseStamped, '/perception/recycling_pose', RESULT)
         self.debug_pub = self.create_publisher(String, '/perception/candidates_debug', 10)
@@ -101,44 +95,16 @@ class Localizer(Node):
         inside = 0 <= r < self.dist.shape[0] and 0 <= c < self.dist.shape[1]
         return not inside or self.dist[r, c] < self.wall_clearance
 
-    def scan_points(self):
-        """최근 /scan 을 map (N, 2) 로(스캔 시각의 TF, 없으면 최신). 스캔 · TF 가 없으면 빈 배열."""
-        s = self.scan
-        if s is None:
-            return np.zeros((0, 2))
-        try:
-            t = self.tf.lookup_transform('map', s.header.frame_id, Time.from_msg(s.header.stamp))
-        except Exception:
-            try:
-                t = self.tf.lookup_transform('map', s.header.frame_id, Time())
-            except Exception:
-                return np.zeros((0, 2))
-        r = np.asarray(s.ranges, float)
-        a = s.angle_min + np.arange(len(r)) * s.angle_increment
-        ok = np.isfinite(r) & (r > max(s.range_min, 0.15)) & (r < s.range_max)
-        pts = np.c_[r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]), np.zeros(ok.sum())]
-        q, tr = t.transform.rotation, t.transform.translation
-        return transform(pts, quat_matrix(q), [tr.x, tr.y, tr.z])[:, :2]
-
-    def verdict(self, o, mx, my, lidar=None):
-        """군집 판정: candidate 또는 뺀 이유(box · box_memory · bin_zone · wall)."""
-        if is_obstacle(o):
-            if not o['edge'] and all(math.hypot(mx - x, my - y) > 0.10 for x, y in self.boxes):
-                self.boxes.append((float(mx), float(my)))  # 잘리지 않은 상자: 자리 기억(나중에 잘려 작게 보여도 버림)
-            return 'box'
-        if any(math.hypot(mx - x, my - y) < BOX_R for x, y in self.boxes):
-            return 'box_memory'
+    def verdict(self, o, mx, my):
+        """군집 판정(위치로만): candidate, 수거함 칸 안(bin_zone), 지도 벽 근처(wall)."""
         if mx > self.bin_zone_x:
             return 'bin_zone'
-        if lidar is not None and len(lidar) and o['top'] < FIXTURE_TOP and \
-                np.min(np.hypot(lidar[:, 0] - mx, lidar[:, 1] - my)) < FIXTURE_R:
-            return 'fixture'
         if self.near_wall(mx, my):
             return 'wall'
         return 'candidate'
 
     def publish_markers(self, debug, stamp):
-        """RViz: 이번 프레임 군집(초록 = 후보, 빨강 = 뺀 것) + 판정 글자, 기억한 상자 자리(갈색). 0.5 s 뒤 사라짐."""
+        """RViz: 이번 프레임 군집(초록 = 후보, 빨강 = 뺀 것) + 판정 글자. 0.5 s 뒤 사라짐."""
         arr = MarkerArray()
         for i, c in enumerate(debug):
             for k, kind in enumerate((Marker.SPHERE, Marker.TEXT_VIEW_FACING)):
@@ -157,13 +123,6 @@ class Localizer(Node):
                     m.color.r = m.color.g = m.color.b = 1.0
                 m.color.a = 1.0
                 arr.markers.append(m)
-        for i, (x, y) in enumerate(self.boxes):
-            m = Marker(type=Marker.CUBE, id=i, ns='localizer_boxes')
-            m.header.frame_id, m.header.stamp = 'map', stamp
-            m.pose.position.x, m.pose.position.y, m.pose.position.z, m.pose.orientation.w = x, y, 0.1, 1.0
-            m.scale.x, m.scale.y, m.scale.z = 0.2, 0.2, 0.2
-            m.color.r, m.color.g, m.color.b, m.color.a = 0.55, 0.35, 0.15, 0.6
-            arr.markers.append(m)
         self.markers_pub.publish(arr)
 
     def mask(self, h, w):
@@ -204,10 +163,9 @@ class Localizer(Node):
         arr = PoseArray()
         arr.header.frame_id, arr.header.stamp = 'map', depth.header.stamp
         keep, debug = [], []
-        lidar = self.scan_points() if found else None
         for o in found:
             mx, my, _ = rb @ [o['x'], o['y'], 0.0] + tb
-            verdict = self.verdict(o, mx, my, lidar)
+            verdict = self.verdict(o, mx, my)
             debug.append(dict(x=round(float(mx), 3), y=round(float(my), 3), bx=round(o['x'], 3), by=round(o['y'], 3),
                               top=round(o['top'], 3), size=round(o['size'], 3), width=round(o['width'], 3),
                               points=o['points'], edge=o['edge'], verdict=verdict))
@@ -215,14 +173,13 @@ class Localizer(Node):
                 continue
             pose = Pose()
             # z = 꼭대기 높이, 화면 끝에 잘린 덩어리는 0(모름): 잘리면 높이가 엉망(12-09: 위가 잘린 상자 8~21 cm, 캔 5.8~13.4 cm,
-            # 다 보일 때는 캔 13.2~13.5 · 종이팩 3.7~4.1). FSM 은 0 이 아닌 값 중 최댓값으로 box / carton 을 가름
+            # 다 보일 때는 캔 13.2~13.5 · 종이팩 3.7~4.1). 높이는 누움 · 서 있음(VLA 지시문, 접근 방향)에만 씀
             pose.position.x, pose.position.y, pose.position.z = float(mx), float(my), 0.0 if o['edge'] else o['top']
             pose.orientation = yaw_quat(o['yaw'] + base_yaw)
             arr.poses.append(pose)
             keep.append(o)
         self.candidates.publish(arr)
-        self.debug_pub.publish(String(data=json.dumps(dict(stamp=stamp.nanoseconds * 1e-9, clusters=debug,
-                                                           boxes=[[round(x, 3), round(y, 3)] for x, y in self.boxes]))))
+        self.debug_pub.publish(String(data=json.dumps(dict(stamp=stamp.nanoseconds * 1e-9, clusters=debug))))
         self.publish_markers(debug, depth.header.stamp)
         if keep:
             o = min(keep, key=lambda o: math.hypot(o['x'], o['y']))

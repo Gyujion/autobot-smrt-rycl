@@ -9,8 +9,8 @@
 종류(can | bottle | carton | box | none) 점수를 낸다(판정 방식은 vlm_worker 설명). VLM 가상환경의 Python으로 실행하며 JSON 한 줄씩 주고받는다.
 판정(팀 규칙, 12-08): 1 등이 none 이거나 1·2 등 차이가 --margin(기본 0.2) 미만이면 '모름' = category '' · confidence 0
   -> FSM 이 REINSPECT(두 번이면 UNKNOWN_OBJECT). 그 밖이면 category(can | pet | carton | box, bottle = pet, box = 장애물 상자) · confidence 1.
-  물체 유무는 깊이(localizer 후보)로 이미 정해졌으므로 present 는 항상 true: VLM 으로 '없음' 을 판정하지 않음
-  (VLM 은 잡음 영상에도 자신 있게 답함, 팀 VLM 문서 1-1).
+  12-09: LoRA(--adapter, 객관식)면 1 등 nothing 이 차이 --margin 이상일 때 present false(물체 없음, FSM ignored).
+  주관식(어댑터 없음)은 빈 바닥을 못 가려(0 %) 예전처럼 present 항상 true.
 pose는 localizer가 검출한 목표에서 0.15 m 이내 후보를 사용하고, 없으면 요청 목표를 그대로 사용한다.
 모델이 무거워 매 프레임 실행하지 않고 요청이 있을 때만 추론한다(약 1.2 s).
 --ask (또는 VLM_ASK=1): 기록용으로 자유 답도 생성해 로그에 남김(판정에는 안 씀, +0.3 s).
@@ -42,8 +42,6 @@ from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
 CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton', 'box': 'box'}  # vlm_worker 종류 -> FSM 분류(box = 장애물 상자)
-TALL_TOP = 0.17  # 단위 m: LoRA(객관식, box 종류 없음)가 carton 이라 해도 이보다 높으면 장애물 상자(세워서 20.5 cm, 종이팩은 10 cm 안팎)
-SMALL_TOP = 0.15  # 단위 m: 요청 target z(FSM 이 기억한 꼭대기 높이)가 이보다 낮으면 box(장애물 상자, 세워서 20.5 cm)일 수 없음
 CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
 TIMEOUT = 30.0  # 응답 한 번의 제한 시간(s)(동의어 15 개 점수 약 1.2 s + --ask 면 자유 답)
 
@@ -87,9 +85,10 @@ class Worker:
 
 
 class VlmNode(Node):
-    def __init__(self, worker, ask=False, save=None, margin=0.2):
+    def __init__(self, worker, ask=False, save=None, margin=0.2, adapter=''):
         super().__init__('vlm_node')
         self.worker, self.ask, self.save, self.n, self.margin = worker, ask, save, 0, margin
+        self.adapter = adapter  # LoRA(객관식)면 nothing 을 '물체 없음'으로 믿음
         self.image = self.info = None
         self.candidates = None
         self.tf = Buffer()
@@ -149,21 +148,14 @@ class VlmNode(Node):
         if not reply or 'probs' not in reply:
             self.get_logger().warning(f'no VLM answer: {reply}')
             return response
-        top = request.target.pose.position.z
-        if 0.0 < top < SMALL_TOP and 'box' in reply['probs']:
-            # 12-09 bag 1209_8: 누운 주스 종이팩(높이 3 cm)이 carton 0.33 / box 0.28 로 갈려 '모름'. 상자는 세워서만 나오고 작은
-            # 상자 모양은 종이팩뿐 -> 낮은 물체의 box 점수는 carton 으로 합침(경기 물체는 can · pet · carton · 장애물 상자뿐)
-            probs = dict(reply['probs'])
-            probs['carton'] = probs.get('carton', 0.0) + probs.pop('box')
-            probs['box'] = 0.0
-            top2 = sorted(probs.values(), reverse=True)
-            reply = dict(reply, probs=probs, margin=round(top2[0] - top2[1], 4), merged_box=True, top=round(top, 3))
         label = max(reply['probs'], key=reply['probs'].get)
-        if label == 'none' or reply['margin'] < self.margin:
+        if label == 'none' and reply['margin'] >= self.margin and self.adapter:
+            # 12-09 사용자: localizer 는 '어디에 뭔가'만, 진짜 물체인지는 VLM. lora_v2 는 nothing(빈 바닥)을 학습해 확실하면 '없음'
+            # -> FSM 이 ignored 로 기억 · 장애물에서 지움(REINSPECT 안 함). 주관식(어댑터 없음)은 빈 바닥 0 % 라 예전처럼 모름
+            response.present = False
+            label = 'nothing'
+        elif label == 'none' or reply['margin'] < self.margin:
             label = 'unknown'
-        tall = label == 'carton' and 'box' not in reply['probs'] and top >= TALL_TOP
-        if tall:  # 12-09: lora_v2 는 장애물 상자를 carton 0.48 / nothing 0.48 로 봄(모름) -> 높으면 확실히 상자로
-            label = 'box'
         if self.save:
             self.dump(image, box, request.target, reply, label)
         response.category = CATEGORY.get(label, '')
@@ -171,9 +163,7 @@ class VlmNode(Node):
         ranked = ' '.join(f'{k} {v:.2f}' for k, v in sorted(reply['probs'].items(), key=lambda kv: -kv[1]))
         why = ('top is none (floor)' if max(reply['probs'], key=reply['probs'].get) == 'none'
                else f"margin {reply['margin']:.2f} < {self.margin:.2f}") if label == 'unknown' else f"margin {reply['margin']:.2f}"
-        response.detail = f'{ranked}; {why} -> {label}' + (f' (top {top * 100:.0f} cm: box merged into carton)'
-                                                            if reply.get('merged_box') else '') + (
-            f' (top {top * 100:.0f} cm >= {TALL_TOP * 100:.0f}: a carton that tall is the obstacle box)' if tall else '')
+        response.detail = f'{ranked}; {why} -> {label}'
         t = request.target.pose.position
         self.image_pub.publish(image)
         self.result_pub.publish(String(data=json.dumps(dict(
@@ -217,7 +207,7 @@ def main():
     worker = Worker(os.path.expanduser(args.python), os.path.expanduser(args.adapter) if args.adapter else '')
     if not worker.ready:
         raise SystemExit('vlm_worker did not start: the --python venv needs torch and transformers (+ peft for --adapter)')
-    node = VlmNode(worker, args.ask, args.save, args.margin)
+    node = VlmNode(worker, args.ask, args.save, args.margin, worker.ready.get('adapter') or '')
     node.get_logger().info(f"{worker.ready['model']} (adapter {worker.ready.get('adapter') or 'none'}) "
                            f"on {worker.ready['device']}, loaded in {worker.ready['load_s']} s")
     executor = MultiThreadedExecutor()

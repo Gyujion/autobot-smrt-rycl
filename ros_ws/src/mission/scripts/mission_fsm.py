@@ -1118,8 +1118,7 @@ class MissionFSM(Node):
             self.fault('NO_VLM', 'no /perception/inspect')
             return None
         target = self.pose(*self.goal)
-        with self.obj_lock:  # z = 지금까지 잰 가장 높은 꼭대기(vlm_node: 15 cm 미만이면 box 를 carton 으로, 12-09 1209_8 종이팩).
-            # 최댓값: 1209_8 의 위가 잘린 장애물 상자는 프레임마다 2.3~19.4 cm(중간 11.5)로 재졌음 -> 마지막 값이면 carton 이 될 수 있었음
+        with self.obj_lock:  # z = 지금까지 잰 가장 높은 꼭대기(기록용: vlm_node 는 판정에 높이를 쓰지 않음, 12-09 사용자)
             o = min(self.seen_objects, key=lambda o: math.hypot(o['x'] - self.goal[0], o['y'] - self.goal[1]), default=None)
         if o and math.hypot(o['x'] - self.goal[0], o['y'] - self.goal[1]) < SAME:
             target.pose.position.z = float(o.get('top_max', o.get('top', 0.0)))
@@ -1134,8 +1133,10 @@ class MissionFSM(Node):
             self.remember(gx, gy, '', 'blacklisted')
             return 'PATROL'
         self.event(f'VLM at ({gx:.2f}, {gy:.2f}): {reply.detail or reply.category or "unknown"}')
-        if not reply.present:
+        if not reply.present:  # VLM(LoRA)이 확실히 nothing: 물체 아님 -> 기억 · 장애물에서 지움(REINSPECT 안 함)
             self.remember(gx, gy, '', 'ignored')
+            with self.obj_lock:
+                self.seen_objects = [o for o in self.seen_objects if math.hypot(o['x'] - gx, o['y'] - gy) >= SAME]
             return 'PATROL'
         if reply.category == 'box' and reply.confidence >= HOLD:  # 장애물 상자: 집지 않고 장애물로 남김(12-09 bag)
             self.remember(gx, gy, 'box', 'obstacle')
