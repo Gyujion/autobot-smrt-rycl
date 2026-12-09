@@ -155,6 +155,51 @@ def adapt(raw, state_ros, dt_exec, lim, offset=True):
     return cmd, not reasons, reasons, notes
 
 
+def tool_dir(q):
+    """손끝이 향하는 방향(단위 벡터, base_footprint). FK 마지막 링크의 x축 = Rz(q1)·Ry(q2+q3+q4)·[1,0,0]"""
+    sp = q[1] + q[2] + q[3]
+    return _rz(q[0]) @ np.array([np.cos(sp), 0.0, -np.sin(sp)])
+
+
+def retract_path(q, dist, n=6, lim=None, raise_m=0.0):
+    """접근 끝 자세 q에서 손끝 반대 방향으로 dist(m) 뒤로, 그리고 바닥 기준 위로 raise_m(m) 옮긴 경로(관절, n점).
+    손 기울기(q2+q3+q4)와 q1은 유지(위·뒤 이동은 팔 평면 안이라 q1 그대로 가능).
+    q2·q3만 뉴턴법으로 풀고 q4 = 기울기 − q2 − q3. 반환 (경로 [n,4], 최대 위치 오차 m). 못 풀면 ValueError."""
+    q = np.asarray(q, dtype=np.float64)
+    p0, sp = fk(q), q[1] + q[2] + q[3]
+    d = tool_dir(q) * dist - np.array([0.0, 0.0, raise_m])   # 목표 = p0 − d
+    dist = 1.0
+    path, cur, err_max = [], q.copy(), 0.0
+    for k in range(1, n + 1):
+        target = p0 - d * dist * k / n
+        x = cur[1:3].copy()
+        for _ in range(50):
+            qq = np.array([q[0], x[0], x[1], sp - x[0] - x[1]])
+            e = (fk(qq) - target)[[0, 2]]
+            if np.linalg.norm(e) < 1e-5:
+                break
+            J = np.zeros((2, 2))
+            for j in range(2):
+                dx = np.zeros(2); dx[j] = 1e-5
+                qd = np.array([q[0], x[0] + dx[0], x[1] + dx[1], sp - x[0] - dx[0] - x[1] - dx[1]])
+                J[:, j] = ((fk(qd) - target)[[0, 2]] - e) / 1e-5
+            x = x - np.linalg.lstsq(J, e, rcond=None)[0]
+        cur = np.array([q[0], x[0], x[1], sp - x[0] - x[1]])
+        err = float(np.linalg.norm(fk(cur) - target))
+        err_max = max(err_max, err)
+        if err > 0.002:
+            raise ValueError(f'후퇴 IK 실패({k}/{n}점, 오차 {err * 100:.1f} cm)')
+        if lim is not None:
+            for i, nm in enumerate(ARM):
+                lo, hi = lim[nm]
+                if not lo <= cur[i] <= hi:
+                    raise ValueError(f'후퇴 경로 {nm}={cur[i]:+.3f} 범위({lo:+.3f}~{hi:+.3f}) 밖')
+        if fk(cur)[2] < EE_Z_MIN:
+            raise ValueError(f'후퇴 경로 손끝 높이 {fk(cur)[2]:.3f} m < {EE_Z_MIN}')
+        path.append(cur)
+    return np.array(path), err_max
+
+
 def _selftest():
     fake = {'joint1': (-2.827, 2.827), 'joint2': (-2.1, 1.571), 'joint3': (-1.83, 1.55), 'joint4': (-1.53, 2.18)}
     lim = make_limits(fake)
@@ -181,6 +226,10 @@ def _selftest():
     sm = smooth_chunk(noisy, team, SMOOTH)
     print('평활화 스텝 최대:', np.abs(np.diff(noisy, axis=0)).max().round(3), '→', np.abs(np.diff(sm, axis=0)).max().round(3),
           '길이', sm.shape)
+    qa = np.array([0.235, 0.671, 0.17, -0.734])     # p_1209_31 선 병 접근 끝(ROS)
+    path, err = retract_path(qa, 0.03, lim=lim)
+    print('후퇴 3 cm: 끝 관절', path[-1].round(3).tolist(), '이동', round(float(np.linalg.norm(fk(path[-1]) - fk(qa))) * 100, 2),
+          'cm, 손끝 방향 변화', round(float(np.degrees(np.arccos(np.clip(tool_dir(qa) @ tool_dir(path[-1]), -1, 1)))), 2), '도')
     print('명령문 검사:', bool(TASK_RE.match('pick up the lying bottle')), bool(TASK_RE.match('pick up the can')))
 
 
