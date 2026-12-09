@@ -51,16 +51,16 @@ source /opt/ros/lyrical/setup.bash
 
 ## 가상 봇 띄우기
 
-터미널 1, Isaac. GUI, 기본 씬 `on_the_box`(상자 위, 바퀴가 떠 있음):
+터미널 1, Isaac. GUI, 기본 로봇 `waffle`, 기본 씬 `scene`(바닥 + 경기장):
 
 ```bash
 $ISAAC_SIM_PYTHON sim/run_virtual.py
 ```
 
-바닥 씬, 창 없이:
+상자 위 씬(바퀴가 떠 있음), 창 없이:
 
 ```bash
-$ISAAC_SIM_PYTHON sim/run_virtual.py scene --headless
+$ISAAC_SIM_PYTHON sim/run_virtual.py waffle on_the_box --headless
 ```
 
 로그에 `[waffle.vopencr] board powered on`이 뜨고 약 8초 뒤 초록 `[vopencr] SIM READY`가 뜨면 펌웨어 부팅이 끝난 것이다. 그때 터미널 2에서 bringup을 띄운다:
@@ -73,7 +73,8 @@ source ros_ws/install/setup.bash && ros2 launch waffle_bringup robot.launch.py m
 
 | `run_virtual.py` 인자 | 하는 일 |
 | --- | --- |
-| `[scene]` | `sim/` 안의 씬 이름(`on_the_box`, `scene`) 또는 `.usda` 경로 |
+| `[robot]` | `sim/waffle/` 안의 로봇 이름(`waffle` 기본, `waffle_spring`) 또는 `.usda` 경로. 씬의 `waffle/waffle.usda`를 session layer에서만 바꿔 끼우므로 씬 파일은 그대로다. 이름 하나만 주고 그게 로봇이 아니면 씬으로 본다(`run_virtual.py sim/pick_paper.usda`) |
+| `[scene]` | `sim/` 안의 씬 이름(`scene` 기본, `on_the_box`) 또는 `.usda` 경로 |
 | `--headless` | 창 없이. 뷰포트를 그리지 않는다 |
 | `--fast` | 실시간 상한을 끈다(데이터 수집) |
 | `--command-delay 0.025` | 서보 명령을 늦춘다. 실물 bringup이 Pi에서 돌 때의 Wi-Fi·Pi 경로 지연 흉내 |

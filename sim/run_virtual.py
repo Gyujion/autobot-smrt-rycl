@@ -4,10 +4,13 @@ GUI the same is: Window > Extensions > add the folder sim/exts/, enable "Waffle 
 drivers", open the scene, Play. Start Isaac from a shell that sourced ROS 2 Lyrical (rclpy for the sensors).
 
   source /opt/ros/lyrical/setup.bash
-  ~/IsaacSim_venv/bin/python sim/run_virtual.py [scene] [--headless]
+  ~/IsaacSim_venv/bin/python sim/run_virtual.py [robot] [scene] [--headless]
   # then, after the board boots, the SBC-side ROS stack on /tmp/vopencr (README: interface table)
 
-  scene: a name in sim/ (on_the_box: default, the robot on a box with the wheels off the floor; scene: on the floor)
+  robot: a name in sim/waffle/ (waffle: default; waffle_spring: compliant joint1 mount and joint3, run it with
+  --sag false) or a .usda path. It replaces the scene's waffle/waffle.usda in the session layer: the scene file is
+  not touched. A single name that is not a robot is taken as the scene (run_virtual.py pick_paper.usda).
+  scene: a name in sim/ (scene: default, on the floor; on_the_box: the robot on a box with the wheels off the floor)
   or a .usda path.
   --shadow: digital shadow of the real robot instead (twin/README.md): no virtual OpenCR; waffle.shadow makes the
   asset follow the real /joint_states and /odom, the sensors publish under /twin. Start it in the real robot's ROS
@@ -22,7 +25,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
-parser.add_argument('scene', nargs='?', default='on_the_box', help='name in sim/ (on_the_box, scene) or .usda path')
+parser.add_argument('robot', nargs='?', default='waffle', help='name in sim/waffle/ (waffle, waffle_spring) or .usda path')
+parser.add_argument('scene', nargs='?', default='scene', help='name in sim/ (scene, on_the_box) or .usda path')
 parser.add_argument('--headless', action='store_true')
 parser.add_argument('--fast', action='store_true',
                     help='no real-time cap: the robot side runs on /clock, so a run (data collection) can go faster')
@@ -38,7 +42,17 @@ parser.add_argument('--carton', type=float, nargs=7, metavar=('X', 'Y', 'Z', 'QW
 parser.add_argument('--exposure', type=float, default=0.025, metavar='S',
                     help='camera motion blur over this shutter time (s), 0 = off; real D435 ~0.025 under room light')
 args = parser.parse_args()
-scene = Path(args.scene) if args.scene.endswith('.usda') else HERE / f'{args.scene}.usda'
+
+
+def usda(name, folder):
+    return Path(name).resolve() if name.endswith('.usda') else folder / f'{name}.usda'
+
+
+robot, scene = usda(args.robot, HERE / 'waffle'), usda(args.scene, HERE)
+if not robot.is_file() and args.scene == parser.get_default('scene'):  # one name given and it is a scene
+    robot, scene = HERE / 'waffle' / 'waffle.usda', usda(args.robot, HERE)
+if not robot.is_file():
+    parser.error(f'no robot {robot}')
 if not scene.is_file():
     parser.error(f'no scene {scene}')
 
@@ -61,6 +75,21 @@ for ext in ('waffle.shadow' if args.shadow else 'waffle.vopencr', 'waffle.sensor
 try:
     if not omni.usd.get_context().open_stage(str(scene)):
         raise RuntimeError(f'cannot open {scene}')
+    if robot != HERE / 'waffle' / 'waffle.usda':  # swap the asset in the session layer (never saved into the scene)
+        from pxr import Sdf, Usd
+        stage = omni.usd.get_context().get_stage()
+        swapped = []
+        with Usd.EditContext(stage, stage.GetSessionLayer()):
+            for prim in stage.Traverse():  # the arc may sit in a sublayer (pick_paper.usda over scene.usda)
+                for arcs, api, Arc in ((lambda s: s.referenceList, prim.GetReferences(), Sdf.Reference),
+                                       (lambda s: s.payloadList, prim.GetPayloads(), Sdf.Payload)):
+                    if any(a.assetPath.endswith('waffle/waffle.usda')
+                           for spec in prim.GetPrimStack() for a in arcs(spec).GetAddedOrExplicitItems()):
+                        (api.SetReferences if Arc is Sdf.Reference else api.SetPayloads)([Arc(str(robot))])
+                        swapped.append(str(prim.GetPath()))
+        if not swapped:
+            raise RuntimeError(f'{scene.name} has no waffle/waffle.usda to replace with {robot.name}')
+        print(f'[run_virtual] robot {robot.name} at {", ".join(swapped)}', flush=True)
     # Viewport clicks pass through the floor (session-only; Stage window selection still works).
     omni.usd.get_context().set_pickable('/World/Environment/GroundPlane', False)
     from isaacsim.core.rendering_manager import RenderingManager
