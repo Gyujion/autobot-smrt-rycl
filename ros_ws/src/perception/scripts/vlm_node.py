@@ -153,6 +153,10 @@ class VlmNode(Node):
             self.dump(image, box, request.target, reply, label)
         response.category = CATEGORY.get(label, '')
         response.confidence = 1.0 if response.category else 0.0
+        ranked = ' '.join(f'{k} {v:.2f}' for k, v in sorted(reply['probs'].items(), key=lambda kv: -kv[1]))
+        why = ('top is none (floor)' if max(reply['probs'], key=reply['probs'].get) == 'none'
+               else f"margin {reply['margin']:.2f} < {self.margin:.2f}") if label == 'unknown' else f"margin {reply['margin']:.2f}"
+        response.detail = f'{ranked}; {why} -> {label}'
         t = request.target.pose.position
         self.image_pub.publish(image)
         self.result_pub.publish(String(data=json.dumps(dict(

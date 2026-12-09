@@ -5,3 +5,4 @@ bool present                       # false: 물체 없음(바닥, 잡음) 또는
 string category                    # 분류 can | pet | carton(수거함 웨이포인트는 bin_<category>)
 float32 confidence                 # VLM이 해당 답에 부여한 확률, 0~1
 geometry_msgs/PoseStamped pose     # 물체 자세(map 좌표계), localizer가 관측하면 보정
+string detail                      # 판정 근거 한 줄(로그용): 종류별 점수, 1·2 등 차이, 결과(12-09)

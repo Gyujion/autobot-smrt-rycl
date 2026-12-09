@@ -16,10 +16,10 @@ INIT          시작 자세를 AMCL에 한 번 전달하고 정지 상태에서 
               SETTLE 뒤) 다시 확인하고, 있으면 GOTO_OBJECT -> INSPECT 로 종류만 기억(found, 집지 않음)한 뒤 같은 순찰 점으로 계속.
               없으면 그 자리를 dismissed 로 두고 계속. 본 물체는 집기 전까지 Nav2 장애물. box(VLM)는 obstacle 로 기억(안 집음).
               --objects 개를 찾는 즉시 -> 2) 수거 = found 를 가까운 것부터 GOTO_OBJECT -> CONFIRM(INSPECT 다시 안 함),
-              남은 게 없으면 SCAN 으로 한 번 둘러보고, 그래도 없으면 RETURN_HOME. CHECK_BINS(태그) 없음: 수거함은 waypoints 고정.
+              남은 게 없으면 RETURN_HOME(--objects 개 종류를 다 못 찾았으면 그 전에 SCAN 으로 한 번 둘러봄). CHECK_BINS(태그) 없음: 수거함은 waypoints 고정.
 PATROL(k)     정지 상태에서 팔을 observe 로. 탐색 중: Nav2 로 k 번째 웨이포인트(도착 · 실패 모두 다음 점, SCAN 없음), 후보 감시.
               수거 중: 남은 물체 -> GOTO_OBJECT, 없으면 SCAN(회차에 한 번), 그 뒤 RETURN_HOME
-SCAN          수거 중 남은 물체가 없을 때 한 번: 바퀴는 멈춘 채 joint1 을 SCAN_J1 각들로 돌려 멈춰 봄(로봇 · 팔이 멈춘 뒤 후보만).
+SCAN          수거 중 남은 물체가 없는데 아직 --objects 개 종류를 다 못 찾았을 때 한 번: 바퀴는 멈춘 채 joint1 을 SCAN_J1 각들로 돌려 멈춰 봄(로봇 · 팔이 멈춘 뒤 후보만).
               새 후보 -> GOTO_OBJECT -> INSPECT, 없으면 RETURN_HOME
 GOTO_OBJECT   후보 앞 STANDOFF m까지 후보를 향해 Nav2로 이동 -> INSPECT(수거 중 이미 종류를 아는 found 는 CONFIRM).
               이미 STANDOFF + NEAR 안이면 이동 없이 후보 쪽으로만 회전. 실패 -> blacklisted, PATROL
@@ -753,7 +753,9 @@ class MissionFSM(Node):
         if not self.surveying:  # 2 단계 수거: 기억한 물체부터(순찰 점으로 가지 않음), 다 했으면 한 번 둘러보고 집으로
             if self.next_target():
                 return 'GOTO_OBJECT'
-            return 'RETURN_HOME' if self.scanned else 'SCAN'
+            # 12-09 사용자: --objects 개(can · pet · carton)의 종류를 다 알면 더 찾을 게 없음 -> 바로 집으로(SCAN 약 19 s 아낌)
+            kinds = {o['category'] for o in self.memory if o['category'] in CATEGORIES}
+            return 'RETURN_HOME' if self.scanned or len(kinds) >= self.n_objects else 'SCAN'
         k = self.leg % len(self.patrol_points)
         x, y, yaw = self.patrol_points[k]
         start = time.monotonic()
@@ -959,6 +961,7 @@ class MissionFSM(Node):
         if reply is None:  # 답 없음 = 판정 실패: 물체일 수 있으니 ignored 가 아니라 blacklisted(3개에 안 셈)
             self.remember(gx, gy, '', 'blacklisted')
             return 'PATROL'
+        self.event(f'VLM at ({gx:.2f}, {gy:.2f}): {reply.detail or reply.category or "unknown"}')
         if not reply.present:
             self.remember(gx, gy, '', 'ignored')
             return 'PATROL'
@@ -967,7 +970,7 @@ class MissionFSM(Node):
             return 'PATROL'
         if reply.confidence < HOLD or reply.category not in CATEGORIES:
             if again:
-                self.fault('UNKNOWN_OBJECT', f'{reply.category} {reply.confidence:.2f} twice')
+                self.fault('UNKNOWN_OBJECT', f'not sure twice, last: {reply.detail or reply.category}')
                 self.remember(gx, gy, '', 'blacklisted')
                 return 'PATROL'
             return 'REINSPECT'
