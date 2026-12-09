@@ -571,7 +571,9 @@ def main():
                 nums = [int(d[len(prefix):]) for d in os.listdir(a.out)
                         if d.startswith(prefix) and d[len(prefix):].isdigit()]
                 sug = f'{prefix}{(max(nums) + 1 if nums else 1):02d}'
-                trial = input(f'회차 ID (엔터 = {sug}): ').strip() or sug
+                trial = input(f'회차 ID (엔터 = {sug}, q=취소): ').strip() or sug
+                if trial.lower() == 'q':            # 12/9 'q' 폴더가 회차로 생긴 실수 방지
+                    print('  취소'); continue
                 if os.path.exists(os.path.join(a.out, trial)):
                     print(f'  회차 ID 중복: {trial}'); continue
                 cond = input('조건 메모(위치·방향·방해물 등): ').strip()
