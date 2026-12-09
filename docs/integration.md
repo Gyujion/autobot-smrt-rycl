@@ -54,24 +54,24 @@ TRANSIENT_LOCAL last 1, `/mission/fault` TRANSIENT_LOCAL last 10, `/cmd_vel` · 
 
 | 플로우차트 전이 | 구현 |
 |---|---|
-| INIT → PATROL (점검 통과, 지시 확정) | 지시는 됨 (키워드 파서, VLM 대신: 12-04 결정). **시작 점검 없음** (컨트롤러 · 센서 · TF · 배터리) |
+| INIT → PATROL (점검 통과, 지시 확정) | 지시는 됨 (키워드 파서, VLM 대신: 12-04 결정). 시작 점검: `/scan` · `/odom` · `/joint_states` · 후보 수신, TF(AMCL), Nav2 · 팔 · inspect 서버, 실패 시 START_CHECK 후 INIT (12-05). **배터리 없음** (전압 토픽 없음) |
 | PATROL → SCAN (도착) · → GOTO_OBJECT (주행 중 후보, Nav2 취소) | 일치 |
 | PATROL Nav 실패 → FAULT → 계속 탐색? (웨이포인트 건너뜀) | 일치 (이번에 SCAN → 다음 웨이포인트로 고침) |
-| SCAN → GOTO_OBJECT · 계속 탐색? → PATROL(k+1) / RETURN_HOME, 3 개 확인이면 바로 종료 판정 | 일치. 미확인 후보 목록에서 고르기는 redirect 때만 |
-| GOTO_OBJECT → INSPECT · Nav 실패 → FAULT → 후보 blacklist → SCAN | 일치 (blacklist = `ignored`). 정지 거리 **0.45 m** (도면 0.35: 관측 자세 G 가 0.20–1.0 m 앞을 봄) |
-| INSPECT → CONFIRM / REINSPECT (확률 < 0.7) / SCAN (없음 → ignored, 지시 외 → skipped) | 일치 |
+| SCAN → GOTO_OBJECT · 계속 탐색? → PATROL(k+1) / RETURN_HOME, 3 개 확인이면 바로 종료 판정 | 일치. 종료 판정 = picked + skipped (12-06: PICK · APPROACH 실패는 blacklisted 로 안 셈) |
+| GOTO_OBJECT → INSPECT · Nav 실패 → FAULT → 후보 blacklist → SCAN | 일치 (blacklist = `blacklisted`). 정지 거리 **0.30 m**(12-08, 시연 첫 프레임 구도), 이미 0.40 m 안이면 이동 없이 회전만 (도면 0.35: 12-08 부터 관측 자세 = x 자세, 범퍼 앞 0~0.54 m 를 봄) |
+| INSPECT → CONFIRM / REINSPECT (확률 < 0.7) / SCAN (없음 → ignored, 지시 외 → skipped) | 12-08: VLM 은 "What is this object?" → "The object is a …" 뒤 종류(can · bottle · carton) 점수, 1·2 등 차 < 0.2 면 모름 → REINSPECT. **없음은 VLM 이 아니라 깊이(후보)로**(팀 규칙): VLM 으로 ignored 안 함. 실물 시연 첫 프레임 150 장 top1 0.91, margin 0.2 정확 0.80 · 모름 0.19 · 틀림 0.01 |
 | REINSPECT (look 자세) → CONFIRM / SCAN / FAULT(UNKNOWN_OBJECT) → SCAN | 일치 |
-| CONFIRM → APPROACH (yes) · SCAN (no → skipped) · GOTO_OBJECT (redirect) · 다시 질문 (파싱 실패) | 일치 (redirect 는 SCAN 을 거쳐 기억한 좌표로). 답 해석은 키워드 (`parse_answer`), 대기 중 T_prog 정지, 자동 승인 옵션 있음 |
-| APPROACH → PICK, 막힘 → 5 s 대기 후 재개, 계속 막힘 → FAULT | 일치. 감시는 **D435 depth 대신 LiDAR 앞 12 cm** |
-| PICK → NAV_TO_BIN · 실패 → APPROACH (재시도 < 2, 팔 home) · 2 회 → FAULT(PICK_FAILED) → SCAN | 일치. 지시문 "pick up the {item}" (학습 데이터 형식, pose 없음). 명령 검사는 관절 한계 clamp 만 |
+| CONFIRM → APPROACH (yes) · SCAN (no → skipped) · GOTO_OBJECT (redirect) · 다시 질문 (파싱 실패) | **redirect = no 와 같음** (이 물체 skipped, 남은 순서 그대로, 12-06 결정). 답 해석은 키워드 (`parse_answer`), 대기 중 T_prog 정지, 자동 승인 옵션 있음 |
+| APPROACH → PICK, 막힘 → 5 s 대기 후 재개, 계속 막힘 → FAULT | 일치. 감시는 **D435 depth 대신 LiDAR 앞 12 cm**. 12-08: 팔 x 자세, `PICK_X` 0.18 m(실물 시연 FK 중앙값) |
+| PICK → NAV_TO_BIN · 실패 → APPROACH (재시도 < 2, 팔 home) · 2 회 → FAULT(PICK_FAILED) → SCAN | 일치. **12-08: VLA 는 접근만**(팀 시연 v3 `docs/data/teleop_v3.md`: x 자세 → 잡기 직전, joint1..4, 지시문 "approach the {standing|lying} {can|bottle|carton}", 변환기가 시연 원문 pick up the {standing|lying} … 을 바꿔 학습). 그리퍼 닫기 · 잡기 판정(위치 · 전류) · 들기(carry)는 FSM `grasp()`. 명령 검사는 관절 한계 clamp 만 |
 | NAV_TO_BIN → PLACE · 1 회 재시도 후 → PUT_DOWN | 일치 + 중간에 DOCK (수거함 앞 거리까지 직진) |
 | PLACE → VERIFY_PLACE → 3 개 다 확인? → PATROL(k) / RETURN_HOME | 일치 + 중간에 UNDOCK (0.3 m 후진). **VERIFY 는 판정 없이 picked** |
 | PUT_DOWN → 3 개 다 확인? → PATROL(k) | 일치 (이번에 SCAN → PATROL 로 고침) |
 | RETURN_HOME → DONE (도착 · 실패 모두) | 일치 (stow 자세) |
-| FAULT 상태 (정지, 팔 home, blacklist) | 별도 상태 없이 `/mission/fault` 발행 + 바로 다음 상태 |
-| ESTOP (`/mission/estop`, 다이나믹셀 HW 에러), 재개 없음 | **없음**. `stop` 명령이 정지 후 INIT (재개 가능) |
-| WATCHDOG | `/scan` · `/odom` 2 s 끊김 → 정지 (SENSOR_STALE), T_prog 240 s → RETURN_HOME. **카메라 · `/joint_states` 끊김, 배터리, HW 에러 없음** |
-| 모든 상태 타임아웃 → FAULT(TIMEOUT_<STATE>) | Nav2 · APPROACH · DOCK · UNDOCK · PICK · VLM 호출에만 |
+| FAULT 상태 (정지, 팔 home, blacklist) | 별도 상태 없이 `/mission/fault` 발행 + 바로 다음 상태. 명령마다 새 회차(기억 비움, 12-06) |
+| ESTOP (`/mission/estop`, 다이나믹셀 HW 에러), 재개 없음 | **없음**. 도중 정지 명령도 없음(12-06 뺌). 정지는 mission 터미널 Ctrl+C |
+| WATCHDOG | `/scan` · `/odom` · `/joint_states` 2 s 끊김 → SENSOR_STALE → INIT: 주행 중이면 즉시, 그 밖의 상태는 그 상태가 끝나는 즉시 (12-06). T_prog 240 s → RETURN_HOME. **카메라 끊김, 배터리, HW 에러 없음** |
+| 모든 상태 타임아웃 → FAULT(TIMEOUT_<STATE>) | Nav2 · APPROACH · DOCK · UNDOCK · PICK · VLM 호출(TIMEOUT_INSPECT → blacklisted)에만 |
 | 기록: 회차 ID · 전이 사유를 `/mission/state` 에, 회차마다 bag | `/mission/state` 는 상태 이름만, bag 없음 |
 | 이미 처리한 후보 0.15 m 안은 건너뜀 | 0.25 m (`SAME`, localizer 오차) |
 
@@ -83,17 +83,17 @@ TRANSIENT_LOCAL last 1, `/mission/fault` TRANSIENT_LOCAL last 10, `/cmd_vel` · 
 - [ ] VLA: lerobot 0.7 venv (`vla/setup_env.sh`) 를 PC 에 만들고, 우리 데이터로 fine-tune 한 SmolVLA 체크포인트 준비 → `vla_python:=` `vla_policy:=`. `vla_worker.py` 는 아직 한 번도 못 돌렸다
 - [ ] VLM: `vla/setup_vlm_env.sh` 로 `vla/.venv_vlm` 생성 → `vlm_python:=`
 - [ ] VLM 편향: 빈 바닥 crop 에 can 0.93. "nothing" 판정을 depth(후보 유무)로 먼저 거르거나 프롬프트 · 라벨 다시
-- [ ] 잡기 지시문 "pick up the {item}" 이 학습 데이터 문구와 같은지 확인
+- [ ] VLA 지시문이 학습 데이터(teleop2lerobot `TASK_RE`)와 같은지, 체크포인트가 state/action 4 인지, upright/lying 높이 0.10 m 가 찌그러진 물체에도 맞는지 확인
 
 ### 실물 튜닝 (로봇 필요)
 - [ ] 팔 프리셋 look · carry · place · place_can 은 계산값. 실물에서 티칭 후 `model/waffle.srdf`
 - [ ] 그리퍼 영점: 닫힘이 −0.0174 로 읽혀 하한을 −0.018 로 넓혀 둠. 영점 확인 후 `vla_node.py` `CLOSED` 와 맞추기
-- [ ] `PICK_X` 0.22, `STANDOFF` 0.45, `DOCK_RANGE` 0.371, `UNDOCK_M` 0.30, `STOP_RANGE` 0.12, `HOLD` 0.7 실측
+- [ ] `PICK_X` 0.18(실물 확인), `STANDOFF` 0.30, `DOCK_RANGE` 0.371, `UNDOCK_M` 0.30, `STOP_RANGE` 0.12, `HOLD` 0.7 실측
 - [ ] localizer `gripper_mask` (손목 영상에서 그리퍼가 가리는 영역) 실측
 - [ ] E1(can) 수거함은 경기장 벽 옆이라 도킹 방향 · 위치 다시 (offset dock)
 
 ### 구현 안 된 플로우차트 항목
-- [ ] INIT 시작 점검 (컨트롤러 active, 카메라 · LiDAR · `/joint_states` 수신, TF, 배터리) — `bringup_status.py` 재사용
+- [x] INIT 시작 점검 (12-05, 배터리 제외: 전압 토픽 없음)
 - [ ] ESTOP: `/mission/estop` 구독, 다이나믹셀 HW 에러, 재개 없음
 - [ ] WATCHDOG: 카메라 · `/joint_states` 끊김, 배터리 < V_low → RETURN_HOME
 - [ ] VERIFY_PLACE: look 자세로 수거함 안을 D435 로 보고 성공 / 실패 / 미확인

@@ -1,5 +1,5 @@
 # /manipulation/pick(vla_node 서버, mission_fsm 클라이언트): 그리퍼 앞 물체 집기.
-string category                    # 분류 can | pet | carton: VLA 명령은 "pick up the <category>"
+string category                    # 분류 can | pet | carton: VLA 지시문 "approach the {can|bottle|carton}" (pet = bottle)
 geometry_msgs/PoseStamped target   # /perception/recycling_pose에서 받은 물체 자세(base_footprint 좌표계)
 ---
 bool success                       # 파지(완전히 닫히기 전에 그리퍼 정지) 후 들어 올렸는지 여부

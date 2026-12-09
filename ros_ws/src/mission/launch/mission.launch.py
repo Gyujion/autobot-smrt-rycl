@@ -13,6 +13,8 @@ fake 값별 구성:
   none  recycling_localizer.py + vlm_node.py(VLM 가상환경) + vla_node.py(VLA 가상환경과 미세조정 체크포인트)
 명령 입력: ros2 run waffle_mission chat.py. 상태 확인: ros2 run waffle_mission dashboard.py.
 """
+import os
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
@@ -32,6 +34,7 @@ ARGS = {'fake': ('all', 'all | ai | none'),
         'vlm_python': ('', 'fake:=none: VLM venv python (or $VLM_PYTHON)'),
         'vla_python': ('', 'fake:=none: VLA venv python (or $VLA_PYTHON)'),
         'vla_policy': ('', 'fake:=none: SmolVLA pretrained_model dir (or $VLA_POLICY)'),
+        'stop_before': ('', 'test: mission_fsm halts instead of entering this state, e.g. CONFIRM (INIT..INSPECT)'),
         'wrist': ('/camera/wrist', 'fake:=none: D435 topic prefix; /camera for a Pi on develop (no /camera/wrist remap)')}
 
 
@@ -42,6 +45,7 @@ def nodes(context):
     waypoints = arg['waypoints'] or f"{get_package_share_directory('waffle_navigation')}/config/waypoints.yaml"
     fsm_args = [waypoints, '--objects', arg['objects'], '--arm-pose', arg['arm_pose']]
     fsm_args += ['--auto-confirm'] * (arg['auto_confirm'] == 'true') + ['--use-sim-time'] * sim
+    fsm_args += ['--stop-before', arg['stop_before']] if arg['stop_before'] else []
     opt = lambda flag, value: [flag, value] if value else []  # noqa: E731, 빈 값이면 노드 기본값 또는 환경 변수 사용
     out = [Node(package='waffle_mission', executable='mission_fsm.py', arguments=fsm_args, parameters=params,
                 output='screen')]
@@ -56,10 +60,11 @@ def nodes(context):
         out += [Node(package='recycling_perception', executable='recycling_localizer.py', parameters=params,
                      output='screen', remappings=cam),
                 Node(package='recycling_perception', executable='vlm_node.py', parameters=params, output='screen',
-                     arguments=opt('--python', arg['vlm_python']), remappings=cam),
-                Node(package='recycling_manipulation', executable='vla_node.py', parameters=params, output='screen',
-                     arguments=opt('--python', arg['vla_python']) + opt('--policy', arg['vla_policy']),
-                     remappings=cam)]
+                     arguments=opt('--python', arg['vlm_python']), remappings=cam)]
+        if arg['vla_policy'] or os.environ.get('VLA_POLICY'):  # 체크포인트가 없으면 PICK 없이(PICK 에서 NO_VLA)
+            out.append(Node(package='recycling_manipulation', executable='vla_node.py', parameters=params,
+                            output='screen', remappings=cam,
+                            arguments=opt('--python', arg['vla_python']) + opt('--policy', arg['vla_policy'])))
     return out
 
 

@@ -86,6 +86,13 @@ def start(context):
     with open(PathJoinSubstitution([FindPackageShare('nav2_bringup'), 'rviz', 'nav2_default_view.rviz']).perform(context)) as f:
         rviz = yaml.safe_load(f)
     rviz['Panels'] = [p for p in rviz['Panels'] if p.get('Class') not in UNUSED_PANELS]
+    # mission_fsm: objects it remembers (numbered, coloured by status) and the obstacle grid Nav2 gets from them
+    latched = {'Depth': 1, 'Durability Policy': 'Transient Local', 'History Policy': 'Keep Last', 'Reliability Policy': 'Reliable'}
+    rviz['Visualization Manager']['Displays'] += [
+        {'Class': 'rviz_default_plugins/Map', 'Name': 'Mission object map', 'Enabled': True, 'Alpha': 0.6,
+         'Color Scheme': 'costmap', 'Topic': dict(latched, Value='/mission/object_map')},
+        {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission objects', 'Enabled': True,
+         'Topic': dict(latched, Value='/mission/objects')}]
     rviz_file = tempfile.NamedTemporaryFile('w', prefix='nav2_', suffix='.rviz', delete=False)
     yaml.safe_dump(rviz, rviz_file, sort_keys=False)
     rviz_file.close()
