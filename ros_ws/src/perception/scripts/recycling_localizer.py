@@ -214,7 +214,9 @@ class Localizer(Node):
             if verdict != 'candidate':
                 continue
             pose = Pose()
-            pose.position.x, pose.position.y, pose.position.z = float(mx), float(my), o['top']
+            # z = 꼭대기 높이, 화면 끝에 잘린 덩어리는 0(모름): 잘리면 높이가 엉망(12-09: 위가 잘린 상자 8~21 cm, 캔 5.8~13.4 cm,
+            # 다 보일 때는 캔 13.2~13.5 · 종이팩 3.7~4.1). FSM 은 0 이 아닌 값 중 최댓값으로 box / carton 을 가름
+            pose.position.x, pose.position.y, pose.position.z = float(mx), float(my), 0.0 if o['edge'] else o['top']
             pose.orientation = yaw_quat(o['yaw'] + base_yaw)
             arr.poses.append(pose)
             keep.append(o)
