@@ -42,6 +42,7 @@ from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
 CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton', 'box': 'box'}  # vlm_worker 종류 -> FSM 분류(box = 장애물 상자)
+SMALL_TOP = 0.15  # 단위 m: 요청 target z(FSM 이 기억한 꼭대기 높이)가 이보다 낮으면 box(장애물 상자, 세워서 20.5 cm)일 수 없음
 CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
 TIMEOUT = 30.0  # 응답 한 번의 제한 시간(s)(동의어 15 개 점수 약 1.2 s + --ask 면 자유 답)
 
@@ -146,6 +147,15 @@ class VlmNode(Node):
         if not reply or 'probs' not in reply:
             self.get_logger().warning(f'no VLM answer: {reply}')
             return response
+        top = request.target.pose.position.z
+        if 0.0 < top < SMALL_TOP and 'box' in reply['probs']:
+            # 12-09 bag 1209_8: 누운 주스 종이팩(높이 3 cm)이 carton 0.33 / box 0.28 로 갈려 '모름'. 상자는 세워서만 나오고 작은
+            # 상자 모양은 종이팩뿐 -> 낮은 물체의 box 점수는 carton 으로 합침(경기 물체는 can · pet · carton · 장애물 상자뿐)
+            probs = dict(reply['probs'])
+            probs['carton'] = probs.get('carton', 0.0) + probs.pop('box')
+            probs['box'] = 0.0
+            top2 = sorted(probs.values(), reverse=True)
+            reply = dict(reply, probs=probs, margin=round(top2[0] - top2[1], 4), merged_box=True, top=round(top, 3))
         label = max(reply['probs'], key=reply['probs'].get)
         if label == 'none' or reply['margin'] < self.margin:
             label = 'unknown'
@@ -156,7 +166,8 @@ class VlmNode(Node):
         ranked = ' '.join(f'{k} {v:.2f}' for k, v in sorted(reply['probs'].items(), key=lambda kv: -kv[1]))
         why = ('top is none (floor)' if max(reply['probs'], key=reply['probs'].get) == 'none'
                else f"margin {reply['margin']:.2f} < {self.margin:.2f}") if label == 'unknown' else f"margin {reply['margin']:.2f}"
-        response.detail = f'{ranked}; {why} -> {label}'
+        response.detail = f'{ranked}; {why} -> {label}' + (f' (top {top * 100:.0f} cm: box merged into carton)'
+                                                            if reply.get('merged_box') else '')
         t = request.target.pose.position
         self.image_pub.publish(image)
         self.result_pub.publish(String(data=json.dumps(dict(

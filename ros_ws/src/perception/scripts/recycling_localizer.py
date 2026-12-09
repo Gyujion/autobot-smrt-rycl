@@ -13,7 +13,7 @@
 파라미터: depth_topic, info_topic, rate(Hz), gripper_mask(정규화한 손가락 영역 x0 y0 x1 y1 ...),
 wall_clearance(지도 점유 셀에서 떨어질 거리, m), bin_zone_x(이 x 넘는 후보 = 수거함 칸 안, 버림, m).
 후보에서 빼는 것(12-09 bag): 장애물 상자(localize.is_obstacle), 잘리지 않고 본 상자 자리 BOX_R 안(잘려 작게 보여도),
-지도 벽 근처, 수거함 구역. 디버그(bag · RViz): /perception/candidates_debug(JSON, 군집마다 크기 · 판정) ·
+지도 벽 근처, 수거함 구역, 고정물(낮은 덩어리 바로 위에 LiDAR 점 = 기둥 받침 · 칸막이 끝). 디버그(bag · RViz): /perception/candidates_debug(JSON, 군집마다 크기 · 판정) ·
 /perception/candidate_markers(MarkerArray: 초록 = 후보, 빨강 = 뺀 것 + 이유).
 """
 import json
@@ -30,12 +30,16 @@ from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, CompressedImage
+from sensor_msgs.msg import CameraInfo, CompressedImage, LaserScan
 from tf2_ros import Buffer, TransformListener
 
 from localize import is_obstacle, objects, points_from_depth, transform
 
 RESULT = QoSProfile(depth=1)
+# 고정물(12-09 bag 1209_9): 낮은 덩어리(꼭대기 FIXTURE_TOP 미만 = LiDAR 높이 0.138 m 아래)인데 FIXTURE_R 안에 LiDAR 점이
+# 있으면 그 위로 키 큰 것(기둥 · 칸막이 끝)이 서 있다는 뜻 -> 받침 · 끝단. 진짜 물체는 LiDAR 점에서 0.35~0.61 m(can · pet ·
+# carton), I1 끝 (1.4, 0.4) 덩어리는 0.06 m. 서 있는 PET 처럼 키 큰 물체는 자기 몸이 LiDAR 에 걸리므로 낮은 것만 봄
+FIXTURE_TOP, FIXTURE_R = 0.12, 0.10
 BOX_R = 0.20  # 단위 m: 잘리지 않고 본 장애물 상자 자리에서 이 안의 후보는 버림(상자가 일부만 보여 작게 나와도)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
@@ -76,6 +80,8 @@ class Localizer(Node):
         self.create_subscription(CompressedImage, depth_topic, lambda m: setattr(self, 'depth', m), qos_profile_sensor_data)
         self.create_subscription(CameraInfo, info_topic, lambda m: setattr(self, 'info', m), 10)
         self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
+        self.scan = None
+        self.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
         self.candidates = self.create_publisher(PoseArray, '/perception/recycling_candidates', RESULT)
         self.nearest = self.create_publisher(PoseStamped, '/perception/recycling_pose', RESULT)
         self.debug_pub = self.create_publisher(String, '/perception/candidates_debug', 10)
@@ -95,7 +101,26 @@ class Localizer(Node):
         inside = 0 <= r < self.dist.shape[0] and 0 <= c < self.dist.shape[1]
         return not inside or self.dist[r, c] < self.wall_clearance
 
-    def verdict(self, o, mx, my):
+    def scan_points(self):
+        """최근 /scan 을 map (N, 2) 로(스캔 시각의 TF, 없으면 최신). 스캔 · TF 가 없으면 빈 배열."""
+        s = self.scan
+        if s is None:
+            return np.zeros((0, 2))
+        try:
+            t = self.tf.lookup_transform('map', s.header.frame_id, Time.from_msg(s.header.stamp))
+        except Exception:
+            try:
+                t = self.tf.lookup_transform('map', s.header.frame_id, Time())
+            except Exception:
+                return np.zeros((0, 2))
+        r = np.asarray(s.ranges, float)
+        a = s.angle_min + np.arange(len(r)) * s.angle_increment
+        ok = np.isfinite(r) & (r > max(s.range_min, 0.15)) & (r < s.range_max)
+        pts = np.c_[r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]), np.zeros(ok.sum())]
+        q, tr = t.transform.rotation, t.transform.translation
+        return transform(pts, quat_matrix(q), [tr.x, tr.y, tr.z])[:, :2]
+
+    def verdict(self, o, mx, my, lidar=None):
         """군집 판정: candidate 또는 뺀 이유(box · box_memory · bin_zone · wall)."""
         if is_obstacle(o):
             if not o['edge'] and all(math.hypot(mx - x, my - y) > 0.10 for x, y in self.boxes):
@@ -105,6 +130,9 @@ class Localizer(Node):
             return 'box_memory'
         if mx > self.bin_zone_x:
             return 'bin_zone'
+        if lidar is not None and len(lidar) and o['top'] < FIXTURE_TOP and \
+                np.min(np.hypot(lidar[:, 0] - mx, lidar[:, 1] - my)) < FIXTURE_R:
+            return 'fixture'
         if self.near_wall(mx, my):
             return 'wall'
         return 'candidate'
@@ -176,9 +204,10 @@ class Localizer(Node):
         arr = PoseArray()
         arr.header.frame_id, arr.header.stamp = 'map', depth.header.stamp
         keep, debug = [], []
+        lidar = self.scan_points() if found else None
         for o in found:
             mx, my, _ = rb @ [o['x'], o['y'], 0.0] + tb
-            verdict = self.verdict(o, mx, my)
+            verdict = self.verdict(o, mx, my, lidar)
             debug.append(dict(x=round(float(mx), 3), y=round(float(my), 3), bx=round(o['x'], 3), by=round(o['y'], 3),
                               top=round(o['top'], 3), size=round(o['size'], 3), width=round(o['width'], 3),
                               points=o['points'], edge=o['edge'], verdict=verdict))

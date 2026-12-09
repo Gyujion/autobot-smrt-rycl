@@ -112,12 +112,14 @@ controller_server:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.1
       movement_time_allowance: 10.0
-    # stopping in front of an object or a bin needs a few cm, not the default 25 cm
+    # 10 cm / 11 deg (was 5 cm / 6 deg): MPPI cannot place the robot to 5 cm, it sat 14 cm short of a free goal for
+    # 36 s sending +-0.01 m/s, then the progress checker fired recoveries (bag 12-09 mission_1209_9). The fine work
+    # after a goal is done by the FSM itself: APPROACH drives to the object, DOCK turns to the bin and drives straight
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.05
-      yaw_goal_tolerance: 0.10
+      xy_goal_tolerance: 0.10
+      yaw_goal_tolerance: 0.20
       path_length_tolerance: 0.3
     PathHandler:
       plugin: "nav2_controller::FeasiblePathHandler"

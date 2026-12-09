@@ -98,7 +98,14 @@ def main():
 
     # 2. 상태별 주행
     states = d['/mission/state']
-    spans = [(t, states[i + 1][0] if i + 1 < len(states) else math.inf, m.data) for i, (t, m) in enumerate(states)]
+    spans = []  # 같은 상태가 1 s 안에 이어지면(빈 반복) 한 줄로 묶음
+    for i, (t, m) in enumerate(states):
+        end = states[i + 1][0] if i + 1 < len(states) else math.inf
+        if spans and spans[-1][2].split(' x')[0] == m.data and t - spans[-1][1] < 1.0 and end - t < 1.0:
+            n = int(spans[-1][2].split(' x')[1]) + 1 if ' x' in spans[-1][2] else 2
+            spans[-1] = (spans[-1][0], end, f'{m.data} x{n}')
+        else:
+            spans.append((t, end, m.data))
     cmd = d['/cmd_vel_nav']
     ct = [t for t, _ in cmd]
     print('\n== 2. Nav2 driving per state ==')

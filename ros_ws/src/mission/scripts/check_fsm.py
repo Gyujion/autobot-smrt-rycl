@@ -15,6 +15,7 @@
 5. 집기 실패: 재시도 1회 뒤 blacklisted, 3개에 안 세므로 순찰을 끝까지 돈 뒤 RETURN_HOME.
 6. 접근은 되고 그리퍼가 헛잡음(FSM 잡기 판정): 그리퍼 열고 재시도, 두 번이면 blacklisted, 수거함으로 안 감.
 7. 장애물 상자(VLM box): obstacle 로 기억하고 안 집음, 캔은 집음.
+8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 기다리다 NAV_STUCK 으로 INIT.
 독립 ROS domain에서 실행해야 한다. 같은 domain의 다른 노드는 검증에 영향을 준다.
 """
 import threading
@@ -82,7 +83,7 @@ def main():
     assert sorted(fake.picks) == ['can', 'carton', 'pet'], fake.picks
     assert fake.cmd_vel_while_nav == 0 and fake.cmd_vel_count > 0, (fake.cmd_vel_while_nav, fake.cmd_vel_count)
     used = {name for name, j in arm.items() if [round(v, 4) for v in j.values()] in fake.arm_goals}
-    assert used == set(ARM_PRESETS), used
+    assert used >= set(ARM_PRESETS) - {'look'}, used  # look 은 PUT_DOWN 에서만(4 번), REINSPECT 는 observe 로 돌아 봄
     assert {bins[c][:2] for c in bins} <= set(fake.nav_goals), fake.nav_goals
     first = f'mission: {len(h)} states in {time.monotonic() - t0:.0f} s, 3 picked'
 
@@ -154,9 +155,21 @@ def main():
     assert not t.is_alive() and status == [('box', 'obstacle'), ('can', 'picked')], fsm.summary
     assert fake.picks == ['can'], fake.picks
 
+    # 8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 뒤로 빠지고 기다리다 STUCK_N 번이면 NAV_STUCK 으로 INIT
+    fake.reset_world()
+    fake.fail, fsm.history, fsm.n_objects = {'nav_now'}, [], 3
+    t0 = time.monotonic()
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    while time.monotonic() - t0 < 120 and not (fsm.waiting and fsm.history.count('INIT') >= 2):
+        time.sleep(0.1)
+    h, took = fsm.history, time.monotonic() - t0
+    assert fsm.waiting and h.count('INIT') >= 2 and h.count('PATROL') <= 8 and took > 5, (round(took, 1), h)
+    fake.fail = set()
+
     print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk and stop refused; '
           f'bin unreachable: PUT_DOWN, patrol on; pick fails: blacklisted, not counted; empty grasp: opened, blacklisted; '
-          f'box: obstacle, not picked)')
+          f'box: obstacle, not picked; Nav2 failing at once: NAV_STUCK after {h.count("PATROL")} tries in {took:.0f} s)')
     executor.shutdown()
     spin.join(2.0)
     rclpy.try_shutdown()
