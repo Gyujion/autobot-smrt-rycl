@@ -138,7 +138,11 @@
 | VLM 만, 상자 · 종이팩 동의어를 구체적으로 | 8/12 | 4 | 1/5 |
 | **VLM + 높이 규칙**(잘리지 않은 높이 < 15 cm 이면 box → carton) | **12/12** | 0 | 5/5 |
 
-- 결론: VLM 혼자서는 종이팩 점수가 0.23~0.37 로 can · box 와 비슷해 거의 "모름". localizer 는 물체 위치(주행 · 접근 · 장애물)의 유일한 출처이기도 해서
+| **객관식 질문 + LoRA lora_v2/epoch_3**(PR #50) | can · pet · carton **10/10**(확신 0.99~1.00) | 장애물 상자 2 장 모두 모름 | 5/5 |
+
+- 12-09 저녁: 이 방식을 `mission.launch` 기본으로(어댑터 `~/autobot_data/vlm_train/runs/lora_v2/epoch_3`, `vla/.venv_vlm`).
+  LoRA 에는 box 종류가 없어 장애물 상자는 모름 → REINSPECT → blacklisted(집지 않음). 혹시 carton 으로 나와도 최대 높이 17 cm 이상이면 box.
+- 결론(주관식 기준): VLM 혼자서는 종이팩 점수가 0.23~0.37 로 can · box 와 비슷해 거의 "모름". localizer 는 물체 위치(주행 · 접근 · 장애물)의 유일한 출처이기도 해서
   빼지 않고, 판정에는 잘리지 않은 높이만 씀.
 
 ## 11. REINSPECT 회전 방향 · 각도

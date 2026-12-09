@@ -42,6 +42,7 @@ from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
 CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton', 'box': 'box'}  # vlm_worker 종류 -> FSM 분류(box = 장애물 상자)
+TALL_TOP = 0.17  # 단위 m: LoRA(객관식, box 종류 없음)가 carton 이라 해도 이보다 높으면 장애물 상자(세워서 20.5 cm, 종이팩은 10 cm 안팎)
 SMALL_TOP = 0.15  # 단위 m: 요청 target z(FSM 이 기억한 꼭대기 높이)가 이보다 낮으면 box(장애물 상자, 세워서 20.5 cm)일 수 없음
 CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
 TIMEOUT = 30.0  # 응답 한 번의 제한 시간(s)(동의어 15 개 점수 약 1.2 s + --ask 면 자유 답)
@@ -160,6 +161,9 @@ class VlmNode(Node):
         label = max(reply['probs'], key=reply['probs'].get)
         if label == 'none' or reply['margin'] < self.margin:
             label = 'unknown'
+        tall = label == 'carton' and 'box' not in reply['probs'] and top >= TALL_TOP
+        if tall:  # 12-09: lora_v2 는 장애물 상자를 carton 0.48 / nothing 0.48 로 봄(모름) -> 높으면 확실히 상자로
+            label = 'box'
         if self.save:
             self.dump(image, box, request.target, reply, label)
         response.category = CATEGORY.get(label, '')
@@ -168,7 +172,8 @@ class VlmNode(Node):
         why = ('top is none (floor)' if max(reply['probs'], key=reply['probs'].get) == 'none'
                else f"margin {reply['margin']:.2f} < {self.margin:.2f}") if label == 'unknown' else f"margin {reply['margin']:.2f}"
         response.detail = f'{ranked}; {why} -> {label}' + (f' (top {top * 100:.0f} cm: box merged into carton)'
-                                                            if reply.get('merged_box') else '')
+                                                            if reply.get('merged_box') else '') + (
+            f' (top {top * 100:.0f} cm >= {TALL_TOP * 100:.0f}: a carton that tall is the obstacle box)' if tall else '')
         t = request.target.pose.position
         self.image_pub.publish(image)
         self.result_pub.publish(String(data=json.dumps(dict(

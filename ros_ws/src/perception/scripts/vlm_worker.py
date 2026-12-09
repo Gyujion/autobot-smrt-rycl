@@ -13,7 +13,7 @@ torch와 transformers >= 5가 있는 다른 가상환경도 사용할 수 있다
   모델 말버릇대로 답하게 해서 자유 답만큼 맞고(150 장 top1 0.91), 답은 항상 정해진 종류 중 하나.
   예전 "Answer with exactly one of: ..." 라벨 점수는 같은 150 장을 전부 can 으로 답했음(0.33).
   none(바닥) 점수도 같이 내지만 물체 유무는 깊이(localizer)로 정한다(팀 결정): vlm_node 는 none 1 등을 '모름' 으로 다룸.
---adapter <LoRA 폴더>(12-09, 김혜민): 객관식 라벨 점수로 미세조정한 LoRA(예: lora_v2/epoch_3)를 불러와
+--adapter <LoRA 폴더>(12-09, 김혜민 · mission.launch 의 기본): 객관식 라벨 점수로 미세조정한 LoRA(예: lora_v2/epoch_3)를 불러와
   학습 때와 같은 방식으로 판정. "... Answer with exactly one of: can, plastic bottle, carton, nothing." 질문 뒤에
   각 라벨이 올 점수(토큰 log 확률 합)를 softmax, 이미지 분할 켬(vla/vlm_label_score.py 기본값과 같음).
   eval_v2(observe 128 장, 전체 영상) 0.984. 주관식(위 방식)에 같은 LoRA 를 쓰면 0.62 라 질문을 바꿈.
