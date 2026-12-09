@@ -5,10 +5,10 @@
     ros2 run waffle_mission chat.py                        # 한 줄씩 입력, Ctrl+D 또는 Ctrl+C로 종료
 
 저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/chat.py.
-명령 예: "clean all", "pick up the cans and the bottles", "stop" 등(command.py).
-FSM은 INIT에서 시작 명령을 받으면 실행하고, 어느 상태에서든 "stop"을 받으면 멈춘다.
+명령 예: "clean all", "pick up the cans and the bottles" 등(command.py).
+FSM은 INIT에서 시작 명령을 받으면 실행한다. 도중 정지 명령은 없다(mission 터미널 Ctrl+C).
 질문 중에는(CONFIRM: /mission/ask에 보존되는 "pick up the can? ...") 입력한 줄을 응답으로 처리한다.
-응답 예: "yes", "no", "bottles first"(command.parse_answer). "stop"은 항상 명령으로 처리한다.
+응답 예: "yes", "no", "bottles first"(= no, command.parse_answer).
 """
 import sys
 import threading
@@ -50,7 +50,7 @@ def main():
                 break
             if not text:
                 continue
-            client = answers if question[0] and text.lower() != 'stop' else orders
+            client = answers if question[0] else orders
             done = threading.Event()
             future = client.call_async(Command.Request(text=text))
             future.add_done_callback(lambda _: done.set())

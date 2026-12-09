@@ -6,12 +6,15 @@
 저장 위치: autobot-smrt-rycl/ros_ws/src/manipulation/scripts/vla_worker.py.
 VLA 가상환경은 vla/.venv(vla/setup_env.sh, lerobot 0.7과 smolvla)이다.
 <policy dir>는 미세조정 체크포인트의 pretrained_model 디렉터리(설정, 가중치, 전처리·후처리기)이다.
-입력은 vla/robot/bag2lerobot.py의 데이터셋과 정확히 맞춘다(학습과 배포의 입력이 같아야 함).
-observation.images.camera1 = 손목 컬러 영상, observation.state = joint1..4 + gripper_left_joint(rad, m),
-task = 작업 문장. action은 다음 joint1..4 + gripper_left_joint의 절대 목표값이다.
+입력 이름과 크기는 체크포인트 설정(config.json input_features)에서 읽는다: 학습과 배포의 입력이 같아야 하므로
+이미지 키(예: observation.images.camera1)와 observation.state 크기를 추측하지 않는다.
+12-08 기준 데이터셋 = 팀 시연 v3(vla/robot/teleop2lerobot.py): observation.images.camera1, state = joint1..4 (rad),
+action = 다음 joint1..4 절대 목표값(그리퍼 없음, 그리퍼는 FSM 이 닫음). 예전 5개(+그리퍼) 체크포인트도 그대로 읽힌다.
 select_action이 청크 큐를 직접 관리하여 한 번에 50스텝을 추론하고 호출마다 하나씩 반환한다.
-출력: 최초 한 번 {"ready": true, ...}. 이후 {"reset": true} -> {"ok": true},
-{"jpeg": base64, "state": [5], "task": str} -> {"action": [5], "ms": n}. 오류 시 {"error": ...}.
+출력: 최초 한 번 {"ready": true, "image_key": ..., "state_dim": n, "action_dim": n, ...}. 이후 {"reset": true} -> {"ok": true},
+{"jpeg": base64, "state": [n], "task": str} -> {"action": [n], "ms": n}. 오류 시 {"error": ...}.
+"debug": true 이면 새 청크를 추론한 스텝에만 {"chunk": [[n] x n_action_steps](이번 action 포함, rad), "tokens": 모델에 들어간 지시문,
+"seen": 모델이 보는 영상(512x512 패딩 리사이즈) jpeg base64} 를 더 붙임(vla_node --dump).
 """
 import base64
 import io
@@ -23,18 +26,21 @@ import numpy as np
 import torch
 from PIL import Image
 
-IMAGE_KEY = 'observation.images.camera1'
-
 
 def main():
     path = sys.argv[1]
     t0 = time.time()
     from lerobot.policies.factory import make_pre_post_processors
-    from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
+    from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy, resize_with_pad
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     policy = SmolVLAPolicy.from_pretrained(path).to(device).eval()
     pre, post = make_pre_post_processors(policy.config, pretrained_path=path)
-    print(json.dumps({'ready': True, 'policy': path, 'device': device, 'load_s': round(time.time() - t0, 1)}), flush=True)
+    feats = policy.config.input_features
+    image_key = next(k for k in feats if k.startswith('observation.images.'))  # 손목 카메라 하나로 학습
+    state_dim = feats['observation.state'].shape[0]
+    action_dim = policy.config.output_features['action'].shape[0]
+    print(json.dumps({'ready': True, 'policy': path, 'device': device, 'image_key': image_key, 'state_dim': state_dim,
+                      'action_dim': action_dim, 'load_s': round(time.time() - t0, 1)}), flush=True)
     for line in sys.stdin:
         try:
             req = json.loads(line)
@@ -44,12 +50,26 @@ def main():
                 continue
             t = time.time()
             img = np.asarray(Image.open(io.BytesIO(base64.b64decode(req['jpeg']))).convert('RGB'), np.float32) / 255.0
-            obs = {IMAGE_KEY: torch.from_numpy(img).permute(2, 0, 1)[None],
-                   'observation.state': torch.tensor(req['state'], dtype=torch.float32)[None],
+            obs = {image_key: torch.from_numpy(img).permute(2, 0, 1)[None],
+                   'observation.state': torch.tensor(req['state'][:state_dim], dtype=torch.float32)[None],
                    'task': req['task']}
+            new_chunk = len(policy._queues['action']) == 0  # 큐가 비었으면 이번 호출이 청크 50 스텝을 새로 추론
             with torch.inference_mode():
-                action = post(policy.select_action(pre(obs)))
-            reply = {'action': [float(v) for v in action.reshape(-1)[:5]], 'ms': round((time.time() - t) * 1000)}
+                batch = pre(obs)
+                raw = policy.select_action(batch)
+                action = post(raw)
+            reply = {'action': [float(v) for v in action.reshape(-1)[:action_dim]], 'ms': round((time.time() - t) * 1000)}
+            if req.get('debug') and new_chunk:
+                with torch.inference_mode():
+                    chunk = post(torch.cat([raw] + list(policy._queues['action']), 0))
+                reply['chunk'] = [[round(float(v), 4) for v in row[:action_dim]] for row in chunk.reshape(len(chunk), -1)]
+                ids, mask = batch['observation.language.tokens'][0], batch['observation.language.attention_mask'][0].bool()
+                reply['tokens'] = policy.model.vlm_with_expert.processor.tokenizer.decode(ids[mask])
+                w, h = policy.config.resize_imgs_with_padding
+                seen = resize_with_pad(obs[image_key], h, w, pad_value=0)[0].permute(1, 2, 0).clamp(0, 1).numpy()
+                buf = io.BytesIO()
+                Image.fromarray((seen * 255).astype(np.uint8)).save(buf, 'JPEG', quality=90)
+                reply['seen'] = base64.b64encode(buf.getvalue()).decode()
         except Exception as e:  # 잘못된 요청 하나 때문에 worker가 종료되면 안 됨
             reply = {'error': f'{type(e).__name__}: {e}'}
         print(json.dumps(reply), flush=True)

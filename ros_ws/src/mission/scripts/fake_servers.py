@@ -10,11 +10,11 @@
   취소를 처리하며 목표 종료 후 TAIL초간 0 속도 /cmd_vel을 발행한다. spin은 제자리 회전한다.
 - 외부 /cmd_vel: 목표가 실행 중이 아닐 때 CMD_SPEEDUP 배속으로 적분하여 FSM의 피드백 제어를 모사한다.
   목표 실행 중 또는 종료 후 0 속도 발행 중 외부 /cmd_vel이 오면 cmd_vel_while_nav에 집계한다(제어 충돌).
-- TF map->odom->base_footprint, /odom, /scan: 경기장·I1·I2·수거함 옆벽과 뒷벽에 대한 360개 광선.
+- TF map->odom->base_footprint, /odom, /scan: 경기장·I1·I2·수거함 옆벽과 뒷벽(map_6 실측)에 대한 360개 광선.
   센서 높이가 0.128 m이므로 수거함의 2.5 cm 앞 턱은 보이지 않는다.
 - 물체: /perception/recycling_candidates(map, VIEW m 이내), /perception/recycling_pose(base_footprint의 최근접 물체),
   /perception/inspect(목표의 물체 판별, --absent-first는 첫 응답이 없음, --unsure-first는 첫 확신도 0.5),
-  /manipulation/pick(전방 0.35 m 이내 물체 집기).
+  /manipulation/pick(접근만: 전방 REACH 안 물체), 그리퍼 닫기(trajectory)로 그 물체를 쥠(전류 0.21 A).
 - /arm_controller와 /gripper_controller의 follow_joint_trajectory: 0.2초에 도달하며 목표 기록.
 --no-nav: 실제 Nav2와 로봇(Isaac)을 사용하고 인지와 집기만 모사. 테스트용 실패 지정: fail = {'nav', 'pick'}.
 """
@@ -35,23 +35,27 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, qos_profile_sensor_data
 from recycling_interfaces.action import Pick
 from recycling_interfaces.srv import Inspect
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import JointState, LaserScan
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 OBJECTS = [('can', 0.95, 0.60), ('pet', 1.45, 0.95), ('carton', 0.90, 1.30)]  # 순찰 경로의 구간 위에 배치
+DOCKED = 1.80       # 단위 m: 이 x 를 넘은 로봇이 그리퍼를 열면 수거함 안(DOCK 이 뒷벽 0.371 m, x ~1.88 에서 멈춤)
+REACH = 0.35       # 단위 m: 접근 끝(잡기 직전 자세)에서 그리퍼가 닿는 로봇 앞 거리
+DROP = 0.25         # 단위 m: PUT_DOWN 에서 물체를 놓는 로봇 앞 거리(look 자세)
 TAIL = 0.5          # 목표 종료 후 /cmd_vel에 0 속도가 이어지는 시간(s)(Nav2: velocity_smoother)
 TAIL_FRAME = 'fake_nav'
 PLAN = 0.2          # 새 목표가 거리 0을 보고하는 시간(s)(Nav2 플래너가 첫 경로를 만들기 전)
 CMD_SPEEDUP = 4.0   # 이 가상 환경에서 FSM 직접 주행 속도에 곱하는 배율
 VIEW = 1.0          # 단위 m: 손목 카메라가 물체를 볼 수 있는 거리
-BIN_X = 1.7         # 단위 m: 이 좌표를 넘는 Nav2 목표는 수거함 준비 위치로 판단(fail = {'bin'})
+BIN_X = 1.6         # 단위 m: 이 좌표를 넘는 Nav2 목표는 수거함 준비 위치로 판단(fail = {'bin'}); 준비 위치 x 1.65~1.68, 순찰점 x <= 1.55
 LIDAR = (-0.0212, 0.0)  # base_footprint 기준 base_scan 위치
-# 벽 선분(map 좌표, m): 경기장, I1, I2, E1~E3 수거함(옆벽·뒷벽만 포함, 높이 2.5 cm 앞 턱은 LiDAR 아래)
-WALLS = [((0.075, 0.045), (2.325, 0.045)), ((2.325, 0.045), (2.325, 1.955)), ((2.325, 1.955), (0.075, 1.955)),
-         ((0.075, 1.955), (0.075, 0.045)), ((1.575, 0.045), (1.575, 0.46)), ((0.82, 1.955), (0.82, 1.545))]
-for y0, y1 in ((0.378, 0.622), (0.878, 1.122), (1.378, 1.622)):
-    WALLS += [((2.105, y0), (2.30, y0)), ((2.105, y1), (2.30, y1)), ((2.29, y0), (2.29, y1))]
+# 벽 선분(map 좌표, m), map_6_arena 실측(HANDOFF_2026-12-06 3장): 경기장, I1, I2, 수거함 can · pet · carton
+# (옆벽 앞끝 x 2.00, 뒷벽 x 2.23; 높이 2.5 cm 앞 턱은 LiDAR 아래)
+WALLS = [((-0.01, -0.01), (2.25, -0.01)), ((2.25, -0.01), (2.25, 1.89)), ((2.25, 1.89), (-0.01, 1.89)),
+         ((-0.01, 1.89), (-0.01, -0.01)), ((1.48, -0.01), (1.48, 0.39)), ((0.74, 1.89), (0.74, 1.52))]
+for y0, y1 in ((0.38, 0.62), (0.84, 1.08), (1.30, 1.54)):
+    WALLS += [((2.00, y0), (2.23, y0)), ((2.00, y1), (2.23, y1)), ((2.23, y0), (2.23, y1))]
 
 
 def ray(px, py, a):
@@ -99,6 +103,10 @@ class FakeServers(Node):
             self.create_subscription(TwistStamped, '/cmd_vel', self.on_cmd_vel, QoSProfile(depth=1), callback_group=g)
             self.create_timer(0.05, self.step, callback_group=g)
             self.create_timer(0.1, self.publish_scan, callback_group=g)
+            js = self.create_publisher(JointState, '/joint_states', 10)  # 시작 점검 · 워치독 · 잡기 판정(그리퍼 위치 · 전류)
+            self.create_timer(0.1, lambda: js.publish(JointState(
+                name=['joint1', 'gripper_left_joint'], position=[0.0, self.grip_pos], velocity=[0.0, 0.0],
+                effort=[0.0, 0.21 if self.held else 0.0])), callback_group=g)
         else:  # 실제 로봇: TF로 자세를 받아 보이는 물체를 계산
             self.tf = Buffer()
             self.tf_listener = TransformListener(self.tf, self)
@@ -113,7 +121,7 @@ class FakeServers(Node):
         with self.lock:
             self.x, self.y, self.yaw = self.start
             self.objects = [dict(category=c, x=x, y=y) for c, x, y in (objects if objects is not None else OBJECTS)]
-            self.held = None
+            self.held, self.binned, self.grip_pos = None, [], 0.0225
 
     # --- 로봇 ------------------------------------------------------------------------------------------------
     def step(self):
@@ -239,6 +247,23 @@ class FakeServers(Node):
 
     def trajectory(self, goal_handle, log):
         log.append([round(p, 4) for p in goal_handle.request.trajectory.points[-1].positions])
+        if log is self.gripper_goals and log[-1][0] < 0.0:  # 그리퍼 닫기: 손끝 앞(REACH) 물체를 쥠, 없으면 끝까지 닫힘
+            with self.lock:
+                ahead = [o for o in self.objects if 0.05 < self.in_robot(o)[0] < REACH and abs(self.in_robot(o)[1]) < 0.08]
+                if ahead and not self.held and 'grasp' not in self.fail:
+                    self.objects.remove(ahead[0])
+                    self.held = ahead[0]['category']
+                    self.picks.append(self.held)
+                self.grip_pos = 0.012 if self.held else -0.0063
+        if log is self.gripper_goals and log[-1][0] > 0.02:  # 그리퍼 열기: 든 물체를 놓음
+            with self.lock:
+                self.grip_pos = 0.0225
+                if self.held and self.x > DOCKED:  # DOCK 뒤(x ~1.88): 수거함 안으로
+                    self.binned.append(self.held)
+                elif self.held:  # 그 밖(PUT_DOWN): 로봇 앞 DROP m 바닥에
+                    self.objects.append(dict(category=self.held, x=self.x + DROP * math.cos(self.yaw),
+                                             y=self.y + DROP * math.sin(self.yaw)))
+                self.held = None
         time.sleep(0.2)
         goal_handle.succeed()
         return FollowJointTrajectory.Result(error_code=FollowJointTrajectory.Result.SUCCESSFUL)
@@ -293,22 +318,19 @@ class FakeServers(Node):
         return response
 
     def pick(self, goal_handle):
+        """VLA 접근만(12-08): 손끝 앞 REACH 안에 물체가 있으면 성공. 쥐기는 FSM 이 그리퍼를 닫을 때(trajectory)."""
         fb = Pick.Feedback()
-        for stage in ('reach', 'grasp', 'lift', 'check'):
-            fb.stage, fb.step = stage, fb.step + 10
+        for step in range(3):
+            fb.stage, fb.step = 'reach', step + 1
             goal_handle.publish_feedback(fb)
             time.sleep(0.05)
         with self.lock:
-            ahead = [o for o in self.objects if 0.05 < self.in_robot(o)[0] < 0.35 and abs(self.in_robot(o)[1]) < 0.08]
-            if ahead and 'pick' not in self.fail:
-                self.objects.remove(ahead[0])
-                self.held = ahead[0]['category']
+            ahead = [o for o in self.objects if 0.05 < self.in_robot(o)[0] < REACH and abs(self.in_robot(o)[1]) < 0.08]
         if 'pick' in self.fail or not ahead:
             goal_handle.abort()
             return Pick.Result(success=False, message='nothing within reach' if not ahead else 'fake failure')
-        self.picks.append(self.held)
         goal_handle.succeed()
-        return Pick.Result(success=True, message=f'picked the {self.held}')
+        return Pick.Result(success=True, message=f'above the {ahead[0]["category"]}')
 
 
 def parse_objects(text):

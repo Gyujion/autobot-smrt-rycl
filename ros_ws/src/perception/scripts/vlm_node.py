@@ -5,12 +5,16 @@
 
 저장 위치: autobot-smrt-rycl/ros_ws/src/perception/scripts/vlm_node.py.
 요청 시 TF와 camera_info로 map 목표 위치를 투영하여 최신 손목 컬러 영상을 대상 주변으로 자른다.
-대상이 시야 밖이면 전체 영상을 사용한다. SmolVLM2가 can / plastic bottle / carton / nothing을 평가한다.
-vlm_worker.py는 VLM 가상환경의 Python으로 실행하며 JSON 한 줄씩 주고받는다.
-응답: present는 최상위 라벨이 "nothing"이 아닐 때 true, category는 can | pet | carton,
-confidence는 해당 확률(FSM은 0.7 미만이면 판단을 보류하고 REINSPECT, SESSION_HANDOFF 3.4).
+대상이 시야 밖이면 전체 영상을 사용한다. vlm_worker.py 가 "What is this object?" → "The object is a ..." 뒤에 올
+종류(can | bottle | carton | none) 점수를 낸다(판정 방식은 vlm_worker 설명). VLM 가상환경의 Python으로 실행하며 JSON 한 줄씩 주고받는다.
+판정(팀 규칙, 12-08): 1 등이 none 이거나 1·2 등 차이가 --margin(기본 0.2) 미만이면 '모름' = category '' · confidence 0
+  -> FSM 이 REINSPECT(두 번이면 UNKNOWN_OBJECT). 그 밖이면 category(can | pet | carton, bottle = pet) · confidence 1.
+  물체 유무는 깊이(localizer 후보)로 이미 정해졌으므로 present 는 항상 true: VLM 으로 '없음' 을 판정하지 않음
+  (VLM 은 잡음 영상에도 자신 있게 답함, 팀 VLM 문서 1-1).
 pose는 localizer가 검출한 목표에서 0.15 m 이내 후보를 사용하고, 없으면 요청 목표를 그대로 사용한다.
-모델이 무거워 매 프레임 실행하지 않고 요청이 있을 때만 추론한다.
+모델이 무거워 매 프레임 실행하지 않고 요청이 있을 때만 추론한다(약 1.2 s).
+--ask (또는 VLM_ASK=1): 기록용으로 자유 답도 생성해 로그에 남김(판정에는 안 씀, +0.3 s).
+--save DIR (또는 VLM_SAVE): 판정에 쓴 영상과 점수를 DIR 에 저장(시험용).
 """
 import argparse
 import base64
@@ -35,9 +39,9 @@ from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
-CATEGORY = {'can': 'can', 'plastic bottle': 'pet', 'carton': 'carton'}
+CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton'}  # vlm_worker 종류(VLA 단어) -> FSM 분류
 CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
-TIMEOUT = 20.0  # 응답 한 번의 제한 시간(s)(라벨 4개를 각각 평가)
+TIMEOUT = 30.0  # 응답 한 번의 제한 시간(s)(동의어 15 개 점수 약 1.2 s + --ask 면 자유 답)
 
 
 def quat_matrix(q):
@@ -78,9 +82,9 @@ class Worker:
 
 
 class VlmNode(Node):
-    def __init__(self, worker):
+    def __init__(self, worker, ask=False, save=None, margin=0.2):
         super().__init__('vlm_node')
-        self.worker = worker
+        self.worker, self.ask, self.save, self.n, self.margin = worker, ask, save, 0, margin
         self.image = self.info = None
         self.candidates = None
         self.tf = Buffer()
@@ -128,31 +132,51 @@ class VlmNode(Node):
     def inspect(self, request, response):
         image = self.fresh_image()
         response.pose = request.target
+        response.present = True  # 유무는 깊이(localizer)로: 답을 못 내면 '모름'(category '') -> FSM REINSPECT
         if image is None:
             self.get_logger().warning('no wrist image')
             return response
         box = self.crop_box(request.target, image)
-        reply = self.worker.ask({'jpeg': base64.b64encode(bytes(image.data)).decode(), 'box': box})
+        reply = self.worker.ask({'jpeg': base64.b64encode(bytes(image.data)).decode(), 'box': box, 'ask': self.ask})
         if not reply or 'probs' not in reply:
             self.get_logger().warning(f'no VLM answer: {reply}')
             return response
-        label, p = max(reply['probs'].items(), key=lambda kv: kv[1])
-        response.present = label != 'nothing'
+        label = max(reply['probs'], key=reply['probs'].get)
+        if label == 'none' or reply['margin'] < self.margin:
+            label = 'unknown'
+        if self.save:
+            self.dump(image, box, request.target, reply, label)
         response.category = CATEGORY.get(label, '')
-        response.confidence = float(p)
+        response.confidence = 1.0 if response.category else 0.0
         c = self.candidates
         if c and c.poses:
             t = request.target.pose.position
             near = min(c.poses, key=lambda q: math.hypot(q.position.x - t.x, q.position.y - t.y))
             if math.hypot(near.position.x - t.x, near.position.y - t.y) < 0.15:
                 response.pose = PoseStamped(header=c.header, pose=near)
-        self.get_logger().info(f'inspect: {reply["probs"]} -> {label} {p:.2f} ({reply["ms"]} ms, crop {box})')
+        said = f', said "{reply["answer"]}"' if 'answer' in reply else ''
+        self.get_logger().info(f'inspect: {reply["probs"]} margin {reply["margin"]:.2f} -> {label} '
+                               f'({reply["ms"]} ms, crop {box}{said})')
         return response
+
+    def dump(self, image, box, target, reply, label):
+        self.n += 1
+        stem = Path(self.save) / f'inspect_{self.n:02d}'
+        stem.parent.mkdir(parents=True, exist_ok=True)
+        stem.with_suffix('.jpg').write_bytes(bytes(image.data))
+        t = target.pose.position
+        stem.with_suffix('.json').write_text(json.dumps(dict(box=box, target=[round(t.x, 3), round(t.y, 3)], label=label,
+                                                             **reply)))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--python', default=os.environ.get('VLM_PYTHON'), help='VLM venv python (default $VLM_PYTHON)')
+    ap.add_argument('--ask', action='store_true', default=os.environ.get('VLM_ASK') == '1',
+                    help='also log a free answer to "What is this object?" (not used to decide; $VLM_ASK=1)')
+    ap.add_argument('--margin', type=float, default=float(os.environ.get('VLM_MARGIN', 0.2)),
+                    help='1st - 2nd probability below this = unknown -> REINSPECT ($VLM_MARGIN)')
+    ap.add_argument('--save', default=os.environ.get('VLM_SAVE'), help='save each inspected image + answer here')
     args, _ = ap.parse_known_args()
     if not args.python:
         ap.error('--python (or VLM_PYTHON): the VLM venv Python, e.g. vla/.venv_vlm/bin/python')
@@ -160,7 +184,7 @@ def main():
     worker = Worker(os.path.expanduser(args.python))
     if not worker.ready:
         raise SystemExit('vlm_worker did not start: the --python venv needs torch and transformers')
-    node = VlmNode(worker)
+    node = VlmNode(worker, args.ask, args.save, args.margin)
     node.get_logger().info(f"{worker.ready['model']} on {worker.ready['device']}, loaded in {worker.ready['load_s']} s")
     executor = MultiThreadedExecutor()
     executor.add_node(node)

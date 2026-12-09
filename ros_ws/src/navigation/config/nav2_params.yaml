@@ -189,7 +189,7 @@ controller_server:
       vy_std: 0.0
       wz_std: 0.6
       vx_max: 0.18
-      vx_min: -0.08
+      vx_min: 0.0  # no reversing (was -0.08): fwd/back flipped 124 times in 288 s, median 0.25 s, a third of motion backwards (bag 12-09 mission_1209_5); DOCK/UNDOCK/APPROACH drive /cmd_vel directly
       vy_max: 0.0
       wz_max: 1.0
       iteration_count: 1
@@ -294,7 +294,7 @@ local_costmap:
       resolution: 0.025
       footprint: "[[0.08, 0.16], [0.08, -0.16], [-0.21, -0.16], [-0.21, 0.16]]"
       footprint_padding: 0.0
-      plugins: ["obstacle_layer", "inflation_layer"]
+      plugins: ["obstacle_layer", "inflation_layer"]  # objects_layer only in the global costmap (below)
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
@@ -335,7 +335,17 @@ global_costmap:
       robot_radius: 0.17
       resolution: 0.025
       track_unknown_space: true
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "objects_layer", "obstacle_layer", "inflation_layer"]
+      # objects seen by the wrist D435 (mission_fsm /mission/object_map, same grid as /map, 0 free / 100 object): the
+      # LiDAR passes over low objects and would clear them from obstacle_layer, so they get their own layer (12-09).
+      # Global only: plans go around them; in the local costmap too, objects next to the robot stopped MPPI and the
+      # SCAN spin ("Collision Ahead") whenever two objects were 0.25-0.3 m apart (Isaac 12-09 run3)
+      objects_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /mission/object_map
+        map_subscribe_transient_local: true
+        subscribe_to_updates: false
+        use_maximum: true
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true
@@ -529,6 +539,17 @@ collision_monitor:
       min_height: 0.05
       max_height: 2.0
       enabled: true
+      exclusion_zones: ["robot_body"]
+    # LiDAR hits on the robot itself (the arm base link1/link2, ~5 cm behind base_scan, 12-09) lie inside the footprint
+    # and made FootprintApproach stop every motion: mask points inside the local costmap footprint
+    robot_body:
+      enabled: true
+      type: "polygon"
+      frame_id: "base_link"
+      points: "[[0.08, 0.16], [0.08, -0.16], [-0.21, -0.16], [-0.21, 0.16]]"
+      min_height: -1.0
+      max_height: 2.0
+      visualize: false
 
 # not used in the arena; kept so the lifecycle manager of navigation_launch.py can configure it
 docking_server:

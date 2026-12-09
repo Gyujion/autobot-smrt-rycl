@@ -6,7 +6,7 @@
 저장 위치: autobot-smrt-rycl/ros_ws/src/perception/scripts/localize.py.
 1. 깊이 -> 카메라 광학 좌표계의 점. 영상에서 고정된 그리퍼 손가락 픽셀은 제외한다.
 2. 영상 시각의 카메라 변환으로 base_footprint 좌표계(x 전방, z 위쪽)로 변환한다.
-3. 관심 영역(ROI)을 로봇 앞 바닥으로 제한한다.
+3. 관심 영역(ROI)을 로봇 둘레 바닥(ROI_R 안)으로 제한하고 로봇 몸체(BODY)는 뺀다. SCAN 은 joint1 을 돌려 옆 · 뒤도 본다.
 4. RANSAC으로 바닥 평면 추정(5 mm 이내 점을 내부점으로 처리).
    법선이 z축에서 10도 이내이고 높이가 z = 0에서 3 cm 이내인 경우만 채택한다.
    물체의 옆면이나 누운 종이팩의 윗면은 바닥으로 처리하지 않는다.
@@ -23,7 +23,11 @@ CUT = 0.01          # 바닥 평면 위 높이(m)(빈 바닥에서도 점이 남
 CELL = 0.02         # 단위 m, 군집화 격자 크기
 MIN_POINTS = 30     # 군집별 기준
 STANDING = 0.10     # 단위 m: 최고점이 이 높이보다 높으면 서 있는 물체로 판단
-ROI = (0.10, 1.10, -0.50, 0.50, -0.05, 0.35)  # base_footprint 기준 x, y, z 범위(m)
+ROI_R = 1.10        # 단위 m: base_footprint 원점에서 이 거리 안의 바닥만
+Z_RANGE = (-0.05, 0.35)  # base_footprint 기준 z 범위(m)
+# 로봇 몸체(Nav2 footprint x -0.21~0.08, |y| 0.16) + 2 cm: 몸체 · 바퀴 · 팔(joint1 어느 각이든 그리퍼는 이 안)을 물체로 안 봄.
+# 앞 경계 0.10 = 예전 ROI 의 x 하한
+BODY = (-0.23, 0.10, 0.18)  # x 하한, x 상한, |y| 상한(m)
 
 
 def points_from_depth(depth_m, k, step=4, mask=None):
@@ -97,9 +101,9 @@ def clusters(p, height):
 
 def objects(p_base):
     """base_footprint의 점에서 물체 추출: x, y, yaw, top, standing, size(m), points를 담은 딕셔너리."""
-    x0, x1, y0, y1, z0, z1 = ROI
-    p = p_base[(p_base[:, 0] > x0) & (p_base[:, 0] < x1) & (p_base[:, 1] > y0) & (p_base[:, 1] < y1)
-               & (p_base[:, 2] > z0) & (p_base[:, 2] < z1)]
+    x, y, z = p_base.T
+    body = (x > BODY[0]) & (x < BODY[1]) & (np.abs(y) < BODY[2])
+    p = p_base[(np.hypot(x, y) < ROI_R) & ~body & (z > Z_RANGE[0]) & (z < Z_RANGE[1])]
     floor = ransac_floor(p)
     if floor is None:
         return []
@@ -140,6 +144,12 @@ if __name__ == '__main__':
     assert abs(c['x'] - 0.40) < 0.02 and abs(c['y'] - 0.10) < 0.02 and c['standing'] and not is_obstacle(c), c
     assert abs(b['x'] - 0.60) < 0.02 and not b['standing'] and abs(math.degrees(b['yaw']) - 45) < 8, b
     assert is_obstacle(x), x
+    # 로봇 옆 · 뒤 바닥(joint1 을 돌린 SCAN)의 물체는 찾고, 몸체 안(그리퍼 · 팔 받침)의 점은 무시
+    side = np.column_stack((rng.uniform(-1.0, 1.0, 30000), rng.uniform(-1.0, 1.0, 30000), rng.normal(0, 0.002, 30000)))
+    back = np.column_stack((rng.normal(-0.50, 0.015, 800), rng.normal(0.30, 0.015, 800), rng.uniform(0.0, 0.12, 800)))
+    arm = np.column_stack((rng.uniform(-0.12, -0.04, 800), rng.uniform(-0.05, 0.05, 800), rng.uniform(0.05, 0.30, 800)))
+    found = objects(np.vstack((side, back, arm)))
+    assert len(found) == 1 and abs(found[0]['x'] + 0.50) < 0.02 and abs(found[0]['y'] - 0.30) < 0.02, found
     # 깊이 -> 점: 주점에서 거리 1 m인 픽셀은 (0, 0, 1)
     k = [500.0, 0, 320, 0, 500.0, 240, 0, 0, 1]
     dm = np.full((480, 640), 1.0)
