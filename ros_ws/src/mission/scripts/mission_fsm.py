@@ -243,7 +243,7 @@ class MissionFSM(Node):
         self.dismissed = []  # 탐색 중 멈춰 봤는데 없던 자리(이번 회차에 다시 안 멈춤)
         self.scanned = False  # 수거 끝 SCAN 은 회차에 한 번
         self.question, self.answer = None, None
-        self.arm_at, self.last_place, self.confirm_wait = None, time.monotonic(), 0.0
+        self.arm_at, self.last_place, self.confirm_wait = None, self.t(), 0.0
 
     # --- 공통 연결 및 입출력 -------------------------------------------------------------------------------------
     def pose(self, x, y, yaw=0.0):
@@ -262,11 +262,17 @@ class MissionFSM(Node):
             return None
         return t.transform.translation.x, t.transform.translation.y, yaw_of(t.transform.rotation)
 
-    @staticmethod
-    def wait(future, timeout):
-        end = time.monotonic() + timeout
+    def t(self):
+        """FSM 시계(s): ROS 시계 = 실물은 시스템 시각, use_sim_time 이면 /clock(시뮬 시간). 시간 제한 · 신선도는 모두 이 시계로
+        (12-09 Isaac: RTF 0.2 에서 벽시계 13 s 제한이 시뮬 2.6 s 라 팔 이동 3 s 가 ARM_FAILED). /clock 을 받기 전(0)이면 벽시계."""
+        ns = self.get_clock().now().nanoseconds
+        return ns * 1e-9 if ns else time.monotonic()
+
+    def wait(self, future, timeout):
+        """future 결과(시간 제한 timeout s, FSM 시계). 시뮬 시계가 멈춰도 벽시계 10 배에서 포기."""
+        end, wall = self.t() + timeout, time.monotonic() + 10 * timeout
         while not future.done():
-            if time.monotonic() > end or not rclpy.ok():
+            if self.t() > end or time.monotonic() > wall or not rclpy.ok():
                 return None
             time.sleep(0.01)
         return future.result()
@@ -289,7 +295,7 @@ class MissionFSM(Node):
         self.get_logger().info(text)
 
     def on_joints(self, msg):
-        self.joints_t = time.monotonic()
+        self.joints_t = self.t()
         arm = {n: q for n, q in zip(msg.name, msg.position) if n in ARM_JOINTS}
         if any(abs(q - self.arm_q.get(n, q)) > MOVING_J for n, q in arm.items()):
             self.moved_t = self.joints_t
@@ -300,7 +306,7 @@ class MissionFSM(Node):
             self.grip_cur = msg.effort[i] if len(msg.effort) == len(msg.name) else None
 
     def on_candidates(self, msg):
-        self.candidates, self.candidates_t = msg, time.monotonic()
+        self.candidates, self.candidates_t = msg, self.t()
         if msg.header.frame_id != self.frame or not self.still():  # 움직이는 중 후보는 위치가 틀어져 가짜가 많음
             return
         matched = set()
@@ -438,13 +444,13 @@ class MissionFSM(Node):
         self.markers_pub.publish(arr)
 
     def on_object(self, msg):
-        self.object, self.object_t = msg, time.monotonic()
+        self.object, self.object_t = msg, self.t()
 
     def on_cmd_vel(self, _):
-        self.last_cmd_vel = time.monotonic()
+        self.last_cmd_vel = self.t()
 
     def on_scan(self, msg):
-        self.laser, self.scan_t = msg, time.monotonic()
+        self.laser, self.scan_t = msg, self.t()
 
     def on_amcl(self, msg):
         c = msg.pose.covariance
@@ -456,8 +462,8 @@ class MissionFSM(Node):
         /request_nomotion_update 를 반복 호출. 수렴(LOC_XY, LOC_YAW 이내)하면 True. AMCL 이 없으면(가짜) True."""
         if not self.nomotion.wait_for_service(timeout_sec=2.0):
             return self.amcl_std is None
-        end = time.monotonic() + timeout
-        while rclpy.ok() and time.monotonic() < end:
+        end = self.t() + timeout
+        while rclpy.ok() and self.t() < end:
             if self.amcl_std and self.amcl_std[0] < LOC_XY and self.amcl_std[1] < LOC_YAW:
                 break
             self.wait(self.nomotion.call_async(Empty.Request()), 2.0)
@@ -472,17 +478,17 @@ class MissionFSM(Node):
 
     def on_odom(self, msg):
         p, t = msg.pose.pose.position, msg.twist.twist
-        self.odom_xy, self.odom_t = (p.x, p.y), time.monotonic()
+        self.odom_xy, self.odom_t = (p.x, p.y), self.t()
         self.odom_yaw = yaw_of(msg.pose.pose.orientation)
         if abs(t.linear.x) > MOVING_V or abs(t.angular.z) > MOVING_W:
             self.moved_t = self.odom_t
 
     def still(self):
         """로봇(바퀴)과 팔이 SETTLE 초 넘게 멈춰 있음: 이때의 후보만 물체로 셈."""
-        return time.monotonic() - self.moved_t > SETTLE
+        return self.t() - self.moved_t > SETTLE
 
     def stale(self):
-        now = time.monotonic()
+        now = self.t()
         return (now - self.scan_t > STALE) or (now - self.odom_t > STALE)
 
     def watchdog(self):
@@ -490,7 +496,7 @@ class MissionFSM(Node):
         ponytail: 카메라는 안 봄(FSM 이 구독하지 않음, /perception/recycling_candidates 주기가 실물에서 일정한지 미확인)."""
         if self.waiting or not self.history or self.history[-1] in ('INIT', 'DONE'):
             return
-        if self.stale() or (self.arm_poses and time.monotonic() - self.joints_t > STALE):
+        if self.stale() or (self.arm_poses and self.t() - self.joints_t > STALE):
             self.stale_seen = True
 
     def drive_twist(self, v, w):
@@ -537,7 +543,7 @@ class MissionFSM(Node):
     def stalled(self):
         if self.surveying:  # 탐색 바퀴는 진척 없음으로 치지 않음
             return False
-        return time.monotonic() - self.last_place - self.confirm_wait > T_PROG
+        return self.t() - self.last_place - self.confirm_wait > T_PROG
 
     def new_candidates(self):
         c = self.candidates
@@ -599,9 +605,9 @@ class MissionFSM(Node):
                 self.fault('GOAL_MOVED', f'({gx:.2f}, {gy:.2f}) in an obstacle -> ({moved[0]:.2f}, {moved[1]:.2f})')
                 goal.pose.position.x, goal.pose.position.y = moved
         for attempt in range(2):  # Start occupied 면 뒤로 빠진 뒤 한 번 더(물체를 바로 blacklisted 로 버리지 않게)
-            start = time.monotonic()
+            start = self.t()
             result = self.drive_once(goal, watch, progress, near)
-            if result in ('SUCCEEDED', 'CANDIDATE', 'STALE', 'SHUTDOWN') or time.monotonic() - start > INSTANT_S:
+            if result in ('SUCCEEDED', 'CANDIDATE', 'STALE', 'SHUTDOWN') or self.t() - start > INSTANT_S:
                 self.instant_fails = 0
                 return result
             result = self.instant_failure(result)
@@ -629,9 +635,9 @@ class MissionFSM(Node):
         """FSM 직접 후진 dist m(뒤 LiDAR 0.20 m 안에 뭐가 있으면 안 함)."""
         if self.rear_range() < 0.20 or not self.take_wheels():
             return
-        start, end = self.odom_xy, time.monotonic() + 5.0
+        start, end = self.odom_xy, self.t() + 5.0
         try:
-            while rclpy.ok() and start and time.monotonic() < end and not self.stale():
+            while rclpy.ok() and start and self.t() < end and not self.stale():
                 if math.hypot(self.odom_xy[0] - start[0], self.odom_xy[1] - start[1]) >= dist:
                     break
                 self.drive_twist(-0.05, 0.0)
@@ -666,9 +672,9 @@ class MissionFSM(Node):
         NO_PROGRESS_S 동안 목표까지 거리가 NO_PROGRESS_M 도 안 줆) 또는 Nav2의 결과를 반환."""
         if not self.nav_start(goal):
             return 'REJECTED'
-        end = time.monotonic() + self.nav_timeout
+        end = self.t() + self.nav_timeout
         self.track, self.hits = None, 0
-        best, best_t = math.inf, time.monotonic()
+        best, best_t = math.inf, self.t()
         self.nav_error = ''
         while not self.nav_result.done():
             if near and self.distance < near:
@@ -676,8 +682,8 @@ class MissionFSM(Node):
                 return 'SUCCEEDED'
             if progress and math.isfinite(self.distance):
                 if self.distance < best - NO_PROGRESS_M:
-                    best, best_t = self.distance, time.monotonic()
-                elif time.monotonic() - best_t > NO_PROGRESS_S:
+                    best, best_t = self.distance, self.t()
+                elif self.t() - best_t > NO_PROGRESS_S:
                     self.stop_nav()
                     return 'NO_PROGRESS'
             if not rclpy.ok():
@@ -687,7 +693,7 @@ class MissionFSM(Node):
                 return 'STALE'
             if watch and not self.stalled() and self.watch_candidates():
                 return 'CANDIDATE' if self.stop_nav() else 'CANCEL_FAILED'
-            if time.monotonic() > end:
+            if self.t() > end:
                 self.stop_nav()
                 return 'TIMEOUT'
             time.sleep(0.05)
@@ -731,9 +737,9 @@ class MissionFSM(Node):
         return True
 
     def wait_quiet_cmd_vel(self, timeout=3.0):
-        start = time.monotonic()
-        while time.monotonic() - max(self.last_cmd_vel, start) < QUIET:
-            if time.monotonic() > start + timeout or not rclpy.ok():
+        start = self.t()
+        while self.t() - max(self.last_cmd_vel, start) < QUIET:
+            if self.t() > start + timeout or not rclpy.ok():
                 return False
             time.sleep(0.02)
         return True
@@ -814,8 +820,8 @@ class MissionFSM(Node):
     # --- 상태별 처리: 각 함수는 다음 상태를 반환 ------------------------------------------------------------------
     def init(self):
         if self.initial_pose and not self.initial_sent:  # 최초 한 번만 설정: 정지 후 재시작할 때 로봇은 시작 위치에 있지 않음
-            end = time.monotonic() + 10.0
-            while self.initial_pub.get_subscription_count() == 0 and time.monotonic() < end and rclpy.ok():
+            end = self.t() + 10.0
+            while self.initial_pub.get_subscription_count() == 0 and self.t() < end and rclpy.ok():
                 time.sleep(0.1)
             if self.initial_pub.get_subscription_count() == 0:
                 self.fault('NO_AMCL', 'nobody subscribes /initialpose')
@@ -843,7 +849,7 @@ class MissionFSM(Node):
             return 'INIT'
         self.get_logger().info('start check passed')
         self.open_gripper()  # 순찰 · 탐색 · 접근은 그리퍼 완전히 열고(시연 시작 조건과 같음)
-        self.last_place, self.confirm_wait = time.monotonic(), 0.0
+        self.last_place, self.confirm_wait = self.t(), 0.0
         return 'PATROL'
 
     def start_check(self):
@@ -852,15 +858,15 @@ class MissionFSM(Node):
         if not self.localize():  # 명령 직전에도 다시 수렴 확인(로봇을 옮겼을 수 있음)
             self.get_logger().warning('AMCL did not converge: check the robot sits on the start mark (or rviz 2D Pose '
                                       'Estimate), then order again')
-        end = time.monotonic() + 5.0  # 명령 직후라 아직 첫 메시지를 못 받았을 수 있음
+        end = self.t() + 5.0  # 명령 직후라 아직 첫 메시지를 못 받았을 수 있음
         while True:
             out = self.start_problems()
-            if not out or time.monotonic() > end or not rclpy.ok():
+            if not out or self.t() > end or not rclpy.ok():
                 return out
             time.sleep(0.2)
 
     def start_problems(self):
-        now, out = time.monotonic(), []
+        now, out = self.t(), []
         for name, t in (('/scan', self.scan_t), ('/odom', self.odom_t), ('/perception/recycling_candidates',
                                                                           self.candidates_t)):
             if now - t > STALE:
@@ -896,10 +902,10 @@ class MissionFSM(Node):
             return 'GOTO_OBJECT'
         k = self.leg % len(self.patrol_points)
         x, y, yaw = self.patrol_points[k]
-        start = time.monotonic()
+        start = self.t()
         result = self.drive(self.pose(x, y, yaw), watch=True, near=PATROL_NEAR)
         self.get_logger().info(f'patrol leg {k + 1}/{len(self.patrol_points)} ({x:.2f}, {y:.2f}): {result} '
-                               f'in {time.monotonic() - start:.1f} s' + (f' ({self.nav_error})' if self.nav_error else ''))
+                               f'in {self.t() - start:.1f} s' + (f' ({self.nav_error})' if self.nav_error else ''))
         if result == 'CANDIDATE':
             return self.verify_candidate()
         if result in ('STALE', 'STUCK'):
@@ -922,17 +928,17 @@ class MissionFSM(Node):
         """주행 중 본 후보(self.goal)에서 멈춘 뒤: 로봇 · 팔이 SETTLE 넘게 멈춘 상태에서 VERIFY_S 동안 VERIFY_R 안에 다시 보이면
         GOTO_OBJECT(INSPECT), 아니면 dismissed 로 두고 같은 순찰 점으로 계속(12-09 bag: 주행 중 후보의 다수가 가짜)."""
         gx, gy = self.goal
-        end = time.monotonic() + SETTLE + 2.0 + VERIFY_S
+        end = self.t() + SETTLE + 2.0 + VERIFY_S
         look_end = None
-        while rclpy.ok() and time.monotonic() < end:
+        while rclpy.ok() and self.t() < end:
             if self.still():
-                look_end = look_end or time.monotonic() + VERIFY_S
+                look_end = look_end or self.t() + VERIFY_S
                 near = [p for p in self.new_candidates() if math.hypot(p[0] - gx, p[1] - gy) < VERIFY_R]
                 if near:
                     self.goal = near[0]
                     self.event(f'candidate ({gx:.2f}, {gy:.2f}) confirmed standing still at ({near[0][0]:.2f}, {near[0][1]:.2f})')
                     return 'GOTO_OBJECT'
-                if time.monotonic() > look_end:
+                if self.t() > look_end:
                     break
             time.sleep(0.05)
         if not self.in_view(gx, gy):  # 멈추니 시야 밖(먼 끝에서 봤음): 없다고 할 수 없음 -> 가서 봄(12-09 1209_9 종이팩)
@@ -955,8 +961,8 @@ class MissionFSM(Node):
         for a in SCAN_J1 if observe and 'joint1' in observe else [None]:
             if a is not None and not self.turn_wrist(observe, a):
                 return 'INIT'
-            end = time.monotonic() + (self.scan_time if a is None else SETTLE + LOOK)
-            while rclpy.ok() and time.monotonic() < end:
+            end = self.t() + (self.scan_time if a is None else SETTLE + LOOK)
+            while rclpy.ok() and self.t() < end:
                 if self.still():
                     for x, y in self.new_candidates():
                         seen[(round(x / 0.1), round(y / 0.1))] = (x, y)
@@ -1019,7 +1025,7 @@ class MissionFSM(Node):
     def end_survey(self):
         self.surveying = False
         self.found = len(self.todo())
-        self.last_place, self.confirm_wait = time.monotonic(), 0.0  # T_PROG 는 수거부터 잼(탐색 바퀴는 안 셈)
+        self.last_place, self.confirm_wait = self.t(), 0.0  # T_PROG 는 수거부터 잼(탐색 바퀴는 안 셈)
         kinds = [f"{o['category']}({o['x']:.2f}, {o['y']:.2f})" for o in self.memory if o['status'] == 'found']
         self.event(f'survey done: {self.found} objects {kinds} + not inspected '
                    f'{[(round(x, 2), round(y, 2)) for x, y in self.unhandled()]}; memory '
@@ -1150,12 +1156,12 @@ class MissionFSM(Node):
         """물체 앞(정지): 먼저 localizer 가 그 자리에 뭔가 보는지 확인(VERIFY_S). 확실히 보이는 자리인데 없으면 ignored 로 두고
         기억에서 지움(가짜 후보 · 밀려난 물체). 시야 밖이면(물체 앞 자리가 어긋남) 그대로 VLM 에 물어봄."""
         gx, gy = self.goal
-        end = time.monotonic() + SETTLE + 2.0 + VERIFY_S
+        end = self.t() + SETTLE + 2.0 + VERIFY_S
         seen = False
-        while rclpy.ok() and time.monotonic() < end and not seen:
+        while rclpy.ok() and self.t() < end and not seen:
             if self.still():
                 seen = any(math.hypot(x - gx, y - gy) < VERIFY_R for x, y in self.all_candidates())
-                end = min(end, time.monotonic() + VERIFY_S)
+                end = min(end, self.t() + VERIFY_S)
             time.sleep(0.05)
         if not seen and self.in_view(gx, gy):
             self.event(f'nothing at ({gx:.2f}, {gy:.2f}) in plain view: ignored and forgotten')
@@ -1167,7 +1173,7 @@ class MissionFSM(Node):
 
     def all_candidates(self):
         c = self.candidates
-        if not c or c.header.frame_id != self.frame or time.monotonic() - self.candidates_t > 1.0:
+        if not c or c.header.frame_id != self.frame or self.t() - self.candidates_t > 1.0:
             return []
         return [(p.position.x, p.position.y) for p in c.poses]
 
@@ -1183,9 +1189,9 @@ class MissionFSM(Node):
         """FSM 직접 제자리 회전(odom yaw 기준). 바퀴를 못 넘겨받으면 안 돎."""
         if not self.take_wheels():
             return False
-        start, end = self.odom_yaw, time.monotonic() + abs(angle) / w + 3.0
+        start, end = self.odom_yaw, self.t() + abs(angle) / w + 3.0
         try:
-            while rclpy.ok() and time.monotonic() < end and not self.stale():
+            while rclpy.ok() and self.t() < end and not self.stale():
                 done = math.remainder(self.odom_yaw - start, 2 * math.pi)
                 if abs(done) >= abs(angle) - 0.02:
                     break
@@ -1200,7 +1206,7 @@ class MissionFSM(Node):
         if self.auto_confirm:
             self.pick_tries = 0
             return 'APPROACH'
-        start = time.monotonic()
+        start = self.t()
         self.question, self.answer = self.category, None
         self.ask_pub.publish(String(data=f'pick up the {self.category}? (yes / no / "<category> first")'))
         try:
@@ -1209,7 +1215,7 @@ class MissionFSM(Node):
         finally:
             self.question = None
             self.ask_pub.publish(String(data=''))
-            self.confirm_wait += time.monotonic() - start  # T_PROG 시간에 포함하지 않음
+            self.confirm_wait += self.t() - start  # T_PROG 시간에 포함하지 않음
         if self.answer is None:  # 종료(rclpy 끝) 중
             return 'INIT'
         verdict, _ = self.answer
@@ -1224,12 +1230,12 @@ class MissionFSM(Node):
         if not self.move_arm('observe') or not self.open_gripper() or not self.take_wheels():  # 실패 -> blacklist, PATROL
             self.remember(*self.goal, self.category, 'blacklisted')
             return 'PATROL'
-        end = time.monotonic() + self.approach_timeout
+        end = self.t() + self.approach_timeout
         try:
             while rclpy.ok():
                 if self.stale():
                     return self.halt('STALE')
-                if time.monotonic() > end:
+                if self.t() > end:
                     self.fault('APPROACH_TIMEOUT')
                     self.remember(*self.goal, self.category, 'blacklisted')
                     return 'PATROL'
@@ -1259,7 +1265,7 @@ class MissionFSM(Node):
         """APPROACH 대상 = CONFIRM 한 물체(self.goal)의 base_footprint (x, y), 못 찾으면 None.
         localizer 의 recycling_pose 는 '가장 가까운' 물체라 다른 물체일 수 있음(시뮬 fuzz 12-06: 캔을 확인하고 carton 을 집음):
         goal 에서 SAME 안일 때만 쓰고, 아니면 후보 목록(map)에서 goal 에 가장 가까운 것을 로봇 좌표로 바꿔 씀."""
-        r, now = self.robot(), time.monotonic()
+        r, now = self.robot(), self.t()
         if r is None:
             return None
         gx, gy = self.goal
@@ -1395,7 +1401,7 @@ class MissionFSM(Node):
         """수거함 준비 위치에서 FSM 직접 직진, LiDAR 로 뒷벽이 DOCK_RANGE 가 될 때까지(DOCK). ok | stale | failed."""
         if not self.take_wheels():
             return 'failed'
-        end = time.monotonic() + 20.0
+        end = self.t() + 20.0
         try:
             while rclpy.ok():
                 if self.stale():
@@ -1403,7 +1409,7 @@ class MissionFSM(Node):
                 r = self.front_range()
                 if r <= DOCK_RANGE + 0.005:
                     return 'ok'
-                if time.monotonic() > end or not math.isfinite(r):
+                if self.t() > end or not math.isfinite(r):
                     self.fault('DOCK_FAILED', f'bin back wall at {r:.2f} m')
                     return 'failed'
                 self.drive_twist(max(0.01, min(0.03, 0.5 * (r - DOCK_RANGE))), 0.0)
@@ -1416,14 +1422,14 @@ class MissionFSM(Node):
         """UNDOCK_M 직선 후진(UNDOCK). ok | stale | skipped(바퀴 못 넘겨받음)."""
         if not self.take_wheels():
             return 'skipped'
-        start, end = self.odom_xy, time.monotonic() + 15.0
+        start, end = self.odom_xy, self.t() + 15.0
         try:
             while rclpy.ok() and start is not None:
                 if self.stale():
                     return 'stale'
                 if math.hypot(self.odom_xy[0] - start[0], self.odom_xy[1] - start[1]) >= UNDOCK_M:
                     break
-                if time.monotonic() > end:
+                if self.t() > end:
                     self.fault('UNDOCK_TIMEOUT')
                     break
                 self.drive_twist(-0.05, 0.0)
@@ -1445,7 +1451,7 @@ class MissionFSM(Node):
     def verify_place(self):
         # 미구현(ponytail): look 자세에서 D435로 수거함을 확인하는 기능이 없어 놓기를 picked로 계산
         self.remember(*self.goal, self.category, 'picked')
-        self.last_place, self.confirm_wait = time.monotonic(), 0.0
+        self.last_place, self.confirm_wait = self.t(), 0.0
         return 'UNDOCK'
 
     def undock(self):
