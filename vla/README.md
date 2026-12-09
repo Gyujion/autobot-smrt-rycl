@@ -35,7 +35,7 @@ vla/
 | venv | 주요 버전 | 설치 |
 |---|---|---|
 | `.venv` (SmolVLA) | lerobot 0.7.0 [smolvla, training, peft], torch 2.11.0+cu128, transformers 5.22.2, peft 0.22.0 | `bash setup_env.sh` |
-| `.venv_vlm` (SmolVLM2) | torch 2.11.0+cu128, transformers 5.24.1, accelerate 1.16.0 | `bash setup_vlm_env.sh` |
+| `.venv_vlm` (SmolVLM2) | torch 2.11.0+cu128, transformers 5.24.1, accelerate 1.16.0, peft 0.22.0 | `bash setup_vlm_env.sh` |
 
 - 두 모델의 transformers 버전이 달라 **venv를 분리**합니다.
 - ROS 2 `setup.bash`를 source하지 않은 셸에서 설치·실행합니다(ROS Python과 섞임 방지).

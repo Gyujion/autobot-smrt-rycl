@@ -4,6 +4,7 @@
     ros2 launch waffle_mission mission.launch.py fake:=ai use_sim_time:=true    # 로봇·Nav2 사용, 판별·집기만 가짜
     ros2 launch waffle_mission mission.launch.py fake:=ai use_sim_time:=true fake_objects:=isaac objects:=5  # Isaac 씬
     ros2 launch waffle_mission mission.launch.py fake:=none vlm_python:=... vla_python:=... vla_policy:=...
+    ros2 launch waffle_mission mission.launch.py fake:=none vlm_python:=... vlm_adapter:=<LoRA 폴더>  # 미세조정 VLM
 
 저장 위치: autobot-smrt-rycl/ros_ws/src/mission/launch/mission.launch.py.
 로봇(waffle_bringup robot.launch.py)과 Nav2(waffle_navigation nav2.launch.py)는 기존처럼 별도로 실행한다.
@@ -32,6 +33,7 @@ ARGS = {'fake': ('all', 'all | ai | none'),
         'auto_confirm': ('false', 'CONFIRM says yes by itself'),
         'arm_pose': ('observe', '"none": no arm controller'),
         'vlm_python': ('', 'fake:=none: VLM venv python (or $VLM_PYTHON)'),
+        'vlm_adapter': ('', 'fake:=none: VLM LoRA folder, e.g. ~/autobot_data/vlm_train/runs/lora_v2/epoch_3 (or $VLM_ADAPTER)'),
         'vla_python': ('', 'fake:=none: VLA venv python (or $VLA_PYTHON)'),
         'vla_policy': ('', 'fake:=none: SmolVLA pretrained_model dir (or $VLA_POLICY)'),
         'stop_before': ('', 'test: mission_fsm halts instead of entering this state, e.g. CONFIRM (INIT..INSPECT)'),
@@ -60,7 +62,8 @@ def nodes(context):
         out += [Node(package='recycling_perception', executable='recycling_localizer.py', parameters=params,
                      output='screen', remappings=cam),
                 Node(package='recycling_perception', executable='vlm_node.py', parameters=params, output='screen',
-                     arguments=opt('--python', arg['vlm_python']), remappings=cam)]
+                     arguments=opt('--python', arg['vlm_python']) + opt('--adapter', arg['vlm_adapter']),
+                     remappings=cam)]
         if arg['vla_policy'] or os.environ.get('VLA_POLICY'):  # 체크포인트가 없으면 PICK 없이(PICK 에서 NO_VLA)
             out.append(Node(package='recycling_manipulation', executable='vla_node.py', parameters=params,
                             output='screen', remappings=cam,
