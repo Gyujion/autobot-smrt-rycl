@@ -6,9 +6,7 @@
 
 - 명세 v1.0(v2 데이터): state 4 = 팔로워 joint1~4 측정값, action 4 = 그 시점 팔로워 목표 joint1~4 (rad, URDF), 10 fps(12/7 변경)
 - 영상: rgb/*.jpg(640×480) → observation.images.camera1. 녹화 격자(1/fps)를 그대로 사용(재샘플링 없음)
-- 명령문: meta.json의 task (armdash --task)를 학습 지시문 `approach the {standing|lying} {can|bottle|carton}`(상대 조 logicat-teleop 의
-  `approach the` 형식 + 자세 단어, 12-08 결정)으로 바꿔 저장. 받는 원문: `approach the {standing|lying} {item}` 또는
-  `pick up the {standing|lying} {item}`. 그 밖(자세 단어 없는 `approach the {item}` 포함)이면 제외(원문은 report 에 남김)
+- 명령문: meta.json의 task (armdash --task). 허용 6개 밖이면 제외
 - 제외 기준(armcheck와 같은 기준 + 명세 검사):
     success=False(실패) / meta fps ≠ --fps / joints ≠ joint1~4 / 프레임 수 불일치·--min-frames 미만
     프레임 간격 > 1.5T 비율 > 5% / 간격 < 0.2T 비율 > 5% / 영상 나이 중앙값 > 1T
@@ -28,10 +26,19 @@ import numpy as np
 
 JOINTS = ['joint1', 'joint2', 'joint3', 'joint4']
 START_POSE = np.array([0.0, -0.446, -1.072, 1.985])
-# 12-08: 학습 지시문 `approach the {standing|lying} {item}`(서 있음/누움에 따라 끝 자세가 완전히 다름: 서 있는 캔은 옆에서,
-# 누운 캔은 위에서). 실물 시연(grid_20261208_1133 · combo_20261208_1231) 원문 `pick up the {standing|lying} {item}` 을 받음
-TASK_RE = re.compile(r'^(?:approach|pick up) the (standing|lying) (can|bottle|carton)$')
-TRAIN_TASK = 'approach the {} {}'
+TASK_RE = re.compile(r'^pick up the (standing|lying) (can|bottle|carton)$')   # 명세 v1.2(12/8): 공동 데이터 표현으로 통일
+# 12/8: 4개 조 공동 데이터(grid·combo) 표현으로 통일. 우리 v3 녹화(upright·paper pack)를 바꿈(원문은 보고서 task_raw)
+WORD_MAP = {'upright': 'standing', 'paper pack': 'carton', 'plastic bottle': 'bottle', 'pet': 'bottle'}
+
+
+def normalize_task(t):
+    m = re.match(r'^pick up the (\w+) (.+)$', str(t or '').strip().lower())
+    if not m:
+        return t
+    pose, obj = m.group(1), m.group(2)
+    pose = WORD_MAP.get(pose, pose)
+    obj = obj if obj in ('can', 'bottle', 'carton') else WORD_MAP.get(obj, obj)
+    return f'pick up the {pose} {obj}'
 
 
 def list_episodes(run):
@@ -81,12 +88,14 @@ def check_episode(ep, a, ref_shape):
         qc['reject'] = why
         return qc, None
 
+    qc['task_raw'] = meta.get('task')
+    qc['task'] = normalize_task(meta.get('task'))
+    if meta.get('restored_from') and not a.include_restored:
+        return rej('영상에서 복원한 사본(restored_from) — 원본 회차를 사용')
     if not meta.get('success') and not a.include_failed:
         return rej('success=False')
-    m = TASK_RE.match(str(meta.get('task', '')))
-    if not m:
+    if not TASK_RE.match(str(qc['task'])):
         return rej(f"명령문 허용 목록 밖: {meta.get('task')!r}")
-    qc['task_original'], qc['task'] = meta.get('task'), TRAIN_TASK.format(m.group(1), m.group(2))
     if meta.get('fps') is None or abs(float(meta['fps']) - a.fps) > 1e-6:
         return rej(f"fps {meta.get('fps')} ≠ {a.fps}")
     if list(meta.get('joints', JOINTS)) != JOINTS:
@@ -157,16 +166,19 @@ def main():
     ap.add_argument('--min-frames', type=int, default=10, help='1초 미만 회차 제외')
     ap.add_argument('--max-start-dev', type=float, default=0.15, help='첫 state와 v2 시작 자세 차이 한계 [rad]')
     ap.add_argument('--include-failed', action='store_true', help='실패 회차도 포함(기본 제외)')
+    ap.add_argument('--include-restored', action='store_true', help='영상에서 복원한 사본(meta.restored_from)도 포함(기본 제외: 원본과 중복)')
     ap.add_argument('--no-lag-check', action='store_true', help='영상-관절 지연 검사 생략(빠름)')
     ap.add_argument('--check-only', action='store_true', help='검사만, 데이터셋 만들지 않음')
     ap.add_argument('--overwrite', action='store_true')
+    ap.add_argument('--quiet', action='store_true', help='회차별 줄을 찍지 않고 요약만(폴더가 많을 때)')
     a = ap.parse_args()
 
     eps = []
     for r in a.runs:
         r = os.path.expanduser(r)
         found = list_episodes(r)
-        print(f'{r}: {len(found)}회')
+        if not a.quiet:
+            print(f'{r}: {len(found)}회')
         eps += found
     if not eps:
         sys.exit('회차 없음 (--runs 경로 확인)')
@@ -185,6 +197,8 @@ def main():
         name = f"{qc.get('run', '')}/{qc['ep']}"
         lag = f"{qc['lag']}({qc['lag_corr']:.2f})" if 'lag' in qc else '-'
         fmt = lambda k, f: (f % qc[k]) if qc.get(k) is not None else '-'
+        if a.quiet:
+            continue
         print(f"{name:<34}{fmt('frames', '%d'):>7}{fmt('duration_s', '%.1f'):>6}{fmt('dt_long', '%.2f'):>7}"
               f"{fmt('dt_short', '%.2f'):>7}{fmt('age_med', '%.3f'):>7}{fmt('start_dev', '%.3f'):>7}{lag:>9}  "
               f"{'제외 ' + qc['reject'] if 'reject' in qc else '사용'}")
@@ -193,9 +207,25 @@ def main():
     for qc, _ in built:
         tasks[qc['task']] = tasks.get(qc['task'], 0) + 1
     robots = sorted({str(qc.get('follower_robot')) for qc, _ in built})
+    by_run = {}
+    for qc in report:
+        key = re.sub(r'_\d+$', '', str(qc.get('run', '')))        # grid_can_standing_03 → grid_can_standing
+        u, n = by_run.get(key, (0, 0))
+        by_run[key] = (u + ('reject' not in qc), n + 1)
+    reasons = {}
+    for qc in report:
+        if 'reject' in qc:
+            r = re.sub(r'[\d.]+', '#', qc['reject'])[:40]
+            reasons[r] = reasons.get(r, 0) + 1
     print(f'\n사용 {len(built)}회 / 전체 {len(eps)}회  (fps={a.fps})')
     for t, c in sorted(tasks.items()):
         print(f'  {c:3d}  {t}')
+    print('\n폴더 묶음별 사용/전체:')
+    for k, (u, n) in sorted(by_run.items()):
+        print(f'  {u:4d}/{n:<4d} {k}')
+    print('제외 사유:')
+    for r, c in sorted(reasons.items(), key=lambda x: -x[1]):
+        print(f'  {c:4d}  {r}')
     if len(robots) > 1:
         print(f'  ❗ 팔로워 로봇이 섞여 있음: {robots} (카메라 장착·영점이 다르면 학습 조건 불일치)')
 
@@ -230,7 +260,7 @@ def main():
         qc['lerobot_episode_index'] = k
         print(f"저장 {k}: {qc.get('run')}/{qc['ep']} ({len(fr['paths'])} frames) {qc['task']}")
     ds.finalize()
-    rep = dict(args=vars(a), spec='SmolVLA I/O v1.0 (v2 teleop)', joints=JOINTS, start_pose=START_POSE.tolist(),
+    rep = dict(args=vars(a), spec='SmolVLA I/O v1.2 (명령문 pick up the {standing|lying} {can|bottle|carton})', joints=JOINTS, start_pose=START_POSE.tolist(),
                n_used=len(built), tasks=tasks, follower_robots=robots, episodes=report)
     with open(os.path.join(out, 'autobot_convert_report.json'), 'w') as f:
         json.dump(rep, f, ensure_ascii=False, indent=1)
