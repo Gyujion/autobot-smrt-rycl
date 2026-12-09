@@ -9,7 +9,10 @@
    첫 물체는 확신 부족으로 REINSPECT를 거친 뒤 접근·집기·운반·도킹·놓기·후진한다.
    RETURN_HOME, DONE까지 진행하며 Nav2 주행 중 /cmd_vel 발행이 없고 모든 팔 프리셋이 사용되어야 한다.
 2. "pick up the cans", /mission/answer로 응답: 캔은 "yes"로 확인하여 수거하고 나머지는 건너뛴다.
-3. 잡담을 거절한 뒤 Nav2 주행(GOTO_OBJECT) 중 정지 명령: Nav2를 취소하고 INIT으로 돌아간다.
+3. 잡담과 "stop"(도중 정지 명령 없음)을 거절하고 INIT에서 계속 대기한다.
+4. 수거함 도달 불가: 한 번 재시도 후 PUT_DOWN, PATROL(k) 재개.
+5. 집기 실패: 재시도 1회 뒤 blacklisted, 3개에 안 세므로 순찰을 끝까지 돈 뒤 RETURN_HOME.
+6. 접근은 되고 그리퍼가 헛잡음(FSM 잡기 판정): 그리퍼 열고 재시도, 두 번이면 blacklisted, 수거함으로 안 감.
 독립 ROS domain에서 실행해야 한다. 같은 domain의 다른 노드는 검증에 영향을 준다.
 """
 import threading
@@ -66,7 +69,8 @@ def main():
     h = fsm.history
     status = sorted((o['category'], o['status']) for o in fsm.summary)
     assert status == [('can', 'picked'), ('carton', 'picked'), ('pet', 'picked')], fsm.summary
-    for state in ('INIT', 'PATROL', 'SCAN', 'GOTO_OBJECT', 'INSPECT', 'REINSPECT', 'CONFIRM', 'APPROACH', 'PICK',
+    # SCAN 은 없을 수 있음: 순찰 경로(12-05 전체 경기장)에서는 물체가 주행 중에 먼저 보여 PATROL -> GOTO_OBJECT
+    for state in ('INIT', 'PATROL', 'GOTO_OBJECT', 'INSPECT', 'REINSPECT', 'CONFIRM', 'APPROACH', 'PICK',
                   'NAV_TO_BIN', 'DOCK', 'PLACE', 'VERIFY_PLACE', 'UNDOCK', 'RETURN_HOME', 'DONE'):
         assert state in h, (state, h)
     assert sorted(fake.picks) == ['can', 'carton', 'pet'], fake.picks
@@ -93,23 +97,17 @@ def main():
     assert status == [('can', 'picked'), ('carton', 'skipped'), ('pet', 'skipped')], fsm.summary
     assert asked == ['can'] and 'CONFIRM' in fsm.history, (asked, fsm.history)
 
-    # 3. 잡담을 거절한 뒤 Nav2 주행 중 정지
+    # 3. 잡담과 stop 은 명령이 아님: INIT 에서 계속 대기
     fake.reset_world()
     fsm.history = []
     t = run_episode(fsm)
-    assert not call(fsm, orders, 'what is the weather today?').accepted
-    call(fsm, orders, 'clean all')
-    while not (fsm.history[-1:] == ['GOTO_OBJECT'] and fake.active_goals):  # Nav2 주행 중
-        time.sleep(0.02)
-    assert call(fsm, orders, 'stop').accepted
-    end = time.monotonic() + 10.0
-    while not fsm.waiting and time.monotonic() < end:
-        time.sleep(0.05)
-    assert fsm.waiting and fsm.history[-1] == 'INIT' and fake.active_goals == 0, (fsm.history, fake.active_goals)
+    for text in ('what is the weather today?', 'stop'):
+        assert not call(fsm, orders, text).accepted
+    assert fsm.waiting and fsm.history == ['INIT'], fsm.history
 
     # 4. 수거함에 도달 불가: 한 번 재시도 후 PUT_DOWN, PATROL(k) 재개(플로우차트), 미션은 끝까지 종료
     fake.reset_world()
-    fake.fail, fsm.auto_confirm, fsm.history = {'bin'}, True, []  # 에피소드 3의 실행은 아직 INIT에서 대기 중
+    fake.fail, fsm.auto_confirm, fsm.history = {'bin'}, True, []  # 3의 실행이 INIT에서 대기 중
     call(fsm, orders, 'pick up the cans')
     t.join(300.0)
     h = fsm.history
@@ -117,8 +115,31 @@ def main():
     assert ('can', 'place_failed') in [(o['category'], o['status']) for o in fsm.summary], fsm.summary
     fake.fail = set()
 
-    print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk refused; stop while driving; '
-          f'bin unreachable: PUT_DOWN, patrol on)')
+    # 5. 집기는 늘 실패: blacklisted 는 종료 판정(picked + skipped)에 안 들어감 -> 순찰 끝까지
+    fake.reset_world()
+    fake.fail, fsm.history = {'pick'}, []
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    t.join(300.0)
+    h = fsm.history
+    assert not t.is_alive() and {o['status'] for o in fsm.summary} == {'blacklisted'}, fsm.summary
+    assert h.count('PICK') == 6 and h[-2:] == ['RETURN_HOME', 'DONE'] and h.count('PATROL') >= 2, h
+    fake.fail = set()
+
+    # 6. VLA 접근 성공, 그리퍼 닫았는데 빈손(FSM 잡기 판정)
+    fake.reset_world([('can', 0.95, 0.60)])
+    fake.fail, fsm.history = {'grasp'}, []
+    t = run_episode(fsm)
+    call(fsm, orders, 'pick up the cans')
+    t.join(300.0)
+    h = fsm.history
+    assert not t.is_alive() and h.count('PICK') == 2 and 'NAV_TO_BIN' not in h, h
+    assert [(o['category'], o['status']) for o in fsm.summary] == [('can', 'blacklisted')] and fake.grip_pos > 0.02, \
+        (fsm.summary, fake.grip_pos)
+    fake.fail = set()
+
+    print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk and stop refused; '
+          f'bin unreachable: PUT_DOWN, patrol on; pick fails: blacklisted, not counted; empty grasp: opened, blacklisted)')
     executor.shutdown()
     spin.join(2.0)
     rclpy.try_shutdown()

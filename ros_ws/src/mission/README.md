@@ -8,7 +8,7 @@
 flowchart LR
     CHAT["chat.py"] -->|"/mission/command · /mission/answer"| FSM["mission_fsm.py"]
     FSM -->|"/mission/ask (CONFIRM)"| CHAT
-    FSM -->|"navigate_to_pose · spin"| NAV["Nav2"]
+    FSM -->|"navigate_to_pose"| NAV["Nav2"]
     LOC["recycling_localizer"] -->|"/perception/recycling_candidates · recycling_pose"| FSM
     FSM -->|"/perception/inspect"| VLM["vlm_node (SmolVLM2)"]
     FSM -->|"/manipulation/pick"| VLA["vla_node (SmolVLA)"]
@@ -26,19 +26,40 @@ INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ R
 ```
 
 - **INIT** 은 영어 명령을 기다린다(`chat.py "pick up the cans"`, 키워드 파서 `command.py`). 종류를 말하지 않으면 can · pet · carton 전부.
-  `stop` 은 어느 상태에서든 Nav2 · spin 을 취소하고 바퀴를 세운 뒤 INIT. 잡담 · 부정문은 거절.
+  도중 정지 명령은 없다(`stop` 같은 정지 단어는 거절). 멈출 때는 mission 터미널 Ctrl+C(Nav2 취소, 바퀴 0). 잡담 · 부정문은 거절.
 - **CONFIRM** 은 `/mission/ask`(latched)로 묻고 `/mission/answer` 를 기다린다. `chat.py` 는 질문이 걸려 있으면 다음 줄을 답으로 보낸다
-  (`yes` · `no` · `bottles first`). `--auto-confirm` 이면 묻지 않는다.
+  (`yes` · `no` · `bottles first`). `bottles first`(redirect)는 `no` 와 같이 이 물체만 건너뛴다. `--auto-confirm` 이면 묻지 않는다.
+- **APPROACH 는 x 자세(observe = ready)로, 물체가 base_footprint 앞 `PICK_X` 0.18 m 일 때 멈춘다**(실물 시연 끝 자세 FK 중앙값,
+  look 은 0.21 m 안쪽을 못 잼: Isaac 12-08).
+- **APPROACH 는 CONFIRM 한 물체만 따라간다.** localizer 의 `recycling_pose` 는 가장 가까운 물체라, 확인한 물체(0.25 m 안)일 때만 쓰고
+  아니면 후보 목록에서 그 물체를 찾는다. PLACE 에서 팔이 못 가면(물체를 든 채) ARM_FAILED 로 멈춘다.
 - **바퀴를 모는 노드는 한 번에 하나.** APPROACH · DOCK · UNDOCK 은 FSM 이 `/cmd_vel` 을 직접 낸다(collision_monitor 안 거침).
   들어가기 전에 Nav2 목표를 취소하고 끝났다는 답, 그리고 Nav2 의 0 속도 꼬리가 그칠 때까지 기다린다.
-- 물체 기억: `picked` · `skipped` · `ignored` · `place_failed` (+ 확인 전 `unknown`). picked + skipped 가 `--objects` 개면 끝.
-- 팔 프리셋(`model/waffle.srdf`): observe(순찰 · 탐색) · look(REINSPECT · APPROACH) · carry(운반) · place / place_can · stow(끝).
+- **INSPECT(VLM)**: 물체 둘레를 잘라 "What is this object?" 에 "The object is a …" 로 답한다고 보고 그 뒤 종류(can · bottle · carton)
+  점수를 비교(`vlm_worker.py`). 1·2 등 차이 0.2 미만이면 모름 → REINSPECT. 물체 유무는 깊이로만(VLM 으로 '없음' 판정 안 함).
+  실물 시연 첫 프레임 150 장: 정확 0.80 · 모름 0.19 · 틀림 0.01(학습 없이). `VLM_ASK=1` 은 기록용 자유 답, `VLM_MARGIN` 으로 차이 기준.
+- 물체 기억: `picked` · `skipped` · `ignored`(물체 아님) · `blacklisted`(GOTO · PICK · APPROACH · VLM 실패) · `place_failed`(바닥에 내려놓음)
+  (+ 확인 전 `unknown`). picked + skipped 가 `--objects` 개면 끝. 명령마다 새 회차로 기억을 비운다.
+- **본 물체는 Nav2 장애물(12-09).** localizer 후보로 3 번 넘게 본 자리를 `/mission/object_map`(/map 과 같은 격자, 반지름 5 cm)으로
+  내보내고 Nav2 전역 costmap 의 `objects_layer`(StaticLayer, use_maximum)가 받음: LiDAR 보다 낮은 물체를 밀거나 끼지 않게 경로가 비켜 감
+  (들고 가는 동안 손목 카메라는 물체에 가림). 지금 다루는 물체 · 로봇 0.25 m 안은 빼고, 집은 물체는 지움. 지역 costmap 엔 안 넣음(물체 사이에서
+  MPPI · 회전이 멈춤). GOTO 자리가 다른 물체 0.25 m 안이면 접근 방향을 45° 씩 돌림. PUT_DOWN 은 실제로 놓은 자리(로봇 앞 0.10 m)를 기억.
+  **흐름(12-09):** 순찰 한 바퀴(+y 먼저)를 끝까지 돌며 물체 자리만 모음(탐색) → 찾은 수 N 확정 → CHECK_BINS(위쪽 수거함 2 개에 붙어
+  태그를 읽고 남은 하나는 남은 종류) → 기억한 물체를 가까운 것부터 집음(수거) → N 개를 모두 처리하면 RETURN_HOME. 두 번째 바퀴 없음,
+  `--objects` · `--laps` 는 안 씀. 수거함 갈 때 나머지 물체 자리를 이미 알고 피함.
+- 워치독: INIT 밖에서 `/scan` · `/odom` · `/joint_states` 가 2 s 끊기면 SENSOR_STALE → INIT (주행 중 즉시, 그 밖은 상태가 끝나는 즉시).
+- 팔 프리셋(`model/waffle.srdf`): observe(순찰 · 탐색) = ready(PICK 시작) = **팀 VLA 시연 시작 자세 (0, −0.446, −1.072, 1.985)** (`docs/data/teleop_v3.md`)
+  (12-08, VLA 시연 시작 자세와 같게. 손목 D435 가 범퍼 앞 0~0.54 m 바닥을 봄, 예전 G 는 0.11~1.11 m) · look(REINSPECT, 그리퍼 완전히 엶) ·
+  carry(운반) · place / place_can · stow(끝).
+- **PICK = VLA 접근 + FSM 잡기.** `vla_node` 는 joint1..4 만 움직여 손가락이 물체 양옆에 오는 잡기 직전 자세까지 가고
+  (지시문 `approach the {standing|lying} {can|bottle|carton}`: 변환기가 시연 원문 `pick up the {standing|lying} …` 을 이 형식으로 바꿔 학습, 정책이 멈추면 성공), FSM 이 그리퍼 닫기 → 잡기 판정(완전히 닫히기 3 mm 전에 멈춤 + 전류 ≥ 0.1 A) → carry 로 들기 → 다시 판정.
+  실패하면 그리퍼를 열고 APPROACH 재시도, 두 번이면 blacklisted.
 
 | 파일 | 내용 |
 |---|---|
 | `scripts/mission_fsm.py` | 상태머신. 웨이포인트 `waffle_navigation/config/waypoints.yaml` (`bin_<종류>` = 수거함 앞, `home` · `patrol_*` = 순찰) |
 | `scripts/fake_servers.py` | 가짜 세계: Nav2 · spin · TF · /odom · /scan(벽 레이캐스트) · 물체 3 개 · inspect · pick · 팔. `--no-nav` = 인지 · pick 만 |
-| `scripts/check_fsm.py` | 자가 시험 4 에피소드 (전체 3 개 수거, can 만 + yes 답, 잡담 · 주행 중 stop, 수거함 실패 → PUT_DOWN) |
+| `scripts/check_fsm.py` | 자가 시험 4 에피소드 (전체 3 개 수거, can 만 + yes 답, 잡담 · stop 거절, 수거함 실패 → PUT_DOWN) |
 | `scripts/dashboard.py` · `check_dashboard.py` | 터미널 상태 대시보드와 그 자가 시험 |
 | `scripts/chat.py` | 명령 · 답 프롬프트 |
 | `scripts/command.py` | 키워드 파서 (`python3 command.py` = 자가 시험) |
@@ -73,18 +94,17 @@ ros2 run waffle_mission dashboard.py                                    # 시뮬
 
 | 순서 | 찾는 단어 | 결과 |
 |---|---|---|
-| 1 | stop · halt · pause · freeze · abort · cancel · quit · enough | stop |
-| 2 | don't · do not · never · not yet · nothing | none (부정문) |
-| 3 | 종류 + 시작 동사, 또는 시작 동사 + "전부"(all · everything · trash · recycl… · waste · junk) | start + 그 종류 (없으면 전부) |
-| 4 | 혼자로 충분한 동사: start · begin · clean · tidy · clear | start + 말한 종류 (없으면 전부) |
-| 5 | 그 밖 | none ("not an order for me") |
+| 1 | don't · do not · never · not yet · nothing, 정지 단어 stop · halt · pause · freeze · abort · cancel · quit · enough | none (부정문 · 정지 명령 없음) |
+| 2 | 종류 + 시작 동사, 또는 시작 동사 + "전부"(all · everything · trash · recycl… · waste · junk) | start + 그 종류 (없으면 전부) |
+| 3 | 혼자로 충분한 동사: start · begin · clean · tidy · clear | start + 말한 종류 (없으면 전부) |
+| 4 | 그 밖 | none ("not an order for me") |
 
 종류: can (cans · aluminum · soda · coke · beer), pet (pet · bottles · plastic), carton (cartons · paper · milk · juice box).
 시작 동사 pick · collect · gather · grab · get · fetch · remove · sort · take · bring · go 는 종류나 "전부"가 같이 있어야 한다
 (`Get me a coffee` 는 none). `can you` 의 can 은 조동사로 보고 뺀다.
 
 명령 창구는 `chat.py` 하나다. FSM 이 켜져 있는 동안 어느 상태에서든 받는다: INIT 에서 start → PATROL, 동작 중 start →
-대상 종류만 바꿈, stop → 어디서든 INIT. 12-04 에 SmolVLM2 로 명령을 해석해 봤지만(예시 7 개 few-shot) 키워드보다 나은 점이
+대상 종류만 바꿈. 도중 정지 명령은 없다. 12-04 에 SmolVLM2 로 명령을 해석해 봤지만(예시 7 개 few-shot) 키워드보다 나은 점이
 거의 없어서 뺐다. 그 코드는 `~/waffle_mpx/handoff_tools/vlm_reference/` 에 INSPECT 용 참고로 두었다.
 
 <br>
@@ -114,18 +134,18 @@ ros2 run waffle_mission chat.py
 
 ## 실물 PATROL 시험 (순찰 웨이포인트만)
 
-후보 검출이 아직 없으므로 가짜 서버는 띄우지 않는다. PATROL 에 들어가면 팔이 제자리에서 SRDF `observe`(G)로 가고(3 s),
-그다음 `waypoints.yaml` 의 순찰점 home → patrol_1 → patrol_2 → patrol_3 → home … 을 돈다. 각 점에서 SCAN 이 후보를
+후보 검출이 아직 없으므로 가짜 서버는 띄우지 않는다. PATROL 에 들어가면 팔이 제자리에서 SRDF `observe`(= x 자세)로 가고(3 s),
+그다음 `waypoints.yaml` 의 순찰점 patrol_1 → … → patrol_5 → home(한 바퀴 끝) 을 돈다(12-05 전체 경기장 경로). 각 점에서 SCAN 이 후보를
 `--scan-time` 초 기다렸다가(없으니) 다음 점으로 간다. 경로 그림: `~/waffle_mpx/handoff_tools/images/patrol_route.png`
-(`patrol_route.py`), 한 바퀴 3.1 m, 가장 좁은 곳은 patrol_2 → patrol_3 의 벽 I2 끝 아래(벽까지 0.24 m).
+(`patrol_route.py`, map_6_arena), 한 바퀴 3.87 m, 모든 점이 벽 · 수거함에서 0.39 m 이상.
 
 | 어디 | 명령 |
 |---|---|
 | Pi | `ros_ws/start.sh` (팔 stow 로 시작, `BRINGUP READY` 까지) |
-| PC 1 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/arena.yaml controller:=mppi rviz:=true` |
+| PC 1 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/map_6_arena.yaml controller:=mppi rviz:=true` |
 | PC 2 | `ros2 run waffle_mission mission_fsm.py ~/git/autobot-smrt-rycl/ros_ws/src/navigation/config/waypoints.yaml --scan-time 2` |
 | PC 3 | `dash` (대시보드) |
-| PC 4 | `ros2 run waffle_mission chat.py` → `clean all` 로 시작, `stop` 으로 정지 |
+| PC 4 | `ros2 run waffle_mission chat.py` → `clean all` 로 시작 (정지: mission 터미널 Ctrl+C) |
 
 PC 터미널은 domain 9(bashrc) + `export FASTDDS_DEFAULT_PROFILES_FILE=~/git/autobot-smrt-rycl/ros_ws/fastdds.xml`.
 로봇은 시작 마크(0.55, 0.55)에 +X 를 보게 놓는다(INIT 이 이 위치를 `/initialpose` 로 보낸다). 구간마다 FSM 로그에
@@ -173,7 +193,7 @@ export ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && unset ROS_STA
 | 3 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/arena.yaml controller:=mppi use_sim_time:=true rviz:=true` | map_server + AMCL + Nav2(RPP) + rviz. **Cartographer 는 띄우지 않는다** |
 | 4 | `ros2 launch waffle_mission mission.launch.py fake:=ai use_sim_time:=true fake_objects:=isaac objects:=5` | FSM + 가짜 인지 · pick (Nav2 · 팔은 진짜). `fake_objects:=isaac` = 씬의 물체 5 개 위치(캔 2, 페트 2, 종이팩 1). 사람 없이 돌릴 때는 `auto_confirm:=true` |
 | 6 | `ros2 run waffle_mission dashboard.py --ros-args -p use_sim_time:=true` | 터미널 상태 대시보드 |
-| 7 | `ros2 run waffle_mission chat.py` | 명령 프롬프트. `clean all` 을 치면 PATROL 로 넘어간다. `stop` 은 언제든 |
+| 7 | `ros2 run waffle_mission chat.py` | 명령 프롬프트. `clean all` 을 치면 PATROL 로 넘어간다. 정지는 mission 터미널 Ctrl+C |
 
 다 끌 때는 각 터미널 Ctrl+C, 남은 게 있으면 `STOP_DOMAIN=30 ros_ws/stop.sh` (domain 30 의 ROS 프로세스와 Fast DDS 공유 메모리
 정리. Isaac 은 따로 끈다).
@@ -189,7 +209,7 @@ AprilTag tag36h11 30 · 31 · 32. 물체: coke_0 (1.10, 1.32), coke_5 (1.57, 1.1
 (1.80, 1.00, +X) 를 찍어 **+X 를 보고** 서는지 본다(12-04 까지는 `use_final_approach_orientation: true` 때문에 방향을 무시했다).
 
 **1. 전체 (터미널 4–7)** — `chat.py` 에 `clean all`, 질문이 오면 `yes`. 물체마다 `/mission/state` 가
-PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.45 m) → INSPECT → CONFIRM → APPROACH → PICK(가짜) → NAV_TO_BIN(carry 자세)
+PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.30 m) → INSPECT → CONFIRM → APPROACH → PICK(가짜) → NAV_TO_BIN(carry 자세)
 → DOCK → PLACE → VERIFY_PLACE → UNDOCK → PATROL, 5 개가 끝나면 RETURN_HOME → DONE.
 
 **통과 기준**
