@@ -52,7 +52,12 @@ class Localizer(Node):
         p = self.declare_parameter
         depth_topic = p('depth_topic', '/camera/wrist/aligned_depth_to_color/image_raw/compressedDepth').value
         info_topic = p('info_topic', '/camera/wrist/aligned_depth_to_color/camera_info').value
-        self.mask_boxes = list(p('gripper_mask', [0.30, 0.72, 1.0, 1.0]).value)  # 그리퍼 손가락 영역: 화면 아래 중앙과 오른쪽
+        # 그리퍼 손가락 영역(화면 비율 x0 y0 x1 y1 여러 개). 12-08 Isaac: 카메라가 그리퍼와 같은 link5 에 있어 화면 속 그리퍼는
+        # 팔 자세와 무관(열림 정도로만 바뀜). observe(= x) · look 자세의 그리퍼는 base_footprint 앞 0.06 m 이하라 몸체 영역(localize BODY, joint1 어느 각이든) 안이고,
+        # 마스크 없이도 빈 바닥에서 가짜 후보 0(그리퍼 열림 · 닫힘). 예전 기본값 [0.30, 0.72, 1.0, 1.0] 은 APPROACH 막바지(look, 물체
+        # base 앞 0.24 m 정면) 물체의 앞쪽 절반을 가려 위치가 +2 cm 밀림 -> 기본은 가리지 않음(빈 상자). 처진 케이블처럼 ROI 안에
+        # 들어오는 로봇 부품이 실물에서 보이면 그것만 가림. 측정 도구 handoff_tools/measure_gripper_mask.py
+        self.mask_boxes = list(p('gripper_mask', [0.0, 0.0, 0.0, 0.0]).value)
         self.wall_clearance = p('wall_clearance', 0.06).value
         rate = p('rate', 5.0).value
         self.tf = Buffer()
