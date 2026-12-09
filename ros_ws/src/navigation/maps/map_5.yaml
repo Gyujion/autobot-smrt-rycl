@@ -1,0 +1,7 @@
+image: map_5.png
+mode: scale
+resolution: 0.020
+origin: [-1.006, -2.145, 0]
+negate: 0
+occupied_thresh: 0.650
+free_thresh: 0.250

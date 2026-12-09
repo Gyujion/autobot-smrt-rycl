@@ -23,8 +23,8 @@ sag_fit: joint2 and joint3 bend under gravity behind their encoders, so the real
 the servos report. A tape from the floor to the fingertip at 12 poses (2026-12-04) put it 10-31 mm low, and a sag of
 3.14 and 2.94 deg per N m of gravity torque (joint2, joint3) left 1.4 mm rms. waffle_hardware reports the real pose and
 aims the servos above the commanded one by that much when sag_fit:=true. The default sag_fit:=false leaves it off:
-the joint values are the encoder angles, as in the VLA teleop data (leader-follower arm without compensation). mock
-never sags."""
+the joint values are the encoder angles, as in the VLA teleop data (leader-follower arm without compensation). The
+Isaac virtual OpenCR bends its arm the same way (run_virtual.py --sag, default true). mock never sags."""
 import tempfile
 from pathlib import Path
 from xml.dom import minidom
