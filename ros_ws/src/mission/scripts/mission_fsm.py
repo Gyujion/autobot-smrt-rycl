@@ -362,7 +362,10 @@ class MissionFSM(Node):
         self.event(f"object ({o['x']:.2f}, {o['y']:.2f}) {m['category'] if m else '?'} not seen {MISS_FORGET} times "
                    f"in plain view: forgotten")
         if m and m['status'] in ('found', 'unknown', 'skipped'):
-            self.remember(m['x'], m['y'], m['category'], 'lost')
+            # 기억에서 아예 뺌: lost 로 남기면 그 자리 SAME 안의 새 후보를 known 으로 막아, 밀려난 물체를 다시 못 찾음(12-09 Isaac)
+            self.memory = [x for x in self.memory if x is not m]
+            self.event(f"object ({m['x']:.2f}, {m['y']:.2f}) {m['category']}: lost (will be found again if it is seen)")
+            self.publish_memory()
 
     def forget_object(self, x, y):
         with self.obj_lock:
