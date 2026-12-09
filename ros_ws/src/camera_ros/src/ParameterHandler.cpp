@@ -221,7 +221,7 @@ ParameterHandler::move_control_values(libcamera::ControlList &controls)
   // this will clear the internal control values
   const std::lock_guard<std::mutex> lock(control_values_lock);
   controls.merge(control_values
-#if LIBCAMERA_VER_GE(0, 2, 0)
+#if LIBCAMERA_VER_GE(0, 3, 0)
                  ,
                  libcamera::ControlList::MergePolicy::OverwriteExisting
 #endif
