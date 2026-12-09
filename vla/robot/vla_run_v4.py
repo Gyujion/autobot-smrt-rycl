@@ -8,6 +8,7 @@
   → 반복{ 최신 영상·관절 → 추론 chunk[50×4] → 앞 --exec-steps 스텝 어댑터 검사
           → 통과: 궤적 전송·완료 대기 / 거부: 미전송·중단(사유 기록) }
      접근 끝 = 실행 구간 이동량 < --still rad (2번째 chunk부터) 또는 --max-chunks
+  → (선 병만) 손 기울기 유지하고 손끝 반대 방향으로 2 cm 후퇴(--retract-cm로 조정, --no-retract로 끔)
   → (--send, 확인 후) 스크립트 집기(팀 mission_fsm grasp()와 같게): 끝까지 닫기(−0.0063) → 판정 → carry 자세로 들기
      → 2 s → held = 위치 > −0.0033 그리고 |전류| ≥ 0.1 A
   → 사람 판정 y/n/u → (--place) 팀 SRDF place/place_can 자세 → 열기 → carry → 놓기 판정 / 아니면 그리퍼 열기
@@ -51,7 +52,7 @@ from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
 from adapter_v4 import (ARM, DATA_REF, SMOOTH, START_POSE_ROS, TASK_RE, adapt, adapter_name, fk, make_limits,
-                        smooth_chunk, to_model_state, urdf_limits)
+                        retract_path, smooth_chunk, to_model_state, urdf_limits)
 
 FPS = 10                       # 학습 데이터 fps
 GRIP = 'gripper_left_joint'
@@ -65,6 +66,22 @@ HELD_A = 0.1                  # 팀 HELD_A(A): 쥐면 약 0.21 A, 빈손 끝까�
 #   빈손 끝까지 닫힘(p25·26) 전류 0.000 / 찌그러진 팩(p24·27·28) 0.046~0.078 / 병(p23) 0.191.
 #   팀 규칙(위치 > −0.0033 & 전류 ≥ 0.1)은 찌그러진 팩 3/3을 '못 잡음'으로 판정 → 팀 공유 필요. 팀 규칙 결과도 함께 기록
 HELD_A_V2 = 0.025
+# held 규칙 v3 후보(12/9 18:00): 그리퍼 전류 규칙(v2.1) 또는 '무게' 규칙.
+#   빨간 부분(목) 걸쳐 들기는 그리퍼가 병에 닿지 않아 위치·전류가 빈손과 같음(p36·p41·p43) → 팔이 느끼는 무게로 판정.
+#   12/9 실측(시작 자세로 든 뒤 joint3 전류 1 s 평균): 빈손 −0.1087·−0.1095 / 선 병 −0.1256·−0.1294 → 차이 약 −0.018
+#   같은 회차 안에서 '시작 자세 빈손'(접근 전) 값을 기준으로 빼서 로봇·시간에 따른 차이를 없앰: Δj3 ≤ WEIGHT_J3_DELTA 이면 잡음
+#   ❗ Δ 방식은 아직 실측 검증 전(기준값 기록을 이번에 추가) → 빈손·선 병 각 2회로 확인 후 평가 전 고정
+WEIGHT_J3_DELTA = -0.009     # 이하이면 '든 것 있음'
+WEIGHT_J3_EMPTY = -0.004      # 이상이면 '빈손'. 둘 사이 = '미확인'(떨림·마찰로 애매) → 1번 다시 잼, 그래도 애매하면 미확인
+WEIGHT_STD_MAX = 0.008        # 2 s 동안 joint3 전류 흔들림(표준편차)이 이보다 크면 '떨림' → 다시 잼(12/9 정지 상태 0.0025~0.0052)
+# 접근 끝 → 닫기 전 후퇴(12/9 17:05 결정, A안): 선 병은 VLA가 너무 깊이 들어가 뚜껑이 손가락 뿌리 쪽에 옴(p_1209_10·31, 사진)
+#   → 손 기울기 유지하고 손끝 반대 방향으로 뒤로. 값은 사용자 실측 판단 3 cm. 다른 명령문은 0(성공 중이라 건드리지 않음)
+#   12/9 17:25: 3 cm(p34·p35)는 사람 판정 성공이지만 전류 0~0.019(뚜껑을 쥐지 못하고 걸쳐서 듦, 오른쪽 3 cm 배치는 '간신히')
+#   → 사용자 제안 2 cm(대각선·좌우 배치 여유). 2 cm 결과로 다시 판단
+RETRACT_M = {'pick up the standing bottle': 0.02}
+# 12/9 17:40: 2 cm(p36~38) 사람 3/3 성공(가운데·좌우 3 cm), 그러나 손가락이 끝까지 닫히고 전류 0~0.02
+#   → 뚜껑을 쥐지 않고 뚜껑 아래(목)에서 걸쳐 듦(추정). 뚜껑을 쥐도록 닫기 전 위로 RAISE_M 올리는 후보 시험 중(기본 0)
+RAISE_M = {'pick up the standing bottle': 0.0}
 # 팀 model/waffle.srdf(develop) 팔 프리셋. place·place_can은 URDF 계산값(실물 티칭 전)
 ARM_PRESETS = {'carry': [0.0, -0.86, -0.38, 1.43],
                'place': [0.0, 1.35, -0.45, -1.0],
@@ -245,6 +262,9 @@ def main():
     ap.add_argument('--grasp', action='store_true', help='접근 끝나면 묻지 않고 집기 진행')
     ap.add_argument('--place', default='none', choices=['none', 'place', 'place_can', 'place_v2', 'place_high'],
                     help='잡은 뒤 놓기: 팀 SRDF 프리셋(place = PET·carton 수거함, place_can = 캔 수거함). 로봇을 수거함에 도킹한 위치에 두고 사용')
+    ap.add_argument('--no-retract', action='store_true', help='선 병 후퇴 보정 끄기(비교용)')
+    ap.add_argument('--retract-cm', type=float, default=None, help='선 병 후퇴 거리 직접 지정(cm, 연습용 조정)')
+    ap.add_argument('--raise-cm', type=float, default=None, help='선 병 닫기 전 위로 올림(cm, 연습용 조정, 기본 0)')
     ap.add_argument('--carry', default='start', choices=['start', 'carry'],
                     help='들기·운반 자세. start = VLA 시작 자세(기본, 12/9 팀 carry는 든 물체가 파이캠에 닿음), carry = 팀 SRDF')
     ap.add_argument('--place-test', default=None, choices=['place', 'place_can', 'place_v2', 'place_high'],
@@ -287,6 +307,31 @@ def main():
     ex = MultiThreadedExecutor(); ex.add_node(node)
     threading.Thread(target=ex.spin, daemon=True).start()
 
+    def arm_effort_avg(sec):
+        """sec 동안 10 Hz로 재서 관절별 중앙값(튀는 값에 덜 흔들림)과 표준편차"""
+        vals = []
+        for _ in range(int(sec * 10)):
+            vals.append([node.effort(n) or 0.0 for n in ARM]); time.sleep(0.1)
+        return np.round(np.median(vals, 0), 4).tolist(), np.round(np.std(vals, 0), 4).tolist()
+
+    def weight_check(base_j3):
+        """들고 있는 자세에서 무게 판정. 반환 (판정 True/False/None, Δj3, 중앙값, 표준편차, 잰 횟수)
+        떨림(표준편차 > WEIGHT_STD_MAX)이나 애매한 값이면 1번 더 재고, 그래도 애매하면 None(미확인)"""
+        for k in (1, 2):
+            med, sd = arm_effort_avg(2.0)
+            d = round(med[2] - base_j3, 4)
+            if sd[2] > WEIGHT_STD_MAX:
+                verdict = None
+            elif d <= WEIGHT_J3_DELTA:
+                verdict = True
+            elif d >= WEIGHT_J3_EMPTY:
+                verdict = False
+            else:
+                verdict = None
+            if verdict is not None or k == 2:
+                return verdict, d, med, sd, k
+            time.sleep(0.5)
+
     def wait_inputs(run):
         """영상·관절·URDF 대기(최대 --wait s). 3 s마다 무엇이 없는지 출력"""
         t0, t_print = time.time(), 0.0
@@ -320,8 +365,11 @@ def main():
                    goto_start=a.goto_start, session=a.session, model=ckpt_name(ckpt), model_path=ckpt, data=DATA_REF,
                    adapter=ADAPTER, smooth=a.smooth, offset=offset, task=task,
                    speed=a.speed, dt_exec=round(dt, 3), exec_steps=a.exec_steps, max_chunks=a.max_chunks,
-                   still=a.still, still_cm=a.still_cm, held_rule=f'v2.1: effort>={HELD_A_V2} (signed) after lift (team: pos>{GRIP_CLOSE + GRASP_MARGIN:.4f} & |effort|>={HELD_A})',
-                   carry=a.carry,
+                   still=a.still, still_cm=a.still_cm, held_rule=f'v3 cand: grip effort>={HELD_A_V2} OR d_j3<={WEIGHT_J3_DELTA} (unknown {WEIGHT_J3_DELTA}<d<{WEIGHT_J3_EMPTY} or std>{WEIGHT_STD_MAX}) (team: pos>{GRIP_CLOSE + GRASP_MARGIN:.4f} & |effort|>={HELD_A})',
+                   carry=a.carry, retract_m=0.0 if a.no_retract else (
+                       a.retract_cm / 100 if a.retract_cm is not None and task in RETRACT_M else RETRACT_M.get(task, 0.0)),
+                   raise_m=0.0 if a.no_retract else (
+                       a.raise_cm / 100 if a.raise_cm is not None and task in RAISE_M else RAISE_M.get(task, 0.0)),
                    place=a.place, seed=a.seed, img_topic=a.img_topic,
                    start=datetime.datetime.now().isoformat(timespec='seconds'))
         f = open(os.path.join(tdir, 'chunks.jsonl'), 'a')
@@ -349,6 +397,9 @@ def main():
                 dev_start = float(np.max(np.abs(s - START_POSE_ROS)))
                 run['start_dev'] = round(dev_start, 3)
                 if dev_start > 0.05: raise RuntimeError(f'시작 자세 도달 실패(최대 차이 {dev_start:.3f} rad)')
+                time.sleep(0.5)
+                run['arm_effort_base'], run['arm_effort_base_std'] = arm_effort_avg(2.0)   # 무게 판정 기준: 같은 자세, 빈 그리퍼
+                print(f"팔 관절 전류(시작 자세, 빈손 기준) j1~j4 {run['arm_effort_base']}")
                 input('\n시작 자세 도착. 물체 배치·주변 확인 후 엔터 (중단: Ctrl+C) ')
             else:
                 _, s, _, _ = node.obs(a.max_age)
@@ -401,6 +452,18 @@ def main():
                        approach_s=round(time.time() - run['t_start'], 2))
             print(f"\n접근 끝: {approach_end}  chunk {c + 1}개  {run['approach_s']} s")
 
+            # 3.5) 후퇴 보정(선 병): 측정 자세에서 손끝 반대 방향으로 run['retract_m'] 만큼
+            if run['retract_m'] > 0 or run['raise_m'] > 0:
+                _, s_end, _, _ = node.obs(a.max_age)
+                path, err = retract_path(s_end, run['retract_m'], lim=lim, raise_m=run['raise_m'])
+                run.update(retract_from=s_end.round(4).tolist(), retract_to=path[-1].round(4).tolist(),
+                           retract_ee_cm=round(float(np.linalg.norm(fk(path[-1]) - fk(s_end))) * 100, 2))
+                print(f"후퇴 {run['retract_m'] * 100:.1f} cm, 올림 {run['raise_m'] * 100:.1f} cm: {np.round(s_end, 3).tolist()} → {np.round(path[-1], 3).tolist()}"
+                      f"  (손끝 이동 {run['retract_ee_cm']} cm, IK 오차 {err * 1000:.1f} mm)")
+                if a.send:
+                    node.wait(node.send(node.arm, ARM, path, 2.0 / a.speed / len(path)), 10 / a.speed)
+                    time.sleep(0.3)
+
             # 4) 스크립트 집기 → held 판정(팀 FSM grasp(): 닫기 → 판정 → carry로 들기 → 다시 판정) → (선택) 놓기
             run['auto_held'] = None
             placed = False
@@ -417,11 +480,22 @@ def main():
                     node.wait(node.send(node.arm, ARM, [ARM_PRESETS[a.carry]], 3.0 / a.speed), 10 / a.speed)
                     time.sleep(2.0)
                     h2, t2, p2, c2 = node.holding()
+                    held_w = None
+                    if run.get('arm_effort_base'):
+                        held_w, d, med, sd, k = weight_check(run['arm_effort_base'][2])
+                        run.update(d_j3=d, arm_effort_hold=med, arm_effort_hold_std=sd, weight_tries=k)
+                        print(f"팔 관절 전류(들고, 2 s 중앙값) j1~j4 {med}  흔들림 {sd}  Δj3 {d} ({k}회 잼)"
+                              f" → 무게 판정 {({True: '있음', False: '빈손', None: '미확인'})[held_w]}"
+                              f" (있음 ≤ {WEIGHT_J3_DELTA} < 미확인 < {WEIGHT_J3_EMPTY} ≤ 빈손, 떨림 > {WEIGHT_STD_MAX})")
+                    run['held_weight'] = held_w
+                    # v3: 그리퍼 전류로 잡음이면 잡음. 아니면 무게 판정(있음/빈손/미확인=None)
+                    v3 = True if h2 else held_w
                     run.update(grip_closed=p1, grip_closed_effort=c1, held_closed=h1,
-                               grip_hold=p2, grip_hold_effort=c2, auto_held=h2, auto_held_team=t2,
+                               grip_hold=p2, grip_hold_effort=c2, auto_held_v21=h2, auto_held_team=t2,
+                               auto_held=v3,
                                cycle_s=round(time.time() - run['t_start'], 2))
                     print(f'닫힘: 위치 {p1} 전류 {c1}   {a.carry} 2 s: 위치 {p2} 전류 {c2}'
-                          f'  → held(v2.1, 전류≥{HELD_A_V2})={h2}  팀 규칙={t2}')
+                          f'  → 그리퍼 전류 판정(v2.1)={h2}  팀 규칙={t2}  → held(v3 = 전류 또는 무게)={run["auto_held"]}')
                 r = ask('\n집기 성공? (y=들어 올린 자세에서 2초 물고 있음 / n=실패 / u=미확인): ', ('y', 'n', 'u'))
                 run['result'] = {'y': 'success', 'n': 'fail', 'u': 'unknown'}[r]
                 if a.place != 'none' and go == 'y':
