@@ -60,7 +60,8 @@ GRIP_OPEN = 0.0189            # adapter.py v0.2와 같은 값(팀 SRDF open 0.02
 GRIP_CLOSE = -0.0063          # 팀 GRIPPER_CLOSED. 서보 전류 제한 모드라 물체에 닿으면 거기서 멈춤
 GRASP_MARGIN = 0.003          # 팀 GRASP_MARGIN: 완전히 닫힌 위치까지 이만큼 남기고 멈췄으면 물체에 막힌 것
 HELD_A = 0.1                  # 팀 HELD_A(A): 쥐면 약 0.21 A, 빈손 끝까지 닫힘 0.02 A 이하(팀 12-05 측정)
-# held 규칙 v2(12/9 16:30, 연습 p23~p28 실측, 평가 전 확정): carry 2 s 뒤 |전류| ≥ HELD_A_V2 이면 잡음(위치 조건 없음).
+# held 규칙 v2.1(12/9 17:00, 연습 p23~p32 실측, 평가 전 확정): 들고 2 s 뒤 전류(부호 있음) ≥ HELD_A_V2 이면 잡음(위치 조건 없음).
+#   부호: 쥐고 있으면 항상 +(0.046~0.226), 빈손 닫힘 순간 −0.024(p31) → 절댓값 쓰면 0.025와 0.001 차이라 부호 있는 값으로.
 #   빈손 끝까지 닫힘(p25·26) 전류 0.000 / 찌그러진 팩(p24·27·28) 0.046~0.078 / 병(p23) 0.191.
 #   팀 규칙(위치 > −0.0033 & 전류 ≥ 0.1)은 찌그러진 팩 3/3을 '못 잡음'으로 판정 → 팀 공유 필요. 팀 규칙 결과도 함께 기록
 HELD_A_V2 = 0.025
@@ -150,10 +151,10 @@ class Runner(Node):
     def holding(self):
         """반환 (held_v2, held_team, 위치, 전류).
         held_team = 팀 mission_fsm.holding(): 완전히 닫히기 전에 멈췄고 전류 ≥ HELD_A(전류가 없으면 위치만)
-        held_v2   = |전류| ≥ HELD_A_V2(전류가 없으면 팀 규칙)"""
+        held_v2   = 전류 ≥ HELD_A_V2, 부호 있음(전류가 없으면 팀 규칙)"""
         pos, cur = self.joint(GRIP), self.effort(GRIP)
         team = pos is not None and pos > GRIP_CLOSE + GRASP_MARGIN and (cur is None or abs(cur) >= HELD_A)
-        v2 = team if cur is None else abs(cur) >= HELD_A_V2
+        v2 = team if cur is None else cur >= HELD_A_V2
         return v2, team, pos, cur
 
     def obs(self, max_age):
@@ -319,7 +320,7 @@ def main():
                    goto_start=a.goto_start, session=a.session, model=ckpt_name(ckpt), model_path=ckpt, data=DATA_REF,
                    adapter=ADAPTER, smooth=a.smooth, offset=offset, task=task,
                    speed=a.speed, dt_exec=round(dt, 3), exec_steps=a.exec_steps, max_chunks=a.max_chunks,
-                   still=a.still, still_cm=a.still_cm, held_rule=f'v2: |effort|>={HELD_A_V2} after lift (team: pos>{GRIP_CLOSE + GRASP_MARGIN:.4f} & |effort|>={HELD_A})',
+                   still=a.still, still_cm=a.still_cm, held_rule=f'v2.1: effort>={HELD_A_V2} (signed) after lift (team: pos>{GRIP_CLOSE + GRASP_MARGIN:.4f} & |effort|>={HELD_A})',
                    carry=a.carry,
                    place=a.place, seed=a.seed, img_topic=a.img_topic,
                    start=datetime.datetime.now().isoformat(timespec='seconds'))
@@ -420,7 +421,7 @@ def main():
                                grip_hold=p2, grip_hold_effort=c2, auto_held=h2, auto_held_team=t2,
                                cycle_s=round(time.time() - run['t_start'], 2))
                     print(f'닫힘: 위치 {p1} 전류 {c1}   {a.carry} 2 s: 위치 {p2} 전류 {c2}'
-                          f'  → held(v2, |전류|≥{HELD_A_V2})={h2}  팀 규칙={t2}')
+                          f'  → held(v2.1, 전류≥{HELD_A_V2})={h2}  팀 규칙={t2}')
                 r = ask('\n집기 성공? (y=들어 올린 자세에서 2초 물고 있음 / n=실패 / u=미확인): ', ('y', 'n', 'u'))
                 run['result'] = {'y': 'success', 'n': 'fail', 'u': 'unknown'}[r]
                 if a.place != 'none' and go == 'y':
