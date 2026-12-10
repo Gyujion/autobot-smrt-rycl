@@ -298,7 +298,16 @@ local_costmap:
       resolution: 0.025
       footprint: "[[0.08, 0.16], [0.08, -0.16], [-0.21, -0.16], [-0.21, 0.16]]"
       footprint_padding: 0.0
-      plugins: ["obstacle_layer", "inflation_layer"]  # objects_layer only in the global costmap (below)
+      # objects_layer in the local costmap too (12-09 bag 1209_10): MPPI drives on this costmap and a can below the LiDAR was
+      # invisible to it, so an arc to the next goal cut through the can and pushed it 11 cm. Same /mission/object_map as the
+      # global costmap; the FSM leaves out only an object the robot already overlaps (NEAR_ROBOT 0.20 m)
+      plugins: ["objects_layer", "obstacle_layer", "inflation_layer"]
+      objects_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_topic: /mission/object_map
+        map_subscribe_transient_local: true
+        subscribe_to_updates: false
+        use_maximum: true
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: true

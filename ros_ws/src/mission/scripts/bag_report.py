@@ -125,7 +125,9 @@ def main():
                 n.update(c['verdict'] + ('(edge)' if c['edge'] else '') for c in json.loads(m.data)['clusters'])
             if n:
                 print(f'{rel(t0):7.1f}  {name:12s} {dict(n)}')
-        print(f"  remembered boxes at the end: {json.loads(dbg[-1][1].data)['boxes']}")
+        boxes = json.loads(dbg[-1][1].data).get('boxes')  # 12-09 저녁 localizer 에서 상자 기억을 뺌(옛 bag 만 있음)
+        if boxes is not None:
+            print(f'  remembered boxes at the end: {boxes}')
 
     # 4. 마지막 기억
     if d['/mission/memory']:
