@@ -37,6 +37,8 @@ def main():
     ap.add_argument('--mode', default='practice', choices=['practice', 'eval_unit', 'eval_full'])
     ap.add_argument('--cond', default='', help='조건 메모(위치 등)')
     ap.add_argument('--robot', default='pa24')
+    ap.add_argument('--place', action='store_true',
+                    help='잡았으면 팀 FSM place()와 같게 놓기: SRDF place(캔은 place_can) → 그리퍼 열기 → 0.5 s → carry')
     ap.add_argument('--fsm-dir', default=os.path.expanduser('~/git/team_project/autobot-held/ros_ws/src/mission/scripts'))
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/vla_runs'))
     a = ap.parse_args()
@@ -105,7 +107,23 @@ def main():
             h1 = c1 is not None and c1 >= held_a
             run.update(closed_pos=p1, closed_effort=c1, held_close=h1)
             print(f'[닫기] 위치 {p1}  전류 {c1}  → 판정(≥{held_a}) {h1}')
-            if not h1:
+            if not h1 and a.category == 'pet' and a.z > F.LYING_TOP and hasattr(F, 'WEIGH_POSE'):
+                # 팀 grasp()와 같음: 선 병은 carry로 들고 WEIGH_POSE에서 joint4 전류(2 s 뒤 2 s 중앙값)로 판정
+                traj(arm, list(carry), list(carry.values()), F.ARM_TIME)
+                traj(arm, list(F.WEIGH_POSE), list(F.WEIGH_POSE.values()), F.WEIGH_MOVE_S); time.sleep(settle)
+                vals = []
+                for _ in range(20):
+                    with lock:
+                        e = st.get('joint4', (None, None))[1]
+                    if e is not None: vals.append(e)
+                    time.sleep(0.1)
+                traj(arm, list(carry), list(carry.values()), F.WEIGH_MOVE_S)
+                j4 = sorted(vals)[len(vals) // 2] if vals else None
+                hw = j4 is not None and j4 <= F.WEIGH_J4_HELD
+                run.update(weigh_j4=j4, held_weigh=hw, result='held' if hw else 'weigh_failed',
+                           rule_weigh=f'standing pet: WEIGH_POSE joint4 <= {F.WEIGH_J4_HELD} (empty >= {F.WEIGH_J4_EMPTY})')
+                print(f'[무게] joint4 {j4} → 판정(≤{F.WEIGH_J4_HELD}) {hw}')
+            elif not h1:
                 run['result'] = 'grasp_failed'
             else:
                 traj(arm, list(carry), list(carry.values()), F.ARM_TIME); time.sleep(settle)
@@ -118,11 +136,26 @@ def main():
         while r not in ('y', 'n', 'u'):
             r = input('사람 판정 — 물체를 들고 있나? (y/n/u): ').strip().lower()
         run['human'] = r
+        if a.place and r == 'y':
+            input('수거함을 범퍼 앞 8.6 cm 정중앙에 놓고 엔터 = 놓기(FSM place와 같은 순서)')
+            preset = 'place_can' if a.category == 'can' else 'place'
+            pz = F.srdf_pose(preset)
+            t1 = time.time()
+            traj(arm, list(pz), list(pz.values()), F.ARM_TIME)
+            traj(grip, ['gripper_left_joint'], [F.GRIPPER_OPEN], 1.5); time.sleep(0.5)
+            traj(arm, list(carry), list(carry.values()), F.ARM_TIME)
+            run.update(place_preset=preset, place_pose=pz, place_s=round(time.time() - t1, 2))
+            pr = ''
+            while pr not in ('y', 'n', 'u'):
+                pr = input('놓기 성공? (y=수거함 안 / n=밖·걸림 / u=미확인): ').strip().lower()
+            run['place_human'] = pr
+            run['placed'] = True
     except (RuntimeError, KeyboardInterrupt) as e:
         run.update(result='aborted', reason=str(e))
         print(f'중단: {e}')
     finally:
-        input('물체를 받을 손을 댄 뒤 엔터 = 그리퍼 열기')
+        if not run.get('placed'):
+            input('물체를 받을 손을 댄 뒤 엔터 = 그리퍼 열기')
         try: traj(grip, ['gripper_left_joint'], [F.GRIPPER_OPEN], 1.5)
         except Exception as e: print(f'그리퍼 열기 실패: {e}')
         try: traj(arm, list(carry), list(carry.values()), 6.0)   # 팔은 carry(= 시작 자세)에 둠(접근 자세에서 토크 방지)
@@ -130,7 +163,7 @@ def main():
         run['end'] = datetime.datetime.now().isoformat(timespec='seconds')
         with open(os.path.join(a.out, 'runs.jsonl'), 'a') as f:
             f.write(json.dumps(run, ensure_ascii=False) + '\n')
-        print(json.dumps({k: run.get(k) for k in ('trial_id', 'pick_message', 'held_close', 'held_lift', 'result',
+        print(json.dumps({k: run.get(k) for k in ('trial_id', 'pick_message', 'held_close', 'held_lift', 'weigh_j4', 'held_weigh', 'result', 'place_human',
                                                    'human', 'cycle_s')}, ensure_ascii=False))
         rclpy.try_shutdown()
 
