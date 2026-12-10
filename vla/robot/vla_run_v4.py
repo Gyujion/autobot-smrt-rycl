@@ -95,7 +95,21 @@ ARM_PRESETS = {'carry': [0.0, -0.86, -0.38, 1.43],
                'place_high': [0.0, 0.54, -0.36, 0.22],
                # 12/9 p25~28: 팀 carry 자세에서 든 물체가 파이캠에 닿음. 오전 p01~p22는 시작 자세로 들었고 닿았다는 보고 없음
                #   → 운반 자세 후보 = VLA 시작 자세(= 팀 SRDF observe와 거의 같음). FK 손끝 x 0.001(몸체 안), z 0.363
-               'start': [0.0, -0.46, -1.05, 2.04]}
+               'start': [0.0, -0.46, -1.05, 2.04],
+               # 12/10 place_can(SRDF)은 옛 place와 같은 '뻗어 내려 넣기' 계열: FK 손끝 z 0.097(수거함 벽 0.16 m보다 낮음).
+               #   실물 확인 전 후보 = place_high의 joint2~4 + joint1 −0.52(E1 도킹 시 수거함 중심이 오른쪽 0.20 m).
+               #   FK 끝 (0.199, −0.161, 0.204). 실물 확인 후 팀 SRDF 반영 여부 결정
+               'place_can_high': [-0.52, 0.54, -0.36, 0.22],
+               # 12/10 실물: place_can, place_can_high 모두 물체 없이 수거함 앞벽에 닿음(joint1 −30°라 앞으로 덜 뻗음: 손끝이 앞벽 너머 3.6 cm).
+               #   후보 v2 = 손끝 20° 아래 유지, 앞벽 위 가장 낮은 점 FK 0.237 m(high 0.204보다 3.3 cm 위), 손끝 (0.221, −0.172, 0.237)
+               'place_can_v2': [-0.52, 0.82, -1.10, 0.64],
+               # 12/10 g_1210_155421·155612: place_can_high로 캔을 들고 가면 캔 아랫부분이 수거함 벽에 걸림(0/2).
+               #   v3 = 든 캔 아래(약 6 cm)까지 벽 위로: 앞벽 근처 팔 최저점 FK 0.27 m 이상(경로 포함), 손끝 10° 아래,
+               #   손끝 (0.233, −0.136, 0.281), 캔 중심 추정(손끝 2.5 cm 안쪽) (0.211, −0.126) → 앞벽·왼벽 여유 각 약 1.2 cm(FK)
+               'place_can_v3': [-0.41, 0.72, -1.10, 0.56],
+               # 12/10 g_1210_161505: v3도 캔 아래가 벽에 걸림(VLA가 캔 윗부분을 잡아 손 아래로 약 11 cm 늘어짐).
+               #   v4 = 손 수평, 잡은 높이 FK 0.33 m(캔 바닥 추정 0.19 m), 손끝 (0.227, −0.130, 0.331), 앞·왼벽 여유 0.5~0.7 cm(FK)
+               'place_can_v4': [-0.40, 0.75, -1.34, 0.53]}
 IMG_SIZE = (640, 480)
 DEFAULT_CKPT = '~/autobot_data/train/teleop_v4_0_s20k/checkpoints/020000/pretrained_model'
 
@@ -261,14 +275,14 @@ def main():
     ap.add_argument('--still', type=float, default=None,
                     help='(구 기준, 비교용) 실행 구간 최대 관절 이동 < 이 값(rad)이면 접근 끝. 주면 still-cm 대신 사용')
     ap.add_argument('--grasp', action='store_true', help='접근 끝나면 묻지 않고 집기 진행')
-    ap.add_argument('--place', default='none', choices=['none', 'place', 'place_can', 'place_v2', 'place_high'],
+    ap.add_argument('--place', default='none', choices=['none', 'place', 'place_can', 'place_v2', 'place_high', 'place_can_high', 'place_can_v2', 'place_can_v3', 'place_can_v4'],
                     help='잡은 뒤 놓기: 팀 SRDF 프리셋(place = PET·carton 수거함, place_can = 캔 수거함). 로봇을 수거함에 도킹한 위치에 두고 사용')
     ap.add_argument('--no-retract', action='store_true', help='선 병 후퇴 보정 끄기(비교용)')
     ap.add_argument('--retract-cm', type=float, default=None, help='선 병 후퇴 거리 직접 지정(cm, 연습용 조정)')
     ap.add_argument('--raise-cm', type=float, default=None, help='선 병 닫기 전 위로 올림(cm, 연습용 조정, 기본 0)')
     ap.add_argument('--carry', default='start', choices=['start', 'carry'],
                     help='들기·운반 자세. start = VLA 시작 자세(기본, 12/9 팀 carry는 든 물체가 파이캠에 닿음), carry = 팀 SRDF')
-    ap.add_argument('--place-test', default=None, choices=['place', 'place_can', 'place_v2', 'place_high'],
+    ap.add_argument('--place-test', default=None, choices=['place', 'place_can', 'place_v2', 'place_high', 'place_can_high', 'place_can_v2', 'place_can_v3', 'place_can_v4'],
                     help='VLA 없이 carry → 놓기 자세 → carry만(물체 없이 수거함과 부딪히는지 확인). 그리퍼는 그대로')
     ap.add_argument('--wait', type=float, default=40, help='첫 입력(영상·관절·URDF) 대기 한계(s)')
     ap.add_argument('--max-age', type=float, default=0.5, help='영상 최대 나이(s, 노트북 수신 시각 기준)')
