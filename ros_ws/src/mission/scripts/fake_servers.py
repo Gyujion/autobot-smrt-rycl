@@ -40,9 +40,9 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 OBJECTS = [('can', 0.95, 0.60), ('pet', 1.45, 0.95), ('carton', 0.90, 1.30)]  # 순찰 경로의 구간 위에 배치
-DOCKED = 1.80       # 단위 m: 이 x 를 넘은 로봇이 그리퍼를 열면 수거함 안(DOCK 이 뒷벽 0.371 m, x ~1.88 에서 멈춤)
+DOCKED = 1.80       # 단위 m: 이 x 를 넘은 로봇이 그리퍼를 열면 수거함 안(DOCK 이 map x 1.83 에서 멈추고 팔로 넣음)
 REACH = 0.35       # 단위 m: 접근 끝(잡기 직전 자세)에서 그리퍼가 닿는 로봇 앞 거리
-DROP = 0.25         # 단위 m: PUT_DOWN 에서 물체를 놓는 로봇 앞 거리(look 자세)
+DROP = 0.20         # 단위 m: PUT_DOWN 에서 물체를 놓는 로봇 앞 거리(drop 자세 손가락 가운데)
 TAIL = 0.5          # 목표 종료 후 /cmd_vel에 0 속도가 이어지는 시간(s)(Nav2: velocity_smoother)
 TAIL_FRAME = 'fake_nav'
 PLAN = 0.2          # 새 목표가 거리 0을 보고하는 시간(s)(Nav2 플래너가 첫 경로를 만들기 전)

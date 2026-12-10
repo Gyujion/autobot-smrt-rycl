@@ -93,7 +93,9 @@ def start(context):
     # spawner: a later --param-file overrides the same controller's values from an earlier one
     floor_yaml = tempfile.NamedTemporaryFile('w', prefix='waffle_floor_', suffix='.yaml', delete=False)
     floor_yaml.write(f'diff_drive_controller:\n  ros__parameters:\n    wheel_separation_multiplier: {separation}\n'
-                     f'    left_wheel_radius_multiplier: {radius}\n    right_wheel_radius_multiplier: {radius}\n')
+                     f'    left_wheel_radius_multiplier: {radius}\n    right_wheel_radius_multiplier: {radius}\n'
+                     # odom_tf:=false: the PC's EKF (nav2.launch.py ekf:=true) publishes odom -> base_footprint instead
+                     f"    enable_odom_tf: {arg('odom_tf').lower()}\n")
     floor_yaml.close()
     controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller',
                    'profile_controller']
@@ -194,6 +196,8 @@ def generate_launch_description():
                               description='empty: 1.06 for mode:=hardware (lab floor), 1.0 otherwise'),
         DeclareLaunchArgument('sag_fit', default_value='false', choices=['true', 'false'],
                               description='arm sag compensation (joint2 0.0548, joint3 0.0513 rad per N m)'),
+        DeclareLaunchArgument('odom_tf', default_value='true', choices=['true', 'false'],
+                              description='false: no odom TF from diff_drive_controller (the PC EKF publishes it)'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description="mode:=virtual only: Isaac's /clock; false for the board without Isaac"),
         OpaqueFunction(function=start),

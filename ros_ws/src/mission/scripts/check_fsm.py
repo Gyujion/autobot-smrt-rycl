@@ -86,7 +86,7 @@ def main():
     assert sorted(fake.picks) == ['can', 'carton', 'pet'], fake.picks
     assert fake.cmd_vel_while_nav == 0 and fake.cmd_vel_count > 0, (fake.cmd_vel_while_nav, fake.cmd_vel_count)
     used = {name for name, j in arm.items() if [round(v, 4) for v in j.values()] in fake.arm_goals}
-    assert used >= set(ARM_PRESETS) - {'look'}, used  # look 은 PUT_DOWN 에서만(4 번), REINSPECT 는 observe 로 돌아 봄
+    assert used >= set(ARM_PRESETS) - {'look', 'drop'}, used  # drop 은 PUT_DOWN 에서만(4 번), look 은 이제 안 씀(REINSPECT 는 observe)
     assert {bins[c][:2] for c in bins} <= set(fake.nav_goals), fake.nav_goals
     first = f'mission: {len(h)} states in {time.monotonic() - t0:.0f} s, 3 picked'
 
