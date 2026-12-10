@@ -328,8 +328,11 @@ local_costmap:
       # cost steep near walls and ~8 at the middle of a 0.5 m corridor (scale 8 would give 65 there)
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 20.0
-        inflation_radius: 0.27
+        # ROBOTIS-like (0.5 m, 5): with 0.27 m / 20 the cost was gone 10 cm past the robot edge, MPPI hugged the I1 tip and
+        # stopped 0.20 m from it where turning in place needs 0.264 m (bag 12-09 mission_1209_10, 50 s stuck). 0.35 m covers
+        # that turning radius; 5 makes the cost fall slowly (+5 cm 197, +10 cm 153, +20 cm 93 instead of 93 / 34 / 5)
+        cost_scaling_factor: 5.0
+        inflation_radius: 0.35
       always_send_full_costmap: true
       introspection_mode: "disabled"
 
