@@ -242,6 +242,7 @@ class MissionFSM(Node):
         self.new_episode()
         self.create_timer(1.0, self.publish_objects, callback_group=g)
         self.create_timer(0.2, self.mark_seen, callback_group=g)
+        self.create_timer(1.0, self.update_occluders, callback_group=g)
 
     def new_episode(self):
         """한 번의 미션에 대한 기억·카운터·목표를 초기화(명령으로 시작하여 DONE으로 종료)."""
@@ -261,7 +262,7 @@ class MissionFSM(Node):
         self.scanned = False  # 수거 끝 SCAN 은 회차에 한 번
         self.home_scanned = False  # 탐색 처음: home 에서 팔로 둘러보기 + LiDAR 후보
         if self.explorer is not None:
-            self.explorer.seen[:] = False
+            self.explorer.reset()
         self.question, self.answer = None, None
         self.arm_at, self.last_place, self.confirm_wait = None, self.t(), 0.0
 
@@ -927,6 +928,50 @@ class MissionFSM(Node):
         if r is not None:
             e.mark(r[0], r[1], r[2], 0.0, VIEW[self.arm_at])
 
+    def update_occluders(self):
+        """1 Hz, 탐색 중: Nav2 전역 costmap 의 장애물 칸(100 = LiDAR · 지도 벽 · 물체 기억)에서 물체 기억 자리(낮은 물체, 카메라가
+        넘어 봄)를 뺀 것을 가림막으로(예: 장애물 상자). 상자 뒤 바닥은 '안 봄'으로 남아 다른 자리에서 다시 봄."""
+        e, c = self.explorer, self.costmap
+        if e is None or c is None or not self.surveying:
+            return
+        import numpy as np
+        data = np.asarray(c.data, np.int16).reshape(c.info.height, c.info.width)
+        jj, ii = np.nonzero(data >= 100)
+        x = c.info.origin.position.x + (ii + 0.5) * c.info.resolution
+        y = c.info.origin.position.y + (jj + 0.5) * c.info.resolution
+        with self.obj_lock:
+            objs = [(o['x'], o['y']) for o in self.seen_objects]
+        keep = np.ones(len(x), bool)
+        for ox, oy in objs:
+            keep &= np.hypot(x - ox, y - oy) > LYING_LEN / 2 + OBJECT_R + 0.03
+        cells = np.zeros_like(e.occ)
+        rj = ((y[keep] - e.oy) / e.res).astype(int)
+        ri = ((x[keep] - e.ox) / e.res).astype(int)
+        ok = (rj >= 0) & (rj < cells.shape[0]) & (ri >= 0) & (ri < cells.shape[1])
+        cells[rj[ok], ri[ok]] = True
+        e.set_dynamic(cells)
+
+    def ask_partial(self):
+        """탐색이 끝났는데 --objects 개 종류를 다 못 찾음: 찾은 것만 집을지 채팅으로 물음. True = 수거, False = 집으로."""
+        found = [o['category'] for o in self.memory if o['status'] == 'found']
+        if not found:
+            self.event('explore done with nothing to collect: going home')
+            return False
+        if self.auto_confirm:
+            return True
+        start = self.t()
+        self.question, self.answer = 'partial', None
+        self.ask_pub.publish(String(data=f'explored {self.explorer.ratio() * 100:.0f} % of the floor and found only '
+                                         f'{", ".join(found)} ({len(found)} of {self.n_objects}): collect these? (yes / no)'))
+        try:
+            while rclpy.ok() and self.answer is None:
+                time.sleep(0.05)
+        finally:
+            self.question = None
+            self.ask_pub.publish(String(data=''))
+            self.confirm_wait += self.t() - start
+        return bool(self.answer) and self.answer[0] == 'yes'
+
     def publish_seen(self):
         e, info = self.explorer, self.map_info
         if e is None or info is None or not rclpy.ok():
@@ -970,10 +1015,16 @@ class MissionFSM(Node):
         seen = e.ratio()
         view = e.next_view(r[0], r[1]) if r is not None and seen < SEEN_DONE else None
         if view is None:
-            self.event(f'explore done: {seen * 100:.1f} % of the floor seen, found {self.found_kinds()}')
+            self.event(f'explore done: {seen * 100:.1f} % of the floor seen, found {self.found_kinds()} '
+                       f'({len(self.found_kinds())} of {self.n_objects})')
+            collect = len(self.found_kinds()) >= self.n_objects or self.ask_partial()
             self.end_survey()
+            if not collect:
+                self.event('collect only what was found: no -> going home')
+                return 'RETURN_HOME'
             return 'PATROL'
-        x, y, yaw, gain = view
+        x, y, yaw, gain, k = view
+        e.visit(k)
         self.explore_legs += 1
         self.event(f'explore: seen {seen * 100:.1f} %, next view ({x:.2f}, {y:.2f}, {math.degrees(yaw):.0f} deg) '
                    f'for {gain} unseen cells')
@@ -986,11 +1037,10 @@ class MissionFSM(Node):
             return self.verify_candidate()
         if result in ('STALE', 'STUCK'):
             return self.halt(result)
-        if result != 'SUCCEEDED':  # 못 간 자리: 그 시야는 본 것으로 쳐서 같은 자리를 다시 고르지 않음
+        if result != 'SUCCEEDED':  # 못 간 자리: visit 로 다시 고르지 않음(못 본 바닥은 안 본 채로 둠: 다른 자리에서 봄)
             self.fault('NAV_FAILED', f'explore view ({x:.2f}, {y:.2f}) {result}: giving it up')
-            e.mark(x, y, yaw)
         else:
-            e.mark(x, y, yaw)  # 도착: 서서 본 시야(이동 중 칠한 것에 더해)
+            e.mark(x, y, yaw)  # 도착: 서서 본 시야(이동 중 칠한 것에 더해, 상자 등 가림 반영)
         return 'PATROL'
 
     def patrol(self):

@@ -18,6 +18,7 @@
 8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 기다리다 NAV_STUCK 으로 INIT.
 9. 가짜 후보를 VLM 이 nothing 이라 함: ignored 로 지우고 캔만 수거.
 10. 안 본 바닥 탐색: home 에서 먼 물체 셋을 다음 시점으로 가서 찾고 수거.
+11. 물체가 둘뿐: 끝까지 탐색한 뒤 '찾은 것만 집을까?'에 yes -> 둘 다 수거.
 독립 ROS domain에서 실행해야 한다. 같은 domain의 다른 노드는 검증에 영향을 준다.
 """
 import threading
@@ -179,6 +180,23 @@ def main():
     assert fsm.explorer is not None and fsm.explore_legs > legs, (fsm.explore_legs, legs)
     explored = fsm.explore_legs - legs
 
+    # 11. 물체가 둘뿐: 끝까지 탐색(본 바닥 95 % 또는 갈 자리 없음) -> "찾은 것만 집을까?" 채팅 질문 -> yes -> 둘 다 수거
+    fake.reset_world([('can', 0.95, 0.60), ('pet', 1.45, 0.95)])
+    fake.picks, fsm.history, fsm.n_objects, fsm.auto_confirm = [], [], 3, False
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    asked = []
+    while t.is_alive():
+        if fsm.question:
+            asked.append(fsm.question)
+            call(fsm, answers, 'yes')
+            while fsm.question:
+                time.sleep(0.05)
+        time.sleep(0.05)
+    picked = {o['category'] for o in fsm.summary if o['status'] == 'picked'}
+    assert 'partial' in asked and picked == {'can', 'pet'}, (asked, fsm.summary)
+    fsm.auto_confirm = True
+
     # 8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 뒤로 빠지고 기다리다 STUCK_N 번이면 NAV_STUCK 으로 INIT
     fake.reset_world()
     fake.fail, fsm.history, fsm.n_objects = {'nav_now'}, [], 3
@@ -193,7 +211,7 @@ def main():
 
     print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk and stop refused; '
           f'bin unreachable: PUT_DOWN, patrol on; pick fails: blacklisted, not counted; empty grasp: opened, blacklisted; '
-          f'box: obstacle, not picked; VLM nothing: ignored; far objects: {explored} explore views, 3 picked; Nav2 failing at once: NAV_STUCK after {h.count("PATROL")} tries in {took:.0f} s)')
+          f'box: obstacle, not picked; VLM nothing: ignored; far objects: {explored} explore views, 3 picked; only 2 objects: asked, 2 picked; Nav2 failing at once: NAV_STUCK after {h.count("PATROL")} tries in {took:.0f} s)')
     executor.shutdown()
     spin.join(2.0)
     rclpy.try_shutdown()

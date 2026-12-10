@@ -7,6 +7,9 @@
 - 바닥: 지도에서 빈 칸이고 벽에서 WALL_MARGIN 넘게, 수거함 칸(x > BIN_ZONE_X) 밖. 물체가 놓일 수 있는 곳.
 - 카메라 시야: base_footprint 앞 사다리꼴(가까운 끝 x · 반폭, 먼 끝 x · 반폭, URDF FK), joint1 은 팔 받침(base 뒤 0.08 m)
   둘레로 돎. 벽 뒤는 안 보임(지도 벽 칸을 지나는 선분은 막힘).
+- 가림: 지도 벽 + 움직이는 장애물(set_dynamic: Nav2 가 LiDAR 로 본 장애물 칸, 예: 장애물 상자). 상자 뒤 바닥은 보수적으로 다 가린 것으로
+  쳐서 '안 봄'으로 남음(상자 20.5 cm · 카메라 0.45 m 면 실제로는 일부만 가리지만 놓치는 쪽이 더 나쁨).
+- 간 자리(visit)는 다시 고르지 않음: 상자 때문에 기대만큼 못 봤어도 같은 자리를 되풀이하지 않고 옆 · 반대편 자리로.
 - 후보 자리: 바닥 격자 VIEW_STEP 마다, 벽에서 CLEAR 넘게(제자리 회전 0.264 m + 여유), 방향 HEADINGS 개. 자리마다 보이는
   바닥 칸을 지도 받을 때 한 번 미리 계산(next_view 는 안 본 칸 수만 셈).
 """
@@ -34,7 +37,9 @@ class Explorer:
         wall = distance_transform_edt(~occ) * resolution
         self.floor = free & (wall > WALL_MARGIN) & (self.X < BIN_ZONE_X)
         self.seen = np.zeros_like(self.floor)
-        self.views = []  # (x, y, yaw, 보이는 바닥 칸의 평탄 인덱스)
+        self.dyn = np.zeros_like(occ)  # 움직이는 장애물(LiDAR) 칸: 가림막으로만 씀
+        self.visited = set()  # 간 자리(views 인덱스)
+        self.views = []  # (x, y, yaw, 보이는 바닥 칸의 평탄 인덱스): 지도 벽만으로 미리 계산
         ok = free & (wall > CLEAR) & (self.X < BIN_ZONE_X)
         step = max(1, int(round(VIEW_STEP / resolution)))
         for j in range(0, h, step):
@@ -42,15 +47,24 @@ class Explorer:
                 if ok[j, i]:
                     for k in range(HEADINGS):
                         yaw = -math.pi + 2 * math.pi * k / HEADINGS
-                        idx = self.visible(self.X[j, i], self.Y[j, i], yaw)
+                        idx = self.visible(self.X[j, i], self.Y[j, i], yaw, dynamic=False)
                         if len(idx):
                             self.views.append((float(self.X[j, i]), float(self.Y[j, i]), yaw, idx))
 
     def cell(self, x, y):
         return int((y - self.oy) / self.res), int((x - self.ox) / self.res)
 
-    def visible(self, x, y, yaw, j1=0.0, view=None):
-        """로봇 (x, y, yaw), joint1 j1 에서 보이는 바닥 칸의 평탄 인덱스(벽 가림 반영)."""
+    def set_dynamic(self, cells):
+        """움직이는 장애물 칸(bool, 지도와 같은 격자). 지도 벽은 이미 occ."""
+        self.dyn = cells & ~self.occ
+
+    def reset(self):
+        self.seen[:] = False
+        self.dyn[:] = False
+        self.visited.clear()
+
+    def visible(self, x, y, yaw, j1=0.0, view=None, dynamic=True):
+        """로봇 (x, y, yaw), joint1 j1 에서 보이는 바닥 칸의 평탄 인덱스(지도 벽 + dynamic 이면 움직이는 장애물 가림 반영)."""
         x0, w0, x1, w1 = view or self.view
         th = yaw + j1
         px = x - ARM_PIVOT * math.cos(yaw) + ARM_PIVOT * math.cos(th)  # 팔 받침 축 둘레로 돈 카메라 기준점
@@ -68,7 +82,8 @@ class Explorer:
         sy = py + (ty[:, None] - py) * t[None, :]
         sj = np.clip(((sy - self.oy) / self.res).astype(int), 0, self.occ.shape[0] - 1)
         si = np.clip(((sx - self.ox) / self.res).astype(int), 0, self.occ.shape[1] - 1)
-        clear = ~self.occ[sj, si].any(axis=1)
+        block = (self.occ | self.dyn) if dynamic else self.occ
+        clear = ~block[sj, si].any(axis=1)
         return (jj[clear] * self.occ.shape[1] + ii[clear]).astype(int)
 
     def mark(self, x, y, yaw, j1=0.0, view=None):
@@ -83,16 +98,22 @@ class Explorer:
         return float(self.seen[self.floor].mean()) if self.floor.any() else 1.0
 
     def next_view(self, x, y, min_gain=30, travel_cost=0.5):
-        """(x, y) 에서 갈 다음 자리 (x, y, yaw, 새로 볼 칸 수): 새로 볼 칸 ÷ (직선 거리 + travel_cost) 최대. 없으면 None."""
+        """(x, y) 에서 갈 다음 자리 (x, y, yaw, 새로 볼 칸 수, 인덱스): 새로 볼 칸 ÷ (직선 거리 + travel_cost) 최대.
+        간 자리 · 새로 볼 칸이 min_gain 미만인 자리는 빼고, 없으면 None."""
         flat, best, score = self.seen.reshape(-1), None, 0.0
-        for vx, vy, yaw, idx in self.views:
+        for k, (vx, vy, yaw, idx) in enumerate(self.views):
+            if k in self.visited:
+                continue
             gain = int((~flat[idx]).sum())
             if gain < min_gain:
                 continue
             s = gain / (math.hypot(vx - x, vy - y) + travel_cost)
             if s > score:
-                best, score = (vx, vy, yaw, gain), s
+                best, score = (vx, vy, yaw, gain, k), s
         return best
+
+    def visit(self, k):
+        self.visited.add(k)
 
     def seen_grid(self):
         """OccupancyGrid 용 data: 본 바닥 0, 안 본 바닥 50, 바닥 아님 -1."""
@@ -127,7 +148,8 @@ if __name__ == '__main__':
     while e.ratio() < 0.95 and steps < 12:
         v = e.next_view(x, y)
         assert v, 'no view left before 95 %'
-        nx, ny, nyaw, gain = v
+        nx, ny, nyaw, gain, k = v
+        e.visit(k)
         d = math.hypot(nx - x, ny - y)
         hd = math.atan2(ny - y, nx - x)
         for s in np.arange(0.0, d, 0.08):  # 가는 동안(진행 방향을 봄)
@@ -137,3 +159,22 @@ if __name__ == '__main__':
         print(f'  view {steps}: ({nx:.2f}, {ny:.2f}, {math.degrees(nyaw):4.0f} deg) gain {gain:4d} -> seen {e.ratio() * 100:.1f} %')
     assert e.ratio() >= 0.95, e.ratio()
     print(f'explore: OK ({steps} views, {dist:.2f} m driven, {e.ratio() * 100:.1f} % of the floor seen)')
+    # 장애물 상자(20 x 20 cm, (1.00, 0.55))가 home 앞을 막으면: 상자 뒤 바닥은 home 에서 안 본 것으로 남고, 다른 자리로 가서 봄
+    e.reset()
+    box = (np.abs(e.X - 1.00) < 0.10) & (np.abs(e.Y - 0.55) < 0.10)
+    behind = e.floor & (e.X > 1.15) & (e.X < 1.40) & (np.abs(e.Y - 0.55) < 0.06)
+    e.mark(0.55, 0.55, 0.0)
+    assert e.seen[behind].all(), 'without the box that floor is in plain view from home'
+    e.reset()
+    e.set_dynamic(box)
+    e.mark(0.55, 0.55, 0.0)
+    assert not e.seen[behind].any(), 'saw through the box'
+    x, y, k = 0.55, 0.55, 0
+    while not e.seen[behind].all() and k < 15:
+        v = e.next_view(x, y)
+        assert v, 'no view behind the box'
+        x, y, yaw, gain, i = v
+        e.visit(i)
+        e.mark(x, y, yaw)
+        k += 1
+    print(f'explore box: floor behind the box seen after {k} more views (from ({x:.2f}, {y:.2f}))')
