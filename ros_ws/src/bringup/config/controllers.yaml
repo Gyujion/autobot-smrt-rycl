@@ -1,6 +1,6 @@
 controller_manager:
   ros__parameters:
-    update_rate: 100
+    update_rate: 50  # was 100 (no reason recorded) and the Pi 4 overran it; Nav2 commands at 20 Hz, the firmware stops the wheels after 500 ms of silence
     # Commands are clamped to the URDF joint limits. The limiter throws if a joint already sits outside them, so the
     # URDF's joint2 lower bound is -2.1 rad, where the powered-off arm rests on the chassis (-2.07), and joint3's upper
     # 1.55 (a sagged arm found at 1.468); MoveIt keeps -1.79 and 1.38 (joint_limits.yaml).
@@ -18,8 +18,17 @@ controller_manager:
     profile_controller:
       type: forward_command_controller/MultiInterfaceForwardCommandController
 
+# The two controllers whose topics leave the Pi over Wi-Fi (/odom and the odom TF; /joint_states and through
+# robot_state_publisher the arm TF) run at 50 Hz, the hardware loop stays at 100 Hz: Fast DDS sends one copy per
+# subscribing process on the PC, and with Nav2 up the Pi's 100 Hz streams times ~8 subscribers flooded its Wi-Fi
+# (ping 13 ms -> 3-7 s, TF lost; 2026-12-04). Nav2 runs at 20 Hz, bag2lerobot needs /joint_states >= 30 Hz.
+joint_state_broadcaster:
+  ros__parameters:
+    update_rate: 50
+
 diff_drive_controller:
   ros__parameters:
+    update_rate: 50
     left_wheel_names: [wheel_left_joint]
     right_wheel_names: [wheel_right_joint]
     # Turns in place on a desk against a box face in /scan: odom / real 0.9964 at 0.288 (measure/scripts/spin.py,
@@ -30,7 +39,7 @@ diff_drive_controller:
     base_frame_id: base_footprint
     enable_odom_tf: true
     open_loop: false
-    cmd_vel_timeout: 0.5
+    cmd_vel_timeout: 1.0  # Wi-Fi: commands from the PC arrive up to ~0.6 s late (2026-12-04); stops 1 s after the last one
     linear.x.max_velocity: 0.26
     linear.x.min_velocity: -0.26
     angular.z.max_velocity: 1.82

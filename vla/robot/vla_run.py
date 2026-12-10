@@ -40,7 +40,8 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from lerobot.policies.factory import make_pre_post_processors
 from lerobot.policies.smolvla.modeling_smolvla import SmolVLAPolicy
 
-from adapter import ADAPTER, ARM, GRIP, NAMES, GRIP_OPEN, adapt   # 어댑터 v0.2(같은 폴더 adapter.py)
+import adapter
+from adapter import ARM, GRIP, NAMES, GRIP_OPEN, adapt   # 어댑터 v0.2(같은 폴더 adapter.py)
 
 FPS = 15
 
@@ -132,7 +133,7 @@ def main():
     ap.add_argument('--task', default='pick up the can')
     ap.add_argument('--pos', type=int, default=1, help='원위치 복귀용 자세 번호(p<N>_grasp)')
     ap.add_argument('--poses', default=os.path.expanduser('~/autobot_data/autobot_poses.yaml'))
-    ap.add_argument('--img-topic', default='/camera/color/image_raw/compressed')
+    ap.add_argument('--img-topic', default='/camera/wrist/color/image_raw/compressed')   # flowchart topic name (bb01516)
     ap.add_argument('--send', action='store_true', help='없으면 미전송(계산·기록만)')
     ap.add_argument('--ready', action='store_true',
                     help='미전송 모드에서도 열기→ready 자세로만 이동(저장 자세, VLA 출력 아님). --send면 항상 이동')
@@ -144,7 +145,12 @@ def main():
     ap.add_argument('--seed', type=int, default=1000)
     ap.add_argument('--fixed-noise', action='store_true', help='chunk마다 같은 시드(같은 초기 노이즈). 기본은 seed+chunk')
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/vla_runs'))
+    ap.add_argument('--adapter', choices=['can', 'paper'], default='can',
+                    help='paper: 종이팩 시뮬 정책 시험용(손끝 높이 하한·그리퍼 범위를 명령문별로, adapter.PROFILES)')
     a = ap.parse_args()
+    if a.adapter == 'paper':
+        adapter.use_profile(a.task)
+    ADAPTER = adapter.ADAPTER
 
     os.makedirs(a.out, exist_ok=True)
     run_id = f"vla_{datetime.datetime.now():%m%d_%H%M%S}"

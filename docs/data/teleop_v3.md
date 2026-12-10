@@ -46,7 +46,7 @@ LOGICAT_RAMP=0.8 LOGICAT_FOLLOW=1.5 armdash --vel 150 --acc 50 --fps 10 --no-lim
 |---|---|
 | fps | 10 (두 조 통일, 12/7) |
 | 시작 자세 | `0 -0.446 -1.072 1.985` |
-| 명령문 | `pick up the {upright|lying} {can|plastic bottle|paper pack}` (찌그러짐도 같은 명령문) |
+| 명령문 | 녹화 원문 `pick up the {standing|lying} {can|bottle|carton}`(12-08 grid · combo, 옛 v3 는 `{upright|lying} {can|plastic bottle|paper pack}`). 학습 지시문은 변환기가 **`approach the {standing|lying} {can|bottle|carton}`** 으로 바꿔 저장(상대 조의 `approach the` 형식 + 자세 단어, 12-08 결정) |
 | 따라가기 | `LOGICAT_FOLLOW=1.5`, `--vel 150 --acc 50` (시간 기준 ms) — 녹화 중 바꾸지 않음 |
 | 복귀 속도 | `LOGICAT_RAMP=0.8` (녹화 구간 밖, 데이터 영향 없음) |
 | 종료 지점 | 손가락이 물체 양옆, 바로 닫으면 잡히는 높이에서 0.5초 정지 → `s` |

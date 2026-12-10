@@ -1,0 +1,31 @@
+# Waypoints for scripts/patrol.py (all, in order) and mission_fsm.py (bin_<category> = bins, the rest = PATROL loop), in the map frame (x, y in m, yaw in rad).
+# Goes to autobot-smrt-rycl: ros_ws/src/navigation/config/waypoints.yaml
+#
+# For maps/map_6_arena (Cartographer SLAM 2026-12-05, origin shifted so the real start mark is (0.55, 0.55)):
+# walls x -0.01..2.25, y -0.01..1.89; I1 x 1.48 up to y 0.39; I2 x 0.74 down to y 1.52. Bins (entrances face -X,
+# robot faces +X): can y 0.38..0.62, PET 0.84..1.08, carton 1.30..1.54, side-wall tips x 1.95..2.05, back wall x ~2.23
+# (the old drawing map arena.pgm had the bin fronts at 2.105: ~11 cm too far). The pickup spots are random, so the
+# waypoints are the bins and a patrol loop.
+frame: map
+
+# start mark, facing +X (AMCL also starts here: nav2_params.yaml amcl initial_pose)
+initial_pose: {x: 0.55, y: 0.55, yaw: 0.0}
+
+waypoints:
+  # bins E1 can, E2 PET, E3 carton (fixed): staging poses for NAV_TO_BIN (the largest x with >= 0.30 m to every wall,
+  # map_6 distance transform; in-place turn needs 0.264 m), then the FSM dock drives straight until the LiDAR sees the
+  # bin back wall at DOCK_RANGE (~x 1.88). E1 is staged at y 0.70, not its centre 0.50: below y 0.70 I1's tip and the
+  # bin wall leave < 0.30 m anywhere; from y 0.70 the arm reaches in at joint1 -30 deg.
+  - {name: bin_can, x: 1.65, y: 0.70, yaw: 0.0}     # E1 (bin centre y 0.50)
+  - {name: bin_pet, x: 1.68, y: 0.96, yaw: 0.0}     # E2
+  - {name: bin_carton, x: 1.68, y: 1.42, yaw: 0.0}  # E3
+  - {name: home, x: 0.55, y: 0.55, yaw: 0.0}        # back on the start mark
+  # mission PATROL loop (mission_fsm.py drives the non-bin points in this order, lap after lap, starting at patrol_1;
+  # 12-09 reversed, +y first (user): the survey lap ends at patrol_5 by the can bin, then CHECK_BINS reads the bin tags;
+  # home ends a lap): the whole arena, 3.5 m a lap. Every point >= 0.40 m from walls and bins (map_6_arena.pgm distance
+  # transform; in-place turn needs 0.26 m), yaw toward the next point
+  - {name: patrol_1, x: 0.50, y: 1.10, yaw: 0.32}     # upper left, below I2 (12-09: +y first from home)
+  - {name: patrol_2, x: 1.25, y: 1.35, yaw: 0.32}     # upper middle, right of I2's tip
+  - {name: patrol_3, x: 1.55, y: 1.45, yaw: -1.57}    # upper right, in front of the carton bin
+  - {name: patrol_4, x: 1.55, y: 0.95, yaw: -2.36}    # right, past I1's tip, in front of the PET bin
+  - {name: patrol_5, x: 1.10, y: 0.50, yaw: 3.05}     # lower middle, left of I1; then CHECK_BINS (first lap) or home

@@ -1,0 +1,33 @@
+# Pi camera (Camera Module v2, IMX219) at 640x480 from sensor mode 1640:1232 (full field of view), camera_ros
+# camera_info_url (robot.launch.py). Checkerboard 9x6 inner corners, 25 mm, 78 views, camera_calibration, 2026-12-03.
+# 2026-12-04: camera upside down, image turned 180 deg (orientation 180): cx' = 639 - cx, cy' = 479 - cy, p1 and
+# p2 negated from the 12-03 calibration; recalibrate if the board check is off.
+# Belongs to this robot's camera module: recalibrate after changing the module, the focus ring or the sensor mode.
+image_width: 640
+image_height: 480
+camera_name: imx219__base_soc_i2c0mux_i2c_1_imx219_10_640x480_1640x1232_SBGGR10_CSI2P_RAW
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [497.38379662522823, 0, 316.67932322226966, 0, 497.05571319433909, 232.57470823314625, 0, 0, 1]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.13096933867501906, -0.21073953229878947, 0.0017049232457548168, 0.00045190861437562329, 0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [505.91934204101562, 0, 317.39000568213123, 0, 0, 506.2772216796875, 233.72592144964437, 0, 0, 0, 1, 0]
+binning_x: 0
+binning_y: 0
+roi:
+  x_offset: 0
+  y_offset: 0
+  height: 0
+  width: 0
+  do_rectify: false

@@ -1,0 +1,223 @@
+{
+  "configById": {
+    "3D!scene": {
+      "followTf": "base_footprint",
+      "followMode": "follow-position",
+      "scene": {
+        "enableStats": false
+      },
+      "topics": {
+        "/scan": {
+          "visible": true,
+          "pointSize": 3
+        },
+        "/twin/scan": {
+          "visible": true,
+          "pointSize": 3
+        }
+      },
+      "layers": {
+        "grid": {
+          "layerId": "foxglove.Grid",
+          "visible": true,
+          "frameId": "odom",
+          "size": 4,
+          "divisions": 40
+        },
+        "twin": {
+          "layerId": "foxglove.Urdf",
+          "visible": true,
+          "label": "twin (sim)",
+          "sourceType": "topic",
+          "topic": "/twin/robot_description",
+          "framePrefix": "twin/",
+          "displayMode": "auto",
+          "fallbackColor": "#1a59ff",
+          "opacity": 0.4
+        },
+        "real": {
+          "layerId": "foxglove.Urdf",
+          "visible": true,
+          "label": "real",
+          "sourceType": "topic",
+          "topic": "/robot_description",
+          "framePrefix": "",
+          "displayMode": "auto",
+          "opacity": 1
+        }
+      },
+      "transforms": {
+        "showLabel": false,
+        "axisScale": 0.15,
+        "labelSize": 0.02
+      }
+    },
+    "Plot!turn": {
+      "title": "yaw rate (rad/s): command, odom, gyro",
+      "paths": [
+        {
+          "value": "/cmd_vel.twist.angular.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "cmd"
+        },
+        {
+          "value": "/odom.twist.twist.angular.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "real odom"
+        },
+        {
+          "value": "/imu.angular_velocity.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "real gyro"
+        },
+        {
+          "value": "/twin/imu.angular_velocity.z",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "twin gyro"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20
+    },
+    "Plot!speed": {
+      "title": "forward speed (m/s): command, odom",
+      "paths": [
+        {
+          "value": "/cmd_vel.twist.linear.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "cmd"
+        },
+        {
+          "value": "/odom.twist.twist.linear.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "real odom"
+        },
+        {
+          "value": "/twin/odom.twist.twist.linear.x",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "twin odom"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20
+    },
+    "Plot!wheels": {
+      "title": "wheel speed (rad/s); real reads 1.05-1.12 x on the floor (bringup multipliers)",
+      "paths": [
+        {
+          "value": "/joint_states.velocity[6]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "left real"
+        },
+        {
+          "value": "/twin/joint_states.velocity[6]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "left twin"
+        },
+        {
+          "value": "/joint_states.velocity[7]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "right real"
+        },
+        {
+          "value": "/twin/joint_states.velocity[7]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "right twin"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20
+    },
+    "Plot!error": {
+      "title": "twin - real: base speed (mm/s), turn and gyro (deg/s), 10 s window drift (mm, deg)",
+      "paths": [
+        {
+          "value": "/twin/error.position[7]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "speed mm/s"
+        },
+        {
+          "value": "/twin/error.position[8]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "odom turn deg/s"
+        },
+        {
+          "value": "/twin/error.position[11]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "gyro deg/s"
+        },
+        {
+          "value": "/twin/error.position[9]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "window mm"
+        },
+        {
+          "value": "/twin/error.position[10]",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "label": "window deg"
+        }
+      ],
+      "showLegend": true,
+      "legendDisplay": "floating",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "isSynced": true,
+      "xAxisVal": "timestamp",
+      "followingViewWidth": 20
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 45,
+    "first": "3D!scene",
+    "second": {
+      "direction": "column",
+      "first": {
+        "direction": "column",
+        "first": "Plot!turn",
+        "second": "Plot!speed"
+      },
+      "second": {
+        "direction": "column",
+        "first": "Plot!wheels",
+        "second": "Plot!error"
+      }
+    }
+  }
+}

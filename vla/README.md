@@ -35,7 +35,7 @@ vla/
 | venv | 주요 버전 | 설치 |
 |---|---|---|
 | `.venv` (SmolVLA) | lerobot 0.7.0 [smolvla, training, peft], torch 2.11.0+cu128, transformers 5.22.2, peft 0.22.0 | `bash setup_env.sh` |
-| `.venv_vlm` (SmolVLM2) | torch 2.11.0+cu128, transformers 5.24.1, accelerate 1.16.0 | `bash setup_vlm_env.sh` |
+| `.venv_vlm` (SmolVLM2) | torch 2.11.0+cu128, transformers 5.24.1, accelerate 1.16.0, peft 0.22.0 | `bash setup_vlm_env.sh` |
 
 - 두 모델의 transformers 버전이 달라 **venv를 분리**합니다.
 - ROS 2 `setup.bash`를 source하지 않은 셸에서 설치·실행합니다(ROS Python과 섞임 방지).
@@ -129,9 +129,9 @@ python3 ~/demo_pick.py --pos 1 --item can --dry --speed 0.5              # 반 �
 기본 녹화 토픽(`ros2 bag record -s mcap`, 파이에서 녹화):
 
 ```text
-/camera/color/image_raw/compressed            /camera/color/camera_info
-/camera/aligned_depth_to_color/image_raw/compressedDepth
-/camera/aligned_depth_to_color/camera_info
+/camera/wrist/color/image_raw/compressed            /camera/wrist/color/camera_info
+/camera/wrist/aligned_depth_to_color/image_raw/compressedDepth
+/camera/wrist/aligned_depth_to_color/camera_info
 /joint_states  /tf  /tf_static
 /autobot/cmd       # 보낸 절대 목표값(JointState)
 /autobot/episode   # 에피소드 메타(JSON, latched)
@@ -159,7 +159,7 @@ python3 ~/demo_pick.py --pos 1 --item can --dry --speed 0.5              # 반 �
 
 ## 4. SmolVLA 입출력 명세 v0 (진행 중)
 
-- 영상: 손목 D435 컬러 `/camera/color/image_raw` → `camera1` (640×480, 15 Hz). 정면 파이 캠 `camera2` 추가 예정
+- 영상: 손목 D435 컬러 `/camera/wrist/color/image_raw` → `camera1` (640×480, 15 Hz). 정면 파이 캠 `camera2` 추가 예정
 - state(5) = joint1~4(rad) + gripper_left_joint(m) 측정값
 - action(5) = 같은 순서의 **절대 목표값**
 - 명령문 3개 고정 (위 `--item` 표)

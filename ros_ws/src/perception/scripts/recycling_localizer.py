@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""recycling_localizer(플로우차트, PC): 손목 D435의 정렬된 깊이 영상에서 바닥 위 물체 검출.
+
+    ros2 run recycling_perception recycling_localizer.py [--ros-args -p use_sim_time:=true]
+
+저장 위치: autobot-smrt-rycl/ros_ws/src/perception/scripts/recycling_localizer.py.
+기하 처리는 localize.py에서 수행(RANSAC 바닥 추정, 1 cm 높이 절단, 군집화, PCA yaw, 최고 높이).
+발행 QoS: RELIABLE, keep last 1, volatile(docs/qos.md).
+  /perception/recycling_candidates  geometry_msgs/PoseArray, map 좌표계. 장애물이 아니며 지도 벽·수거함과
+                                    떨어진 모든 물체(SCAN, PATROL용). orientation = yaw
+  /perception/recycling_pose        geometry_msgs/PoseStamped, base_footprint 좌표계. 위 조건의 최근접 물체
+                                    (APPROACH용). position.z = 바닥 위 최고 높이(0.10 m 초과면 서 있음), orientation = yaw
+파라미터: depth_topic, info_topic, rate(Hz), gripper_mask(정규화한 손가락 영역 x0 y0 x1 y1 ...),
+wall_clearance(지도 점유 셀에서 떨어질 거리, m).
+"""
+import math
+import threading
+
+import cv2
+import numpy as np
+import rclpy
+from geometry_msgs.msg import Pose, PoseArray, PoseStamped
+from nav_msgs.msg import OccupancyGrid
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.time import Time
+from sensor_msgs.msg import CameraInfo, CompressedImage
+from tf2_ros import Buffer, TransformListener
+
+from localize import is_obstacle, objects, points_from_depth, transform
+
+RESULT = QoSProfile(depth=1)
+LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+
+
+def quat_matrix(q):
+    x, y, z, w = q.x, q.y, q.z, q.w
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def yaw_quat(yaw):
+    p = Pose().orientation
+    p.z, p.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    return p
+
+
+class Localizer(Node):
+    def __init__(self):
+        super().__init__('recycling_localizer')
+        p = self.declare_parameter
+        depth_topic = p('depth_topic', '/camera/wrist/aligned_depth_to_color/image_raw/compressedDepth').value
+        info_topic = p('info_topic', '/camera/wrist/aligned_depth_to_color/camera_info').value
+        # 그리퍼 손가락 영역(화면 비율 x0 y0 x1 y1 여러 개). 12-08 Isaac: 카메라가 그리퍼와 같은 link5 에 있어 화면 속 그리퍼는
+        # 팔 자세와 무관(열림 정도로만 바뀜). observe(= x) · look 자세의 그리퍼는 base_footprint 앞 0.06 m 이하라 몸체 영역(localize BODY, joint1 어느 각이든) 안이고,
+        # 마스크 없이도 빈 바닥에서 가짜 후보 0(그리퍼 열림 · 닫힘). 예전 기본값 [0.30, 0.72, 1.0, 1.0] 은 APPROACH 막바지(look, 물체
+        # base 앞 0.24 m 정면) 물체의 앞쪽 절반을 가려 위치가 +2 cm 밀림 -> 기본은 가리지 않음(빈 상자). 처진 케이블처럼 ROI 안에
+        # 들어오는 로봇 부품이 실물에서 보이면 그것만 가림. 측정 도구 handoff_tools/measure_gripper_mask.py
+        self.mask_boxes = list(p('gripper_mask', [0.0, 0.0, 0.0, 0.0]).value)
+        self.wall_clearance = p('wall_clearance', 0.06).value
+        rate = p('rate', 5.0).value
+        self.tf = Buffer()
+        self.listener = TransformListener(self.tf, self)
+        self.lock = threading.Lock()
+        self.depth = self.info = self.dist = self.map_info = None
+        self.create_subscription(CompressedImage, depth_topic, lambda m: setattr(self, 'depth', m), qos_profile_sensor_data)
+        self.create_subscription(CameraInfo, info_topic, lambda m: setattr(self, 'info', m), 10)
+        self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
+        self.candidates = self.create_publisher(PoseArray, '/perception/recycling_candidates', RESULT)
+        self.nearest = self.create_publisher(PoseStamped, '/perception/recycling_pose', RESULT)
+        self.create_timer(1.0 / rate, self.tick)
+
+    def on_map(self, msg):
+        from scipy.ndimage import distance_transform_edt
+        cells = np.asarray(msg.data, np.int16).reshape(msg.info.height, msg.info.width)
+        self.dist, self.map_info = distance_transform_edt(cells < 65) * msg.info.resolution, msg.info
+
+    def near_wall(self, x, y):
+        if self.dist is None:
+            return False
+        i = self.map_info
+        c, r = int((x - i.origin.position.x) / i.resolution), int((y - i.origin.position.y) / i.resolution)
+        inside = 0 <= r < self.dist.shape[0] and 0 <= c < self.dist.shape[1]
+        return not inside or self.dist[r, c] < self.wall_clearance
+
+    def mask(self, h, w):
+        m = np.zeros((h, w), bool)
+        b = self.mask_boxes
+        for x0, y0, x1, y1 in zip(b[0::4], b[1::4], b[2::4], b[3::4]):
+            m[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)] = True
+        return m
+
+    def tick(self):
+        depth, info = self.depth, self.info
+        if depth is None or info is None:
+            return
+        # compressedDepth(Wi-Fi): 12 바이트 헤더(형식 · 양자화 파라미터) 뒤에 16UC1 PNG(mm), 무손실
+        if not depth.format.startswith('16UC1') or 'compressedDepth png' not in depth.format:
+            self.get_logger().warning(f'depth format {depth.format!r} not handled', throttle_duration_sec=10.0)
+            return
+        img = cv2.imdecode(np.frombuffer(bytes(depth.data)[12:], np.uint8), cv2.IMREAD_UNCHANGED)
+        if img is None:
+            return
+        d = img / 1000.0
+        stamp = Time.from_msg(depth.header.stamp)
+        try:
+            cam = self.tf.lookup_transform('base_footprint', depth.header.frame_id, stamp)
+            base = self.tf.lookup_transform('map', 'base_footprint', stamp)
+        except Exception:
+            try:  # 영상 시각의 TF가 아직 버퍼에 없으면 최신 TF 사용
+                cam = self.tf.lookup_transform('base_footprint', depth.header.frame_id, Time())
+                base = self.tf.lookup_transform('map', 'base_footprint', Time())
+            except Exception:
+                return
+        pts = points_from_depth(d, info.k, mask=self.mask(*d.shape))
+        t = cam.transform
+        found = objects(transform(pts, quat_matrix(t.rotation), [t.translation.x, t.translation.y, t.translation.z]))
+        b = base.transform
+        rb, tb = quat_matrix(b.rotation), np.array([b.translation.x, b.translation.y, b.translation.z])
+        base_yaw = math.atan2(rb[1, 0], rb[0, 0])
+        arr = PoseArray()
+        arr.header.frame_id, arr.header.stamp = 'map', depth.header.stamp
+        keep = []
+        for o in found:
+            if is_obstacle(o):
+                continue
+            mx, my, _ = rb @ [o['x'], o['y'], 0.0] + tb
+            if self.near_wall(mx, my):
+                continue
+            pose = Pose()
+            pose.position.x, pose.position.y, pose.position.z = float(mx), float(my), o['top']
+            pose.orientation = yaw_quat(o['yaw'] + base_yaw)
+            arr.poses.append(pose)
+            keep.append(o)
+        self.candidates.publish(arr)
+        if keep:
+            o = min(keep, key=lambda o: math.hypot(o['x'], o['y']))
+            msg = PoseStamped()
+            msg.header.frame_id, msg.header.stamp = 'base_footprint', depth.header.stamp
+            msg.pose.position.x, msg.pose.position.y, msg.pose.position.z = o['x'], o['y'], o['top']
+            msg.pose.orientation = yaw_quat(o['yaw'])
+            self.nearest.publish(msg)
+
+
+def main():
+    rclpy.init()
+    node = Localizer()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()
