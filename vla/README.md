@@ -25,7 +25,13 @@ vla/
     ├── park.py                # 팔을 주차 자세로 천천히 이동
     ├── park_pose_dev.yaml     # 주차 자세 = SRDF stow
     ├── jog_arm.py             # 키보드 관절 조그 + 자세 저장
-    └── demo_pick.py           # waypoint 자동 시범 1회 = 에피소드 1개 (+ ros2 bag 녹화)
+    ├── demo_pick.py           # waypoint 자동 시범 1회 = 에피소드 1개 (+ ros2 bag 녹화)
+    │   ── 아래는 노트북에서 실행(VLA 실물 실행·FSM 연결) ──
+    ├── adapter_v4.py          # 어댑터 v1.2-4d: 원출력 → ROS 명령, 범위·속도·손끝 높이 검사, 범위 밖이면 거부
+    ├── vla_run_v4.py          # VLA 실물 실행(단독·세션형, 평가 단위 시험에 사용)
+    ├── vla_pick_server.py     # /manipulation/pick 액션 서버(FSM PICK이 부름, 평가 설정 v1과 같은 접근)
+    ├── pick_grasp_check.py    # 팀 FSM 잡기 판정·놓기 순서를 그대로 재현하는 실물 확인
+    └── weigh_probe.py         # 선 페트병 무게 판정 측정(joint4 전류)
 ```
 
 ## 1. 노트북 환경 (학습·추론)
@@ -57,6 +63,66 @@ python vlm_check_d435.py --note "desk, room light, ~30cm"
 - 키: `1` can · `2` plastic bottle · `3` paper · `4` nothing · `0` 정답 없음(표시만) · `space` 일시정지 · `q` 종료
 - 정답 키를 누르면 `--settle`초 기다린 뒤 채점하고, 클래스당 `--per-class`회가 차면 자동으로 멈춥니다.
 - 결과: `results/vlm_check/<시각>/` (`trials.jsonl`, `frames/`, `summary.json` = 정확도·혼동행렬)
+
+## 1-1. 학습된 VLA 가중치 받기·실물 실행 (팀원용)
+
+### 가중치
+| 항목 | 값 |
+|---|---|
+| 베이스 | `lerobot/smolvla_base` |
+| 체크포인트 | `teleop_v4_0_s20k/checkpoints/020000` (데이터 teleop_v4_0: 1054 에피소드, 68,567 프레임, 20k 스텝) |
+| 파일 | `smolvla_teleop_v4_0_s20k_020000.zip` (`pretrained_model` 폴더, 약 907 MB) — **팀 드라이브**에 있음, 저장소에는 올리지 않음 |
+| sha256 | `5584056b526a88c8c5f02fe2a3d80ee389730dad6be7b65b224f8889bd3dbf53` |
+| 기본 경로 | `~/autobot_data/train/teleop_v4_0_s20k/checkpoints/020000/pretrained_model` (여기 두면 `--ckpt` 없이 실행) |
+
+받은 뒤(노트북, 일반 터미널. zip을 `~/Downloads`에 받았다고 가정):
+```bash
+sha256sum ~/Downloads/smolvla_teleop_v4_0_s20k_020000.zip      # 위 sha256과 같아야 함. 다르면 다시 받기
+unzip -l ~/Downloads/smolvla_teleop_v4_0_s20k_020000.zip | head  # 맨 위 폴더가 pretrained_model/ 인지 확인
+mkdir -p ~/autobot_data/train/teleop_v4_0_s20k/checkpoints/020000
+unzip ~/Downloads/smolvla_teleop_v4_0_s20k_020000.zip -d ~/autobot_data/train/teleop_v4_0_s20k/checkpoints/020000
+ls ~/autobot_data/train/teleop_v4_0_s20k/checkpoints/020000/pretrained_model   # config.json, model.safetensors 등이 보이면 정상
+```
+압축 안의 폴더 구조가 다르거나 다른 곳에 풀었다면, 실행할 때 `--ckpt <pretrained_model 폴더 경로>`를 붙입니다.
+
+### 준비 (노트북)
+1. `bash setup_env.sh`로 `.venv` 설치(위 1절). 실행 환경: Ubuntu 24.04, **ROS 2 Lyrical**, Python 3.12, torch 2.11.0+cu128, lerobot 0.7.0. 추론 VRAM 약 1 GB, chunk 1개 추론 90~420 ms
+2. 팀 인터페이스 빌드(`recycling_interfaces`, 서버가 씀). **venv를 끈 창**에서:
+   ```bash
+   source /opt/ros/lyrical/setup.bash
+   cd ~/git/team_project/autobot-smrt-rycl/ros_ws
+   colcon build --packages-select recycling_interfaces waffle_bringup --packages-ignore camera_ros waffle_description waffle_hardware
+   ```
+3. 통신: 노트북도 로봇 브링업(`ros_ws/start.sh`)과 같은 팀 Fast DDS 프로필(`ros_ws/fastdds.xml`)·같은 `ROS_DOMAIN_ID`를 쓰고, `ROS_STATIC_PEERS`에 로봇 IP를 넣습니다(`~/.bashrc`에 두면 편함). 손목 영상이 오는지 먼저 확인:
+   ```bash
+   echo "도메인=$ROS_DOMAIN_ID 프로필=$FASTDDS_DEFAULT_PROFILES_FILE 피어=$ROS_STATIC_PEERS"   # 로봇과 같은 도메인인지
+   timeout 12 ros2 topic hz /camera/wrist/color/image_raw/compressed   # 약 15 Hz면 정상
+   ```
+   로봇 IP가 바뀌면(DHCP) 노트북 `ROS_STATIC_PEERS`를 새 IP로 고치고, 관절은 오는데 영상만 안 오면 로봇에서 `sudo systemctl restart tb3-bringup`
+
+### 실행 순서 (안전하게 한 단계씩)
+모두 노트북, VLA venv를 켠 창:
+```bash
+source /opt/ros/lyrical/setup.bash && source ~/git/team_project/autobot-smrt-rycl/ros_ws/install/setup.bash
+cd ~/git/team_project/autobot-smrt-rycl/vla && source .venv/bin/activate && cd robot
+```
+| 단계 | 명령 | 팔 움직임 | 보는 것 |
+|---|---|---|---|
+| ① 드라이런 | `python vla_run_v4.py --session` | 없음 | 추론이 돌고 `[한계 ROS 기준]`·chunk 기록이 나오는지, 거부 사유가 없는지 |
+| ② 시작 자세만 | `python vla_run_v4.py --session --goto-start` | 시작 자세 `[0, −0.46, −1.05, 2.04]`로만 이동 | 시작 자세 도달(차이 ≤ 0.05 rad) |
+| ③ 실제 접근 | `python vla_run_v4.py --session --send` | VLA 접근(0.5배속) | 손가락이 물체 양옆에 오는지 |
+| FSM 연결 | `python vla_pick_server.py` | FSM이 Pick을 부를 때만 | 아래 주의 참고 |
+
+- 명령문(명세 v1.2): `pick up the {standing|lying} {can|bottle|carton}`. 학습과 같은 문장만 씁니다.
+- 기록: `~/autobot_data/vla_runs/<회차 ID>/`(chunk마다 원출력·변환값·거부 사유·전송 여부·입력 영상) + `runs.jsonl` 한 줄. 실패·중단 회차도 남습니다.
+- **다른 로봇**: team→ROS 각도 보정(OFFSET)과 시작 자세는 pa24 실측값입니다. 다른 로봇은 ①에서 `--no-offset`과 비교해 확인하고, 기록용으로 `--robot <로봇 이름>`을 붙입니다.
+
+### FSM(PICK)과 연결할 때 주의
+- `vla_pick_server.py`가 `/manipulation/pick`을 맡습니다. **팀 `vla_node.py`와 동시에 띄우지 않습니다**(같은 액션 이름). `mission.launch.py`는 `vla_policy` 인자와 환경변수 `VLA_POLICY`가 **둘 다 비어 있어야** vla_node를 띄우지 않습니다.
+- FSM은 Pick 서버를 10 s 기다리고 없으면 `NO_VLA`로 멈춥니다 → **서버를 먼저** 띄웁니다.
+- 서버는 팔 접근만 합니다. 닫기·잡기 판정·carry 들기는 FSM `grasp()`가 합니다. 빈 바닥에서도 끝까지(약 25 s) 접근하므로 **물체가 있는지 확인한 뒤** 부릅니다.
+- 접근만 하는 단독 시험은 `--return-start`(끝나면 시작 자세로 복귀). 접근 자세에 오래 두면 joint2·3 부하가 커집니다.
+- 결과: 평가 단위 v1 집기 14/18, 선 병 판정 v2 3/3 → `docs/experiments.md`
 
 ## 2. 로봇(파이) 실행
 
@@ -157,17 +223,18 @@ python3 ~/demo_pick.py --pos 1 --item can --dry --speed 0.5              # 반 �
 
 `park.py`는 현재 자세와 목표가 2.5 rad 넘게 차이 나면 거부합니다(잘못된 자세 파일 방지).
 
-## 4. SmolVLA 입출력 명세 v0 (진행 중)
+## 4. SmolVLA 입출력 명세 v1.2 (현재 체크포인트 기준)
 
-- 영상: 손목 D435 컬러 `/camera/wrist/color/image_raw` → `camera1` (640×480, 15 Hz). 정면 파이 캠 `camera2` 추가 예정
-- state(5) = joint1~4(rad) + gripper_left_joint(m) 측정값
-- action(5) = 같은 순서의 **절대 목표값**
-- 명령문 3개 고정 (위 `--item` 표)
-- 에피소드 = ready 이후 ~ lift 후 2초 유지 (약 8초, 최대 20초)
-- 학습과 실행의 카메라 위치·해상도·fps·명령문을 같게 유지합니다.
+- 영상: pa24 손목 D435 컬러 `/camera/wrist/color/image_raw/compressed` 640×480 → `observation.images.camera1`
+- state(4) / action(4) = joint1~4 (team 각도 기준, 실행 때 어댑터가 ROS 각도로 변환). 그리퍼는 VLA가 아니라 FSM이 닫음 → **VLA는 팔 접근 전용**
+- fps 10, chunk 50 중 앞 20스텝을 0.5배속으로 실행, 시작 자세 `[0, −0.46, −1.05, 2.04]`
+- 명령문 6개: `pick up the {standing|lying} {can|bottle|carton}`
+- 학습과 실행의 카메라 위치·해상도·fps·시작 자세·명령문을 같게 유지합니다.
+- 옛 명세 v0(state 5, 명령문 3개)는 `demo_pick.py` 시범 수집 때 기준입니다.
 
 ## 다음 작업
 
-- [ ] bag → LeRobot 데이터셋 변환 스크립트
-- [ ] 로컬 짧은 학습 → Colab 본 학습
-- [ ] 추론 노드 + 어댑터(범위·속도 검사, 거부 사유 기록)
+- [x] bag → LeRobot 데이터셋 변환 스크립트 (`teleop2lerobot.py`)
+- [x] 로컬 짧은 학습 → Colab 본 학습 (`teleop_v4_0_s20k/020000`)
+- [x] 추론 + 어댑터(범위·속도 검사, 거부 사유 기록) (`vla_run_v4.py`, `adapter_v4.py`, `vla_pick_server.py`)
+- [ ] 전체 공정 평가(Nav2·VLM·FSM 통합)와 bag 재현 패키지
