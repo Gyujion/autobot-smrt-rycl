@@ -33,7 +33,8 @@ APPROACH      팔 observe(= x 자세 = PICK 시작 자세, 그리퍼 엶): look 
               Nav2 종료 및 /cmd_vel 무수신 확인 후 FSM 직접 주행. CONFIRM 한 물체를 향해 회전하고 전방 PICK_X까지 저속 접근
               (/perception/recycling_pose 가 그 물체일 때만, 아니면 후보 목록에서 그 물체; target()). 전방 LiDAR 거리가 STOP_RANGE보다 가까우면 정지 -> PICK
 PICK          팔 ready(= observe = 팀 시연 시작 자세 x), 그리퍼 열기 -> /manipulation/pick(VLA: 손가락이 물체 양옆에 오는
-              잡기 직전 자세까지 접근만, 지시문 "approach the {standing|lying} {can|bottle|carton}". 꼭대기 높이로 vla_node 가 standing/lying 정함)
+              잡기 직전 자세까지 접근만, 지시문 "pick up the {standing|lying} {can|bottle|carton}"(12-10 v4, 예전 v3 는 "approach the ...").
+              꼭대기 높이로 vla_node 가 standing/lying 정함. v4 시작 자세는 ready 와 joint4 0.055 달라 vla_node 가 먼저 옮김)
               -> FSM 이 그리퍼 닫기 -> 잡기 판정(그리퍼 위치 · 전류) -> 들기(carry) 후 다시 판정 -> NAV_TO_BIN.
               실패(접근 · 잡기) 시 그리퍼 열고 팔 observe, APPROACH 재시도, 두 번 실패하면 PICK_FAILED -> blacklisted, PATROL
 NAV_TO_BIN    팔을 carry로 옮기고 Nav2로 bin_<category> 이동(준비 위치가 costmap 에서 막혔으면 가까운 빈 자리로 옮김,
@@ -136,6 +137,8 @@ STANDOFF_CLEAR = 0.25  # GOTO 자리와 다른 물체 사이 최소(m): Nav2 전
 # 지금 다루는 물체를 장애물 지도에서 빼는 상태: 다가가 집을 때만(12-09 bag: GOTO 중 뺐더니 누운 PET 를 가로질러 밀고 감)
 TARGET_STATES = ('APPROACH', 'PICK')
 HELD_A = 0.1  # 단위 A. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 빈손으로 끝까지 닫힘은 0.02 A 이하(12-05 teleop · 시뮬)
+# 무게(팔 처짐 · joint3 전류) 판정은 안 씀: 12-10 pa06 VLA v4 선 캔 3 회 모두 그리퍼 0.012~0.014 m · 0.21~0.22 A 로 잡았는데
+# 빈 캔 2 회는 무게 판정 False(joint3 처짐 +0.016), 든 캔만 True(-0.145). 가벼운 재활용품은 무게로 못 가림
 ARM_TIME = 3.0         # 프리셋 자세로 이동하는 시간(s)
 CONFIRM_HITS = 3       # PATROL을 멈추기 위해 같은 위치의 후보가 연속 검출되어야 하는 횟수
 SAME = 0.25            # 단위 m: 기억한 물체와 이 거리 이내인 후보는 같은 물체로 판단

@@ -15,6 +15,8 @@ select_action이 청크 큐를 직접 관리하여 한 번에 50스텝을 추론
 {"jpeg": base64, "state": [n], "task": str} -> {"action": [n], "ms": n}. 오류 시 {"error": ...}.
 "debug": true 이면 새 청크를 추론한 스텝에만 {"chunk": [[n] x n_action_steps](이번 action 포함, rad), "tokens": 모델에 들어간 지시문,
 "seen": 모델이 보는 영상(512x512 패딩 리사이즈) jpeg base64} 를 더 붙임(vla_node --dump).
+12-10 v4(teleop_v4_0, vla_node 기본): {"jpeg", "state", "task", "whole": true, "seed": n} -> {"chunk": [[n] x 50], "ms": n}.
+매번 정책 초기화 + 시드 고정 후 predict_action_chunk 로 청크 하나를 통째로 돌려줌(수용님 vla_run_v4.py infer() 와 같음).
 """
 import base64
 import io
@@ -53,7 +55,18 @@ def main():
             obs = {image_key: torch.from_numpy(img).permute(2, 0, 1)[None],
                    'observation.state': torch.tensor(req['state'][:state_dim], dtype=torch.float32)[None],
                    'task': req['task']}
-            new_chunk = len(policy._queues['action']) == 0  # 큐가 비었으면 이번 호출이 청크 50 스텝을 새로 추론
+            if req.get('whole'):  # v4: 청크 통째로(평활화 · 검사는 vla_node 의 adapter_v4)
+                torch.manual_seed(int(req.get('seed', 1000)))
+                policy.reset()
+                with torch.inference_mode():
+                    out = post(policy.predict_action_chunk(pre(obs)))
+                if isinstance(out, dict):
+                    out = out['action']
+                out = out.reshape(-1, out.shape[-1]).float().cpu().numpy()
+                print(json.dumps({'chunk': [[float(v) for v in row[:action_dim]] for row in out],
+                                  'ms': round((time.time() - t) * 1000)}), flush=True)
+                continue
+            new_chunk =len(policy._queues['action']) == 0  # 큐가 비었으면 이번 호출이 청크 50 스텝을 새로 추론
             with torch.inference_mode():
                 batch = pre(obs)
                 raw = policy.select_action(batch)
