@@ -27,12 +27,12 @@ import rclpy
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseArray, PoseStamped, PoseWithCovarianceStamped, TransformStamped, TwistStamped
 from nav2_msgs.action import NavigateToPose, Spin
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from recycling_interfaces.action import Pick
 from recycling_interfaces.srv import Inspect
 from sensor_msgs.msg import JointState, LaserScan
@@ -115,8 +115,24 @@ class FakeServers(Node):
         self.create_service(Inspect, '/perception/inspect', self.inspect, callback_group=g)
         self.create_subscription(PoseWithCovarianceStamped, '/initialpose', self.on_initial_pose, 1)
         self.candidates_pub = self.create_publisher(PoseArray, '/perception/recycling_candidates', QoSProfile(depth=1))
+        if nav:  # 12-10: map_6 를 /map 으로(실제 map_server 처럼 latched) -> mission_fsm 의 안 본 바닥 탐색(explore.py)이 돎
+            self.map_pub = self.create_publisher(OccupancyGrid, '/map', QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.publish_map()
         self.object_pub = self.create_publisher(PoseStamped, '/perception/recycling_pose', QoSProfile(depth=1))
         self.create_timer(0.2, self.publish_objects, callback_group=g)
+
+    def publish_map(self):
+        from pathlib import Path
+        from explore import load_map
+        from ament_index_python.packages import get_package_share_directory
+        occ, free, res, origin = load_map(str(Path(get_package_share_directory('waffle_navigation')) / 'maps/map_6_arena.yaml'))
+        m = OccupancyGrid()
+        m.header.frame_id = 'map'
+        m.info.resolution, m.info.width, m.info.height = float(res), occ.shape[1], occ.shape[0]
+        m.info.origin.position.x, m.info.origin.position.y = float(origin[0]), float(origin[1])
+        m.info.origin.orientation.w = 1.0
+        m.data = [100 if o else (0 if f else -1) for o, f in zip(occ.reshape(-1), free.reshape(-1))]
+        self.map_pub.publish(m)
 
     def reset_world(self, objects=None):
         with self.lock:

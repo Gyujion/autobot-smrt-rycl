@@ -177,3 +177,14 @@
 - LoRA 가 nothing 을 차이 0.2 이상으로 1 등이면 '물체 없음'(present false) → FSM 이 ignored 로 기억하고 장애물에서 지움(REINSPECT 안 함).
   장애물 상자는 LoRA 에서 모름(carton 0.48 / nothing 0.48) 또는 nothing(0.95) → 집지 않음, 실제 상자는 LiDAR 가 장애물로 봄.
 - check_fsm 9 번: 가짜 후보를 VLM 이 nothing 이라 함 → ignored, 캔만 수거.
+
+## 14. 12-10 브랜치 `feat/explore-unseen`: 순찰 점 대신 안 본 바닥 탐색
+
+- 순서: home 에서 팔로 둘러보기(joint1 7 곳, 본 바닥 칠함) + LiDAR 로 지도에 없는 덩어리 → 미확인 자리 INSPECT →
+  "안 본 바닥 ÷ 이동 거리"가 가장 큰 자리로 이동(이동 중에도 칠함) 반복 → 본 바닥 95 % 또는 3 종류를 알면 탐색 끝 → 가까운 순서로 수거.
+- `mission/scripts/explore.py`: 바닥 격자(벽에서 5 cm 넘게, 수거함 칸 밖), 후보 자리(15 cm 간격, 벽에서 0.32 m 넘게 = 제자리 회전 가능) × 8 방향
+  424 개의 보이는 칸을 미리 계산(0.4 s), 칸막이 가림 반영. map_6 자가 검증: home 둘러보기 59.5 % → 다음 시점 4 번, 1.57 m 주행으로 98.5 %
+  (순찰 점 3 개 2.77 m · 98.7 %, 5 개 3.35 m · 99.3 %).
+- `recycling_localizer`: `/perception/lidar_candidates` — 지도에서 빈 칸으로 확인된 곳에서 벽 0.12 m 넘게 떨어진 LiDAR 점 덩어리(30 cm 이하).
+  실물 bag 1209_9 · 10 home 에서 재생: 0 개 / 1 개(칸막이 근처 기둥 추정, LoRA 가 nothing 으로 거름).
+- RViz `Seen floor`(본 바닥 흰색, 안 본 회색), `--explore waypoints` 면 예전 순찰 점. check_fsm 10 번(home 에서 먼 물체 셋) 통과.

@@ -43,6 +43,7 @@ ARGS = {'fake': ('all', 'all | ai | none'),
         'vla_python': ('', 'fake:=none: VLA venv python (or $VLA_PYTHON)'),
         'vla_policy': ('', 'fake:=none: SmolVLA pretrained_model dir (or $VLA_POLICY)'),
         'stop_before': ('', 'test: mission_fsm halts instead of entering this state, e.g. CONFIRM (INIT..INSPECT)'),
+        'explore': ('unseen', 'survey: unseen (home scan + views with the most unseen floor) | waypoints (patrol loop)'),
         'wrist': ('/camera/wrist', 'fake:=none: D435 topic prefix; /camera for a Pi on develop (no /camera/wrist remap)')}
 
 
@@ -54,6 +55,7 @@ def nodes(context):
     fsm_args = [waypoints, '--objects', arg['objects'], '--arm-pose', arg['arm_pose']]
     fsm_args += ['--auto-confirm'] * (arg['auto_confirm'] == 'true') + ['--use-sim-time'] * sim
     fsm_args += ['--stop-before', arg['stop_before']] if arg['stop_before'] else []
+    fsm_args += ['--explore', arg['explore']]
     opt = lambda flag, value: [flag, value] if value else []  # noqa: E731, 빈 값이면 노드 기본값 또는 환경 변수 사용
     out = [Node(package='waffle_mission', executable='mission_fsm.py', arguments=fsm_args, parameters=params,
                 output='screen')]

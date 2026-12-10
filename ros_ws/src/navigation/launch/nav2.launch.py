@@ -93,6 +93,9 @@ def start(context):
          'Color Scheme': 'costmap', 'Topic': dict(latched, Value='/mission/object_map')},
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission objects', 'Enabled': True,
          'Topic': dict(latched, Value='/mission/objects')},
+        # mission_fsm explore: floor the wrist camera has seen (0) and not yet (50)
+        {'Class': 'rviz_default_plugins/Map', 'Name': 'Seen floor', 'Enabled': True, 'Alpha': 0.35,
+         'Color Scheme': 'map', 'Topic': dict(latched, Value='/mission/seen_floor')},
         # recycling_localizer: this frame's clusters (green = candidate, red = dropped + reason) and remembered boxes
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Localizer clusters', 'Enabled': True,
          'Topic': {'Depth': 10, 'Durability Policy': 'Volatile', 'History Policy': 'Keep Last',

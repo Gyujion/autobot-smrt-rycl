@@ -17,6 +17,9 @@ INIT          시작 자세를 AMCL에 한 번 전달하고 정지 상태에서 
               없으면 그 자리를 dismissed 로 두고 계속. 본 물체는 집기 전까지 Nav2 장애물. box(VLM)는 obstacle 로 기억(안 집음).
               --objects 개를 찾는 즉시 -> 2) 수거 = found 를 가까운 것부터 GOTO_OBJECT -> CONFIRM(INSPECT 다시 안 함),
               남은 게 없으면 RETURN_HOME(--objects 개 종류를 다 못 찾았으면 그 전에 SCAN 으로 한 번 둘러봄). CHECK_BINS(태그) 없음: 수거함은 waypoints 고정.
+(12-10 --explore unseen, 기본) 탐색 = home 에서 팔로 둘러보기(본 바닥 칠함) + LiDAR 로 지도에 없는 덩어리 -> 미확인 자리 INSPECT ->
+              안 본 바닥 ÷ 이동 거리가 가장 큰 자리로(explore.py) 반복. 본 바닥 95 % 또는 --objects 개 종류를 알면 탐색 끝.
+              지도가 없거나 --explore waypoints 면 아래 순찰 점 방식.
 PATROL(k)     정지 상태에서 팔을 observe 로. 탐색 중: Nav2 로 k 번째 웨이포인트(도착 · 실패 모두 다음 점, SCAN 없음), 후보 감시.
               수거 중: 남은 물체 -> GOTO_OBJECT, 없으면 SCAN(회차에 한 번), 그 뒤 RETURN_HOME
 SCAN          수거 중 남은 물체가 없는데 아직 --objects 개 종류를 다 못 찾았을 때 한 번: 바퀴는 멈춘 채 joint1 을 SCAN_J1 각들로 돌려 멈춰 봄(로봇 · 팔이 멈춘 뒤 후보만).
@@ -91,6 +94,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 from visualization_msgs.msg import Marker, MarkerArray
 
 from command import CATEGORIES, parse, parse_answer
+from explore import Explorer
 
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 FAULTS = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -149,6 +153,10 @@ UNDOCK_M = 0.30
 # SCAN(12-09 사용자): 바퀴로 제자리 회전 대신 observe 자세에서 joint1 만 돌려 이 각들에 멈춰 봄(D435 가로 시야 69°, joint1
 # 한계 ±162° -> 바로 뒤 약 36° 는 안 봄, 다른 순찰 점이 메움). 바퀴 회전 중 후보는 영상 · TF 시각이 어긋나 가짜가 많았음(12-09 bag)
 SCAN_J1 = [math.radians(a) for a in (-150, -100, -50, 0, 50, 100, 150)]
+# 탐색(12-10, --explore unseen, 기본): home 에서 팔로 둘러보기 + LiDAR 로 지도에 없는 것 -> 그다음 '안 본 바닥 ÷ 이동 거리'가 가장 큰
+# 자리로(explore.py). 본 바닥 SEEN_DONE 이상이거나 --objects 개 종류를 다 알면 탐색 끝. 지도가 없으면(가짜 환경) 순찰 점 방식
+SEEN_DONE = 0.95
+VIEW_NEAR = 0.15       # m: 탐색 자리는 이만큼 가까우면 도착(시야만 맞으면 됨)
 SWEEP_W = 1.2          # joint1 을 돌리는 속도(rad/s), 한 칸(50°) 약 0.7 s
 SETTLE = 0.5           # 로봇 · 팔이 멈추고 이 시간(s)이 지난 뒤의 후보만 셈(Wi-Fi 영상 지연 포함)
 LOOK = 0.8             # 각 각에서 후보를 모으는 시간(s), localizer 5 Hz 로 약 4 장
@@ -174,7 +182,7 @@ def yaw_of(q):
 
 class MissionFSM(Node):
     def __init__(self, frame, patrol, bins, initial_pose=None, objects=3, laps=1, scan_time=5.0, auto_confirm=False,
-                 arm_poses=None, nav_timeout=60.0, approach_timeout=20.0, stop_before=None):
+                 arm_poses=None, nav_timeout=60.0, approach_timeout=20.0, stop_before=None, explore='unseen'):
         super().__init__('mission_fsm')
         self.frame, self.patrol_points, self.bins, self.initial_pose = frame, patrol, bins, initial_pose
         self.n_objects, self.laps, self.scan_time, self.auto_confirm = objects, laps, scan_time, auto_confirm
@@ -195,7 +203,12 @@ class MissionFSM(Node):
         self.cmd_vel = self.create_publisher(TwistStamped, '/cmd_vel', LATEST)
         self.create_subscription(PoseArray, '/perception/recycling_candidates', self.on_candidates, LATEST)
         self.map_info, self.object_cells, self.obj_lock = None, None, threading.Lock()
-        self.create_subscription(OccupancyGrid, '/map', lambda m: setattr(self, 'map_info', m.info), LATCHED)
+        self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
+        self.explore, self.explorer = explore, None  # unseen: 안 본 바닥 탐색(지도 받으면 Explorer), waypoints: 순찰 점
+        self.explore_legs = 0  # 지금까지 간 탐색 자리 수(누적, 시험용)
+        self.lidar = None  # /perception/lidar_candidates(지도에 없는 LiDAR 덩어리)
+        self.create_subscription(PoseArray, '/perception/lidar_candidates', lambda m: setattr(self, 'lidar', m), LATEST)
+        self.seen_pub = self.create_publisher(OccupancyGrid, '/mission/seen_floor', LATCHED)  # RViz: 본 바닥 0, 안 본 50
         self.objects_pub = self.create_publisher(OccupancyGrid, '/mission/object_map', LATCHED)
         self.markers_pub = self.create_publisher(MarkerArray, '/mission/objects', LATCHED)  # RViz: 기억한 물체 · 상태
         self.marker_key = None
@@ -228,6 +241,7 @@ class MissionFSM(Node):
         self.create_timer(0.1, self.watchdog, callback_group=g)
         self.new_episode()
         self.create_timer(1.0, self.publish_objects, callback_group=g)
+        self.create_timer(0.2, self.mark_seen, callback_group=g)
 
     def new_episode(self):
         """한 번의 미션에 대한 기억·카운터·목표를 초기화(명령으로 시작하여 DONE으로 종료)."""
@@ -245,6 +259,9 @@ class MissionFSM(Node):
         self.reinspected = False
         self.dismissed = []  # 탐색 중 멈춰 봤는데 없던 자리(이번 회차에 다시 안 멈춤)
         self.scanned = False  # 수거 끝 SCAN 은 회차에 한 번
+        self.home_scanned = False  # 탐색 처음: home 에서 팔로 둘러보기 + LiDAR 후보
+        if self.explorer is not None:
+            self.explorer.seen[:] = False
         self.question, self.answer = None, None
         self.arm_at, self.last_place, self.confirm_wait = None, self.t(), 0.0
 
@@ -891,6 +908,91 @@ class MissionFSM(Node):
             out.append('no /perception/inspect (vlm_node)')
         return out
 
+    def on_map(self, msg):
+        self.map_info = msg.info
+        if self.explore != 'unseen' or self.explorer is not None:
+            return
+        import numpy as np
+        cells = np.asarray(msg.data, np.int16).reshape(msg.info.height, msg.info.width)
+        o = msg.info.origin.position
+        self.explorer = Explorer(cells >= 65, (cells >= 0) & (cells < 25), msg.info.resolution, (o.x, o.y), VIEW['patrol'])
+        self.get_logger().info(f'explore: {len(self.explorer.views)} candidate views, floor {int(self.explorer.floor.sum())} cells')
+
+    def mark_seen(self):
+        """5 Hz: 탐색 중 팔이 patrol · observe 자세(joint1 0)면 지금 시야의 바닥을 본 것으로(움직이는 중도)."""
+        e, r = self.explorer, None
+        if e is None or not self.surveying or self.arm_at not in VIEW or abs(self.arm_q.get('joint1', 0.0)) > 0.05:
+            return
+        r = self.robot()
+        if r is not None:
+            e.mark(r[0], r[1], r[2], 0.0, VIEW[self.arm_at])
+
+    def publish_seen(self):
+        e, info = self.explorer, self.map_info
+        if e is None or info is None or not rclpy.ok():
+            return
+        m = OccupancyGrid(info=info)
+        m.header.frame_id, m.header.stamp = self.frame, self.get_clock().now().to_msg()
+        m.data = e.seen_grid()
+        self.seen_pub.publish(m)
+
+    def home_scan(self):
+        """탐색 처음 한 번: 제자리에서 joint1 을 SCAN_J1 각들로 돌려 멈춰 보며(본 바닥 칠함) 후보를 모으고, LiDAR 로 지도에 없는
+        덩어리도 후보로(서 있는 PET · 장애물 상자). 후보는 정지 상태 3 번으로 기억 -> next_unseen 이 하나씩 INSPECT."""
+        self.home_scanned = True
+        pose = self.arm_poses.get('patrol') or self.arm_poses.get('observe')
+        r = self.robot()
+        for a in SCAN_J1 if pose and 'joint1' in pose else []:
+            if not self.turn_wrist(pose, a):
+                return False
+            end = self.t() + SETTLE + LOOK
+            while rclpy.ok() and self.t() < end:
+                time.sleep(0.05)
+            if r is not None and self.explorer is not None:
+                self.explorer.mark(r[0], r[1], r[2], a, VIEW['patrol'])
+        lidar = self.lidar
+        added = []
+        if lidar is not None and lidar.header.frame_id == self.frame:
+            with self.obj_lock:
+                for p in lidar.poses:
+                    x, y = p.position.x, p.position.y
+                    if not any(math.hypot(o['x'] - x, o['y'] - y) < SAME for o in self.seen_objects):
+                        self.seen_objects.append(dict(x=x, y=y, top=0.0, axis=0.0, hits=SEEN_HITS, miss=0, top_max=0.0))
+                        added.append((round(x, 2), round(y, 2)))
+        self.publish_seen()
+        self.event(f'home scan: seen {self.explorer.ratio() * 100 if self.explorer else 0:.0f} % of the floor, '
+                   f'LiDAR off-map candidates {added}')
+        return self.move_arm('patrol' if 'patrol' in self.arm_poses else 'observe')
+
+    def explore_leg(self):
+        """탐색 한 걸음: 안 본 바닥이 가장 많이 보이는 자리로. 본 바닥 SEEN_DONE 이상이거나 갈 자리가 없으면 탐색 끝."""
+        e, r = self.explorer, self.robot()
+        seen = e.ratio()
+        view = e.next_view(r[0], r[1]) if r is not None and seen < SEEN_DONE else None
+        if view is None:
+            self.event(f'explore done: {seen * 100:.1f} % of the floor seen, found {self.found_kinds()}')
+            self.end_survey()
+            return 'PATROL'
+        x, y, yaw, gain = view
+        self.explore_legs += 1
+        self.event(f'explore: seen {seen * 100:.1f} %, next view ({x:.2f}, {y:.2f}, {math.degrees(yaw):.0f} deg) '
+                   f'for {gain} unseen cells')
+        start = self.t()
+        result = self.drive(self.pose(x, y, yaw), watch=True, near=VIEW_NEAR)
+        self.get_logger().info(f'explore leg ({x:.2f}, {y:.2f}): {result} in {self.t() - start:.1f} s'
+                               + (f' ({self.nav_error})' if self.nav_error else ''))
+        self.publish_seen()
+        if result == 'CANDIDATE':
+            return self.verify_candidate()
+        if result in ('STALE', 'STUCK'):
+            return self.halt(result)
+        if result != 'SUCCEEDED':  # 못 간 자리: 그 시야는 본 것으로 쳐서 같은 자리를 다시 고르지 않음
+            self.fault('NAV_FAILED', f'explore view ({x:.2f}, {y:.2f}) {result}: giving it up')
+            e.mark(x, y, yaw)
+        else:
+            e.mark(x, y, yaw)  # 도착: 서서 본 시야(이동 중 칠한 것에 더해)
+        return 'PATROL'
+
     def patrol(self):
         if self.stalled():
             return 'RETURN_HOME'
@@ -904,8 +1006,14 @@ class MissionFSM(Node):
             # 12-09 사용자: --objects 개(can · pet · carton)의 종류를 다 알면 더 찾을 게 없음 -> 바로 집으로(SCAN 약 19 s 아낌)
             kinds = {o['category'] for o in self.memory if o['category'] in CATEGORIES}
             return 'RETURN_HOME' if self.scanned or len(kinds) >= self.n_objects else 'SCAN'
+        if self.explorer is not None and not self.home_scanned:
+            if not self.home_scan():
+                return 'INIT'
+            return 'PATROL'
         if self.next_unseen():  # 정지 상태에서 3 번 넘게 본 미확인 자리부터 확인(12-09 1209_9: 종이팩이 흰색 seen 으로 끝까지 남음)
             return 'GOTO_OBJECT'
+        if self.explorer is not None:
+            return self.explore_leg()
         k = self.leg % len(self.patrol_points)
         x, y, yaw = self.patrol_points[k]
         start = self.t()
@@ -1564,6 +1672,8 @@ def main():
     ap.add_argument('--scan-time', type=float, default=5.0, help='SCAN without arm poses: s to collect candidates')
     ap.add_argument('--arm-pose', default='observe', help='"none": leave the arm alone (no arm controller)')
     ap.add_argument('--use-sim-time', action='store_true')
+    ap.add_argument('--explore', default='unseen', choices=('unseen', 'waypoints'),
+                    help='survey: unseen = home scan then views with the most unseen floor (needs /map); waypoints = patrol loop')
     ap.add_argument('--stop-before', metavar='STATE', help='test: halt (back to INIT) instead of entering STATE, '
                                                              'e.g. CONFIRM to run INIT..INSPECT only')
     args, _ = ap.parse_known_args()
@@ -1581,7 +1691,7 @@ def main():
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
     node = MissionFSM(frame, patrol, bins, initial, objects=args.objects, laps=args.laps, scan_time=args.scan_time,
-                      auto_confirm=args.auto_confirm, arm_poses=arm, stop_before=args.stop_before)
+                      auto_confirm=args.auto_confirm, arm_poses=arm, stop_before=args.stop_before, explore=args.explore)
     if args.use_sim_time:
         node.set_parameters([Parameter('use_sim_time', Parameter.Type.BOOL, True)])
     executor = MultiThreadedExecutor()

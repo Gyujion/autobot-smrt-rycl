@@ -32,13 +32,40 @@ from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, CompressedImage
+from sensor_msgs.msg import CameraInfo, CompressedImage, LaserScan
 from tf2_ros import Buffer, TransformListener
 
 from localize import objects, points_from_depth, transform
 
 RESULT = QoSProfile(depth=1)
+LIDAR_WALL = 0.12      # m: 지도 벽에서 이보다 가까운 LiDAR 점은 벽(위치 추정 오차 5~10 cm 포함, 1209_10 I1 끝 0.14 m 점)
+LIDAR_CELL = 0.025     # m: LiDAR 점 묶는 격자
+LIDAR_MAX_SIZE = 0.30  # m: 이보다 큰 덩어리(사람 · 큰 장애물)는 후보 아님
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+
+
+def clusters(pts, cell):
+    """2D 점을 cell 격자 8 방향 연결로 묶은 인덱스 배열 목록(LiDAR 덩어리)."""
+    cells = {}
+    for k, key in enumerate(map(tuple, np.floor(pts / cell).astype(int))):
+        cells.setdefault(key, []).append(k)
+    seen, out = set(), []
+    for start in cells:
+        if start in seen:
+            continue
+        stack, group = [start], []
+        seen.add(start)
+        while stack:
+            c = stack.pop()
+            group += cells[c]
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    nb = (c[0] + dx, c[1] + dy)
+                    if nb in cells and nb not in seen:
+                        seen.add(nb)
+                        stack.append(nb)
+        out.append(np.array(group))
+    return out
 
 
 def quat_matrix(q):
@@ -81,11 +108,18 @@ class Localizer(Node):
         self.debug_pub = self.create_publisher(String, '/perception/candidates_debug', 10)
         self.markers_pub = self.create_publisher(MarkerArray, '/perception/candidate_markers', 10)
         self.create_timer(1.0 / rate, self.tick)
+        # LiDAR 로 지도에 없는 것(12-10 explore): 서 있는 PET · 장애물 상자처럼 LiDAR 높이(0.138 m)에 걸리는 물체를 360° · 2.5 m 에서
+        # 바로 찾음. 낮은 물체(캔 12 cm, 누운 병 · 종이팩)는 못 봄 -> 손목 카메라 탐색과 같이 씀
+        self.scan = None
+        self.create_subscription(LaserScan, '/scan', lambda m: setattr(self, 'scan', m), qos_profile_sensor_data)
+        self.lidar_pub = self.create_publisher(PoseArray, '/perception/lidar_candidates', RESULT)
+        self.create_timer(0.5, self.lidar_tick)
 
     def on_map(self, msg):
         from scipy.ndimage import distance_transform_edt
         cells = np.asarray(msg.data, np.int16).reshape(msg.info.height, msg.info.width)
         self.dist, self.map_info = distance_transform_edt(cells < 65) * msg.info.resolution, msg.info
+        self.free_cells = (cells >= 0) & (cells < 25)  # 지도에서 빈 칸으로 확인된 곳(미지 -1 · 벽 밖은 아님)
 
     def near_wall(self, x, y):
         if self.dist is None:
@@ -124,6 +158,42 @@ class Localizer(Node):
                 m.color.a = 1.0
                 arr.markers.append(m)
         self.markers_pub.publish(arr)
+
+    def lidar_tick(self):
+        """지도 벽에서 LIDAR_WALL 넘게 떨어진 LiDAR 점을 2.5 cm 격자로 묶어, 크기 LIDAR_MAX_SIZE 이하 덩어리의 중심(map)."""
+        s = self.scan
+        if s is None or self.dist is None:
+            return
+        try:
+            t = self.tf.lookup_transform('map', s.header.frame_id, Time.from_msg(s.header.stamp))
+        except Exception:
+            try:
+                t = self.tf.lookup_transform('map', s.header.frame_id, Time())
+            except Exception:
+                return
+        r = np.asarray(s.ranges, float)
+        a = s.angle_min + np.arange(len(r)) * s.angle_increment
+        ok = np.isfinite(r) & (r > max(s.range_min, 0.15)) & (r < min(s.range_max, 2.5))
+        q, tr = t.transform.rotation, t.transform.translation
+        pts = transform(np.c_[r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]), np.zeros(ok.sum())], quat_matrix(q),
+                        [tr.x, tr.y, tr.z])[:, :2]
+        i = self.map_info
+        c = ((pts[:, 0] - i.origin.position.x) / i.resolution).astype(int)
+        w = ((pts[:, 1] - i.origin.position.y) / i.resolution).astype(int)
+        inside = (c >= 0) & (c < self.dist.shape[1]) & (w >= 0) & (w < self.dist.shape[0])
+        keep = np.zeros(len(pts), bool)
+        keep[inside] = (self.dist[w[inside], c[inside]] > LIDAR_WALL) & self.free_cells[w[inside], c[inside]]
+        keep &= pts[:, 0] < self.bin_zone_x
+        arr = PoseArray()
+        arr.header.frame_id, arr.header.stamp = 'map', s.header.stamp
+        for idx in clusters(pts[keep], LIDAR_CELL):
+            q = pts[keep][idx]
+            if len(q) >= 3 and np.ptp(q[:, 0]) <= LIDAR_MAX_SIZE and np.ptp(q[:, 1]) <= LIDAR_MAX_SIZE:
+                pose = Pose()
+                pose.position.x, pose.position.y = float(q[:, 0].mean()), float(q[:, 1].mean())
+                pose.orientation.w = 1.0
+                arr.poses.append(pose)
+        self.lidar_pub.publish(arr)
 
     def mask(self, h, w):
         m = np.zeros((h, w), bool)
