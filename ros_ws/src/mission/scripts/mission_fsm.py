@@ -161,6 +161,14 @@ J1_X = -0.080          # base_footprint 에서 joint1 축의 x(m): URDF base_fix
 GAZE_MAX = math.radians(60)  # 주행 중 시선 고정 joint1 한계: observe 팔(앞 0.3 m)이 차체 옆으로 너무 나가 벽에 닿지 않게
 GAZE_DT, GAZE_STEP, GAZE_T = 0.3, math.radians(3), 0.5  # 시선 명령 간격(s) · 이보다 작은 변화는 안 보냄 · 도달 시간(s)
 LOOK_MAX = math.radians(90)  # 탐색 중 물체가 STANDOFF + NEAR 안이면 이 각 안에서 팔(joint1)만 돌려 INSPECT
+# 12-10 사용자: 수거함 준비 위치는 근처(BIN_NEAR)면 도착, AMCL 오차가 BIN_OK 넘으면 BIN_BACK 뒤로 빠져 한 번 직진 재접근,
+# 놓기는 고정 자세 대신 실제 위치에서 칸 중심(BIN_AIM)으로 joint1 을 조준(팔 높이 joint2~4 는 place · place_can 그대로)
+BIN_NEAR, BIN_OK, BIN_BACK = 0.15, 0.10, 0.30  # m
+# 칸 중심 겨눔점(map): y = waypoints.yaml 의 칸 범위 가운데(can 0.38..0.62, PET 0.84..1.08, carton 1.30..1.54),
+# x 2.15 = 팀 place_can 보정(준비 y 0.70 · DOCK 뒤 joint1 축 x 약 1.80 에서 joint1 -0.52 가 can 칸 중심을 겨눔)
+BIN_AIM = {'can': (2.15, 0.50), 'pet': (2.15, 0.96), 'carton': (2.15, 1.42)}
+PLACE_J1_MAX = math.radians(45)  # 놓기 조준 joint1 한계: 넘으면 PUT_DOWN
+PLACE_REACH = 0.45     # joint1 축에서 겨눔점까지 이보다 멀면(DOCK 이 칸막이 앞에서 멈춤 등) 팔이 못 닿음 -> PUT_DOWN
 SETTLE = 0.5           # 로봇 · 팔이 멈추고 이 시간(s)이 지난 뒤의 후보만 셈(Wi-Fi 영상 지연 포함)
 LOOK = 0.8             # 각 각에서 후보를 모으는 시간(s), localizer 5 Hz 로 약 4 장
 MOVING_V, MOVING_W, MOVING_J = 0.02, 0.10, 0.004  # 이보다 크면 움직임: /odom m/s · rad/s, /joint_states 팔 관절 한 메시지 사이 rad
@@ -810,6 +818,20 @@ class MissionFSM(Node):
             return False
         return True
 
+    def move_joints(self, joints, label):
+        """이름 없는 팔 자세로 ARM_TIME 동안 이동(기다림). 실패하면 fault ARM_FAILED."""
+        if not self.arm.wait_for_server(timeout_sec=5.0):
+            self.fault('ARM_FAILED', 'no arm_controller')
+            return False
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = list(joints)
+        goal.trajectory.points = [self.point(joints.values())]
+        self.arm_at = None
+        if not self.trajectory(self.arm, goal):
+            self.fault('ARM_FAILED', f'{label} not reached')
+            return False
+        return True
+
     def bearing_j1(self, gx, gy):
         """map (gx, gy) 를 손목 카메라가 정면으로 보는 joint1(rad, joint1 축 기준 방위). TF 가 없으면 None."""
         r = self.robot()
@@ -1435,14 +1457,49 @@ class MissionFSM(Node):
             return 'PUT_DOWN'
         if not self.move_arm('carry'):
             return 'INIT'
-        result = self.drive(self.pose(*self.bin_staging(self.category)))
+        sx, sy, yaw = self.bin_staging(self.category)
+        result = self.drive(self.pose(sx, sy, yaw), near=BIN_NEAR)
         if result == 'SUCCEEDED':
+            r = self.robot()
+            if r is not None and math.hypot(sx - r[0], sy - r[1]) > BIN_OK:  # 한 번만: 뒤로 빠져 수거함 방향으로 직진 재접근
+                self.event(f'bin_{self.category}: {math.hypot(sx - r[0], sy - r[1]):.2f} m off -> back off and come in straight')
+                back = self.pose(sx - BIN_BACK * math.cos(yaw), sy - BIN_BACK * math.sin(yaw), yaw)
+                if self.drive(back, near=0.08) == 'SUCCEEDED':
+                    self.bin_straight(sx, sy, yaw)
             return 'DOCK'
         if result in ('STALE', 'STUCK'):
             return self.halt(result)
         self.bin_tries += 1
         self.fault('NAV_FAILED', f'bin {result}')
         return 'NAV_TO_BIN' if self.bin_tries < 2 else 'PUT_DOWN'
+
+    def bin_straight(self, sx, sy, yaw):
+        """재접근: 준비 위치 뒤에서 FSM 직접 주행으로 준비 위치까지. 준비 위치 0.15 m 너머 점을 향해 가며(AMCL) 옆 오차를 줄이고,
+        수거함 방향 거리가 0.02 m 안이면 멈춤. 도착하면 True."""
+        if not self.take_wheels():
+            return False
+        ax, ay = sx + 0.15 * math.cos(yaw), sy + 0.15 * math.sin(yaw)
+        end = self.t() + 15.0
+        try:
+            while rclpy.ok() and self.t() < end and not self.stale():
+                r = self.robot()
+                if r is None:
+                    return False
+                if (sx - r[0]) * math.cos(yaw) + (sy - r[1]) * math.sin(yaw) < 0.02:
+                    return True
+                err = math.remainder(math.atan2(ay - r[1], ax - r[0]) - r[2], 2 * math.pi)
+                self.drive_twist(0.05, max(-0.4, min(0.4, 1.5 * err)))
+                time.sleep(0.05)
+        finally:
+            self.drive_twist(0, 0)
+        return False
+
+    def bin_aim(self, category):
+        """놓기: joint1 축에서 칸 겨눔점(BIN_AIM)까지 (joint1, 거리). 겨눔점 · TF 가 없으면 None."""
+        aim, r = BIN_AIM.get(category), self.robot()
+        if aim is None or r is None:
+            return None
+        return self.bearing_j1(*aim), math.hypot(aim[0] - (r[0] + J1_X * math.cos(r[2])), aim[1] - (r[1] + J1_X * math.sin(r[2])))
 
     def bin_staging(self, category):
         """수거함 준비 위치. Nav2 전역 costmap 에서 막혔으면(장애물 상자 등) 수거함 정면 선을 따라 뒤로 당기고 y 를 조금 옮긴
@@ -1528,7 +1585,16 @@ class MissionFSM(Node):
 
     def place(self):
         preset = 'place_can' if self.category == 'can' else 'place'
-        ok = self.move_arm(preset) and self.grip(GRIPPER_OPEN)
+        aim, pose = self.bin_aim(self.category), self.arm_poses.get(preset)
+        if aim and pose:  # 12-10 사용자: 실제 위치에서 칸 중심으로 joint1 조준, 한계 밖이면 PUT_DOWN
+            j1, reach = aim
+            if abs(j1) > PLACE_J1_MAX or reach > PLACE_REACH:
+                self.fault('PLACE_AIM', f'bin_{self.category}: joint1 {math.degrees(j1):.0f} deg, {reach:.2f} m -> put down')
+                return 'PUT_DOWN'
+            self.event(f'place: joint1 {math.degrees(j1):.0f} deg to bin_{self.category} ({reach:.2f} m)')
+            ok = self.move_joints(dict(pose, joint1=j1), f'{preset} joint1 {math.degrees(j1):.0f} deg') and self.grip(GRIPPER_OPEN)
+        else:
+            ok = self.move_arm(preset) and self.grip(GRIPPER_OPEN)
         time.sleep(0.5)
         self.move_arm('carry')
         if not ok:  # 팔이 놓기 자세에 못 감 = 물체를 든 채: 다음 PICK 을 못 하므로 정지(플로우차트 HW 에러 → ESTOP)
