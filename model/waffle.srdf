@@ -59,19 +59,23 @@
         <joint name="joint3" value="1.2303"/>
         <joint name="joint4" value="0.60"/>
     </group_state>
-    <!-- carrying to a bin: the old observe pose G (12-03), inside the body at any joint1 (handoff_tools/arm_reach.py) -->
+    <!-- carrying to a bin (12-10): = VLA start/observe pose measured on pa24. The old value [0, -0.86, -0.38, 1.43]
+         made the held object touch the Pi camera (p_1209_24/27/28); this pose had no contact in p_1209_01~49, e_1210_02~18.
+         Lidar occlusion while driving with this pose: not checked yet -->
     <group_state name="carry" group="arm">
         <joint name="joint1" value="0"/>
-        <joint name="joint2" value="-0.86"/>
-        <joint name="joint3" value="-0.38"/>
-        <joint name="joint4" value="1.43"/>
+        <joint name="joint2" value="-0.46"/>
+        <joint name="joint3" value="-1.05"/>
+        <joint name="joint4" value="2.04"/>
     </group_state>
-    <!-- PLACE at a docked bin (robot x 1.95, bumper 8.6 cm from the bin): computed from the URDF, not taught yet -->
+    <!-- PLACE at a docked bin (robot x 1.95, bumper 8.6 cm from the bin), drop from above (12-10, pa24 place_high):
+         fingertip ~7.6 cm from the back wall, >15 cm above the floor; 16/16 inside the bin in e_1210.
+         The old URDF-computed value [0, 1.35, -0.45, -1.0] came too close to the back wall -->
     <group_state name="place" group="arm">
         <joint name="joint1" value="0"/>
-        <joint name="joint2" value="1.35"/>
-        <joint name="joint3" value="-0.45"/>
-        <joint name="joint4" value="-1.0"/>
+        <joint name="joint2" value="0.54"/>
+        <joint name="joint3" value="-0.36"/>
+        <joint name="joint4" value="0.22"/>
     </group_state>
     <!-- E1 is docked at y 0.70, 0.20 m left of its centre: the arm reaches in at joint1 -30 deg -->
     <group_state name="place_can" group="arm">
