@@ -119,6 +119,8 @@ WEIGH_POSE = {'joint1': 0.0, 'joint2': 0.0, 'joint3': 0.0, 'joint4': 0.0}  # 손
 WEIGH_J4_HELD = -0.100   # 이하 = 들고 있음
 WEIGH_J4_EMPTY = -0.088  # 이상 = 빈손. 사이 = 미확인 → 못 잡음으로 처리
 WEIGH_MOVE_S = 4.0       # carry ↔ WEIGH_POSE 이동 시간(s, 측정 때와 같게)
+PLACE_SETTLE_S = 1.0  # 캔 놓기: 프리셋 궤적 결과가 온 순간 팔은 아직 0.24 rad 뒤(뻗은 자세 + 캔), 1 s 뒤 0.025(12-10 g_1210_164337·164517)
+PLACE_LOWER_S = 2.0   # place_can → place_can_low 이동 시간(s, 실물 시험과 같게)
 LIFT_SETTLE_S = 2.0  # carry 도착 후 판정까지 기다리는 시간(s). 0.3 s는 팔이 흔들리는 중이라 전류가 안정되지 않음(실물은 2 s 뒤 값으로 측정)
 ARM_TIME = 3.0         # 프리셋 자세로 이동하는 시간(s)
 CONFIRM_HITS = 3       # PATROL을 멈추기 위해 같은 위치의 후보가 연속 검출되어야 하는 횟수
@@ -598,6 +600,20 @@ class MissionFSM(Node):
             return False
         self.arm_at = name
         return self.open_gripper() if name == 'look' else True
+
+    def move_arm_to(self, name, seconds):
+        """SRDF 프리셋으로 seconds 동안 이동(move_arm은 ARM_TIME 고정). 도달하면 True."""
+        joints = self.arm_poses.get(name)
+        if joints is None:
+            return True
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = list(joints)
+        goal.trajectory.points = [self.point(joints.values(), seconds)]
+        if not self.trajectory(self.arm, goal):
+            self.fault('ARM_FAILED', f'{name} not reached')
+            return False
+        self.arm_at = name
+        return True
 
     def turn_wrist(self, pose, j1):
         """SCAN: pose(observe)에서 joint1 만 j1 로. 실패하면 fault ARM_FAILED."""
@@ -1212,8 +1228,18 @@ class MissionFSM(Node):
 
     def place(self):
         preset = 'place_can' if self.category == 'can' else 'place'
-        ok = self.move_arm(preset) and self.grip(GRIPPER_OPEN)
+        ok = self.move_arm(preset)
+        lowered = False
+        if ok and preset == 'place_can' and 'place_can_low' in self.arm_poses:
+            # 캔(E1, 수거함이 오른쪽): 수거함 위에서 기다렸다 → 내려서 놓기 → 다시 위로(벽에 안 걸리게) → carry.
+            # 위에서 바로 놓으면 캔이 튕겨 나감(12-10 1/2), 내려 놓기 2/2
+            time.sleep(PLACE_SETTLE_S)
+            ok = lowered = self.move_arm_to('place_can_low', PLACE_LOWER_S)
+            time.sleep(PLACE_SETTLE_S)
+        ok = ok and self.grip(GRIPPER_OPEN)
         time.sleep(0.5)
+        if lowered:
+            self.move_arm_to('place_can', PLACE_LOWER_S)
         self.move_arm('carry')
         if not ok:  # 팔이 놓기 자세에 못 감 = 물체를 든 채: 다음 PICK 을 못 하므로 정지(플로우차트 HW 에러 → ESTOP)
             self.remember(*self.goal, self.category, 'place_failed')
@@ -1293,7 +1319,7 @@ def load(path):
     return spec.get('frame', 'map'), patrol, bins, point(initial) if initial else None
 
 
-ARM_PRESETS = ('observe', 'look', 'ready', 'carry', 'place', 'place_can', 'stow')
+ARM_PRESETS = ('observe', 'look', 'ready', 'carry', 'place', 'place_can', 'place_can_low', 'stow')
 
 
 def main():
