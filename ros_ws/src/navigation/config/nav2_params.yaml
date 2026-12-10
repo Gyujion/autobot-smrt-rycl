@@ -418,7 +418,9 @@ planner_server:
       smoother:
         max_iterations: 1000
         w_smooth: 0.3
-        w_data: 0.2
+        # 0.5 (was 0.2, 12-10): with 0.2 the smoothed path cut the corner of the thin inner wall's tip and ran over a
+        # wall cell, (0.84, 1.72) (Isaac bag sim_1210_1445); a higher data weight keeps it nearer the planned cells
+        w_data: 0.5
         tolerance: 1.0e-10
 
 smoother_server:
