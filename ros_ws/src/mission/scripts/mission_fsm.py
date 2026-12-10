@@ -139,7 +139,17 @@ BIN_SIDE = (0.0, 0.04, -0.04, 0.07, -0.07)  # 수거함 칸 반폭 0.12: DOCK �
 STANDOFF_CLEAR = 0.25  # GOTO 자리와 다른 물체 사이 최소(m): Nav2 전역 robot_radius 0.17 + OBJECT_R 0.05 + 여유
 # 지금 다루는 물체를 장애물 지도에서 빼는 상태: 다가가 집을 때만(12-09 bag: GOTO 중 뺐더니 누운 PET 를 가로질러 밀고 감)
 TARGET_STATES = ('APPROACH', 'PICK')
-HELD_A = 0.1  # 단위 A. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 빈손으로 끝까지 닫힘은 0.02 A 이하(12-05 teleop · 시뮬)
+HELD_A = 0.1  # 단위 A. 닫은 직후 판정. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 실물 12-09·12-10: 물체 0.139~0.245, 빈손 −0.024~0.030
+HELD_LIFT_A = 0.025  # 단위 A. carry로 든 뒤 판정. 실물: 물체 0.046~0.234(찌그러진 팩은 들면 0.05~0.08로 떨어짐), 빈손 0.000
+# 선 페트병(12-10 3b 측정 w_1210_121908~122905): 목에 걸쳐 들어 그리퍼 전류 ≈ 0 → 팔을 앞으로 뻗은 WEIGH_POSE에서 joint4 전류로 무게 판정.
+#   2 s 뒤 2 s 중앙값: 빈손 −0.0753~−0.078, 선 병 −0.1103~−0.1116(흔들림 ≤ 0.004). carry 자세는 지렛대가 짧아 구분 안 됨(Δ 겹침)
+WEIGH_POSE = {'joint1': 0.0, 'joint2': 0.0, 'joint3': 0.0, 'joint4': 0.0}  # 손끝 몸체 앞 0.19 m, 높이 0.31 m(URDF)
+WEIGH_J4_HELD = -0.100   # 이하 = 들고 있음
+WEIGH_J4_EMPTY = -0.088  # 이상 = 빈손. 사이 = 미확인 → 못 잡음으로 처리
+WEIGH_MOVE_S = 4.0       # carry ↔ WEIGH_POSE 이동 시간(s, 측정 때와 같게)
+PLACE_SETTLE_S = 1.0  # 캔 놓기: 프리셋 궤적 결과가 온 순간 팔은 아직 0.24 rad 뒤(뻗은 자세 + 캔), 1 s 뒤 0.025(12-10 g_1210_164337·164517)
+PLACE_LOWER_S = 2.0   # place_can → place_can_low 이동 시간(s, 실물 시험과 같게)
+LIFT_SETTLE_S = 2.0  # carry 도착 후 판정까지 기다리는 시간(s). 0.3 s는 팔이 흔들리는 중이라 전류가 안정되지 않음(실물은 2 s 뒤 값으로 측정)
 ARM_TIME = 3.0         # 프리셋 자세로 이동하는 시간(s)
 CONFIRM_HITS = 3       # PATROL을 멈추기 위해 같은 위치의 후보가 연속 검출되어야 하는 횟수
 SAME = 0.25            # 단위 m: 기억한 물체와 이 거리 이내인 후보는 같은 물체로 판단
@@ -161,6 +171,7 @@ BIN_X_IN = (2.03, 2.16)  # m: 떨어뜨릴 x(칸 안 1.97~2.23 에서 물체 반
 BIN_MARGIN = 0.06      # m: 떨어뜨릴 점의 옆벽까지 거리(물체 반폭 3.5 cm + 여유)
 DROP_Z = 0.31          # m: 손가락 높이 = 벽 0.16 + 물체 바닥이 손가락 아래 0.13(실물 carton 잡은 높이) + 여유 0.02
 DROP_REACH = 0.31      # m: 팔 축에서 손가락까지 최대(이론 0.33: 다 펴면 들고 버티기 힘듦)
+PLACE_LOWER = 0.10     # m: DROP_Z 에서 이만큼 내려 엶(develop place_can_low 와 같게: 물체 바닥이 벽 위 -> 칸 안)
 # SCAN(12-09 사용자): 바퀴로 제자리 회전 대신 observe 자세에서 joint1 만 돌려 이 각들에 멈춰 봄(D435 가로 시야 69°, joint1
 # 한계 ±162° -> 바로 뒤 약 36° 는 안 봄, 다른 순찰 점이 메움). 바퀴 회전 중 후보는 영상 · TF 시각이 어긋나 가짜가 많았음(12-09 bag)
 SCAN_J1 = [math.radians(a) for a in (-150, -100, -50, 0, 50, 100, 150)]
@@ -234,6 +245,7 @@ class MissionFSM(Node):
         self.amcl_std = None  # (xy, yaw) 표준편차, /amcl_pose 를 못 받았으면 None(가짜 환경)
         self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self.on_amcl, LATCHED)
         self.nomotion = self.create_client(Empty, '/request_nomotion_update', callback_group=g)
+        self.j4_cur = None  # joint4 전류(A): 선 병 무게 판정(weigh)
         self.grip_pos = self.grip_cur = None  # gripper_left_joint 위치(m) · 전류(effort, A), 잡기 판정용
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.create_service(Command, '/mission/command', self.on_command, callback_group=g)
@@ -336,6 +348,8 @@ class MissionFSM(Node):
             i = msg.name.index('gripper_left_joint')
             self.grip_pos = msg.position[i]
             self.grip_cur = msg.effort[i] if len(msg.effort) == len(msg.name) else None
+        if 'joint4' in msg.name and len(msg.effort) == len(msg.name):
+            self.j4_cur = msg.effort[msg.name.index('joint4')]
 
     def on_candidates(self, msg):
         self.candidates, self.candidates_t = msg, self.t()
@@ -1526,16 +1540,44 @@ class MissionFSM(Node):
         self.grip(GRIPPER_CLOSED)  # 물체에 막히면 목표에 못 가 결과가 실패일 수 있음: 결과 대신 위치 · 전류로 판정
         time.sleep(0.5)
         if not self.holding():
+            if self.category == 'pet' and self.target_top > LYING_TOP:  # 선 병: 손가락이 안 닿아 전류 ≈ 0 → 무게로
+                return self.weigh_grasp()
             return False, f'grasp: {self.grip_state()}'
         self.move_arm('carry')
-        time.sleep(0.3)
-        return (True, '') if self.holding() else (False, f'slipped while lifting: {self.grip_state()}')
+        time.sleep(LIFT_SETTLE_S)
+        return (True, '') if self.holding(HELD_LIFT_A) else (False, f'slipped while lifting: {self.grip_state()}')
 
-    def holding(self):
-        """완전히 닫히기 전에 멈췄고 전류가 HELD_A 이상(전류를 안 내보내는 드라이버면 위치만)."""
-        if self.grip_pos is None or self.grip_pos <= GRIPPER_CLOSED + GRASP_MARGIN:
-            return False
-        return self.grip_cur is None or self.grip_cur >= HELD_A
+    def weigh_grasp(self):
+        """선 페트병: carry로 들고 WEIGH_POSE로 뻗어 joint4 전류 2 s 중앙값으로 판정한 뒤 carry로 복귀. (잡음, 사유)."""
+        self.move_arm('carry')
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = list(WEIGH_POSE)
+        goal.trajectory.points = [self.point(WEIGH_POSE.values(), WEIGH_MOVE_S)]
+        self.arm_at = None  # 이름 있는 프리셋이 아님: 다음 move_arm('carry')가 다시 보냄
+        if not self.trajectory(self.arm, goal):
+            self.move_arm('carry')
+            return False, 'weigh: pose not reached'
+        time.sleep(LIFT_SETTLE_S)
+        vals = []
+        for _ in range(20):
+            if self.j4_cur is not None:
+                vals.append(self.j4_cur)
+            time.sleep(0.1)
+        self.move_arm('carry')
+        if not vals:
+            return False, 'weigh: no joint4 effort'
+        j4 = sorted(vals)[len(vals) // 2]
+        if j4 <= WEIGH_J4_HELD:
+            return True, f'weigh: joint4 {j4:.4f} A'
+        return False, f'weigh: joint4 {j4:.4f} A ({"empty" if j4 >= WEIGH_J4_EMPTY else "unsure"})'
+
+    def holding(self, thr=HELD_A):
+        """그리퍼 전류(부호 있음)가 thr 이상이면 잡음. 위치 조건은 쓰지 않음: 찌그러진 팩은 거의 끝까지 닫혀
+        (−5.5~−6.2 mm) 위치 조건에 걸려 4/4 오판(실물 p_1209_24·27·28·32). 전류를 안 내보내는 드라이버면 위치만.
+        한계: 선 페트병을 목에 걸쳐 들면 손가락이 닿지 않아 전류 0 → '못 잡음'(판정 v2 별도)."""
+        if self.grip_cur is None:
+            return self.grip_pos is not None and self.grip_pos > GRIPPER_CLOSED + GRASP_MARGIN
+        return self.grip_cur >= thr
 
     def grip_state(self):
         pos = 'no gripper' if self.grip_pos is None else f'{self.grip_pos * 1000:.1f} mm'
@@ -1658,8 +1700,10 @@ class MissionFSM(Node):
         return 'ok'
 
     def place(self):
-        """칸 안에서 팔 축에 가장 가까운 점(옆벽 BIN_MARGIN, BIN_X_IN 안)을 골라 joint1 을 그쪽으로, 손가락 DROP_Z 수평으로 뻗어
-        엶. carry -> (carry, joint1 돌림) -> 뻗기: 들고 있는 물체가 벽 0.16 m 위로만 지나감(carry 손가락 0.375 m)."""
+        """칸 안에서 팔 축에 가장 가까운 점(옆벽 BIN_MARGIN, BIN_X_IN 안)을 골라 joint1 을 그쪽으로, 손가락 DROP_Z 수평으로 뻗고
+        PLACE_SETTLE_S 기다렸다 PLACE_LOWER 내려서 엶 -> 다시 위로 -> carry. carry -> (carry, joint1 돌림) -> 뻗기: 들고 있는 물체가
+        벽 0.16 m 위로만 지나감(carry 손가락 0.37 m). 내려 놓기는 develop(12-10 pa24 캔): 위에서 바로 놓으면 캔이 튕겨 나감 1/2,
+        10 cm 내려 놓으면 2/2."""
         r = self.robot()
         lo, hi = BIN_INSIDE.get(self.category, (None, None))
         if r is None or lo is None:
@@ -1670,23 +1714,30 @@ class MissionFSM(Node):
         ty = min(max(py, lo + BIN_MARGIN), hi - BIN_MARGIN)
         d = math.hypot(tx - px, ty - py)
         j1 = math.remainder(math.atan2(ty - py, tx - px) - r[2], 2 * math.pi)
-        q = drop_ik(d, DROP_Z)
-        if q is None or abs(j1) > 2.8:
+        high, low = drop_ik(d, DROP_Z), drop_ik(d, DROP_Z - PLACE_LOWER)
+        if high is None or low is None or abs(j1) > 2.8:
             self.fault('PLACE_OUT_OF_REACH', f'({tx:.2f}, {ty:.2f}) {d:.2f} m from the arm, joint1 {math.degrees(j1):.0f} deg')
             return 'PUT_DOWN'
         self.event(f'drop into bin_{self.category} at ({tx:.2f}, {ty:.2f}): {d:.2f} m, joint1 {math.degrees(j1):.0f} deg')
         carry = self.arm_poses.get('carry')
         turned = dict(carry, joint1=j1) if carry else None
-        ok = self.arm_path([turned, dict(joint1=j1, joint2=q[0], joint3=q[1], joint4=q[2])]) and self.grip(GRIPPER_OPEN)
+        above = dict(joint1=j1, joint2=high[0], joint3=high[1], joint4=high[2])
+        ok = self.arm_path([turned, above])
+        if ok:
+            time.sleep(PLACE_SETTLE_S)  # 뻗은 자세 + 물체: 궤적 끝 알림 때 팔은 아직 0.24 rad 뒤(develop 실측)
+            ok = self.arm_path([dict(joint1=j1, joint2=low[0], joint3=low[1], joint4=low[2])], PLACE_LOWER_S)
+            time.sleep(PLACE_SETTLE_S)
+        ok = ok and self.grip(GRIPPER_OPEN)
         time.sleep(0.5)
+        self.arm_path([above], PLACE_LOWER_S)  # 벽에 안 걸리게 위로 먼저
         self.arm_path([turned, carry])
         if not ok:  # 팔이 놓기 자세에 못 감 = 물체를 든 채: 다음 PICK 을 못 하므로 정지(플로우차트 HW 에러 → ESTOP)
             self.remember(*self.goal, self.category, 'place_failed')
             return self.halt('ARM_FAILED')
         return 'VERIFY_PLACE'
 
-    def arm_path(self, poses):
-        """팔을 poses(joint 이름 -> 값) 순서로, 한 구간 ARM_TIME. 팔 자세 설정이 없으면(가짜 · arm_pose none) True."""
+    def arm_path(self, poses, seconds=ARM_TIME):
+        """팔을 poses(joint 이름 -> 값) 순서로, 한 구간 seconds. 팔 자세 설정이 없으면(가짜 · arm_pose none) True."""
         if not self.arm_poses or None in poses:
             return True
         if not self.arm.wait_for_server(timeout_sec=5.0):
@@ -1695,9 +1746,9 @@ class MissionFSM(Node):
         names = ['joint1', 'joint2', 'joint3', 'joint4']
         goal = FollowJointTrajectory.Goal()
         goal.trajectory.joint_names = names
-        goal.trajectory.points = [self.point([p[n] for n in names], ARM_TIME * (k + 1)) for k, p in enumerate(poses)]
+        goal.trajectory.points = [self.point([p[n] for n in names], seconds * (k + 1)) for k, p in enumerate(poses)]
         self.arm_at = None  # 이름 있는 자세가 아님: 다음 move_arm 이 다시 보냄
-        if not self.trajectory(self.arm, goal, ARM_TIME * len(poses)):
+        if not self.trajectory(self.arm, goal, seconds * len(poses)):
             self.fault('ARM_FAILED', 'bin drop path not followed')
             return False
         return True

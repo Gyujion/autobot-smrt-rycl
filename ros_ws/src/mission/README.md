@@ -53,9 +53,11 @@ INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ R
 - 워치독: INIT 밖에서 `/scan` · `/odom` · `/joint_states` 가 2 s 끊기면 SENSOR_STALE → INIT (주행 중 즉시, 그 밖은 상태가 끝나는 즉시).
 - 팔 프리셋(`model/waffle.srdf`): observe(순찰 · 탐색) = ready(PICK 시작) = **팀 VLA 시연 시작 자세 (0, −0.446, −1.072, 1.985)** (`docs/data/teleop_v3.md`)
   (12-08, VLA 시연 시작 자세와 같게. 손목 D435 가 범퍼 앞 0~0.54 m 바닥을 봄, 예전 G 는 0.11~1.11 m) · look(REINSPECT, 그리퍼 완전히 엶) ·
-  carry(운반) · place / place_can · stow(끝).
+  carry(운반) · drop(PUT_DOWN: VLA 가 집은 자세로 바닥에) · stow(끝). **수거함에 넣기(12-10):** Nav2 는 준비 위치 0.20 m 안이면 도착,
+  DOCK 이 map x 1.83 까지 직진, PLACE 가 joint1 을 칸 쪽으로 돌려 손가락 0.31 m(벽 0.16 m 위)로 팔을 뻗고(IK `drop_ik`) → 1 s →
+  10 cm 내려 그리퍼를 열고 → 위로 → carry. 위에서 바로 놓으면 캔이 튕겨 나감(develop 실측, 내려 놓기 2/2). place · place_can 프리셋은 안 씀.
 - **PICK = VLA 접근 + FSM 잡기.** `vla_node` 는 joint1..4 만 움직여 손가락이 물체 양옆에 오는 잡기 직전 자세까지 가고
-  (지시문 `approach the {standing|lying} {can|bottle|carton}`: 변환기가 시연 원문 `pick up the {standing|lying} …` 을 이 형식으로 바꿔 학습, 정책이 멈추면 성공), FSM 이 그리퍼 닫기 → 잡기 판정(완전히 닫히기 3 mm 전에 멈춤 + 전류 ≥ 0.1 A) → carry 로 들기 → 다시 판정.
+  (지시문 `approach the {standing|lying} {can|bottle|carton}`: 변환기가 시연 원문 `pick up the {standing|lying} …` 을 이 형식으로 바꿔 학습, 정책이 멈추면 성공), FSM 이 그리퍼 닫기 → 잡기 판정(전류 ≥ 0.1 A, 위치 조건 없음) → carry 로 들기 → 2 s 뒤 다시 판정(전류 ≥ 0.025 A). 선 페트병은 목에 걸쳐 들어 전류가 0이라, 닫기 판정이 실패하면 carry로 들고 WEIGH_POSE [0,0,0,0]에서 joint4 전류(≤ −0.100 잡음, ≥ −0.088 빈손)로 판정(12-10 평가 v2 3/3).
   실패하면 그리퍼를 열고 APPROACH 재시도, 두 번이면 blacklisted.
 
 | 파일 | 내용 |
