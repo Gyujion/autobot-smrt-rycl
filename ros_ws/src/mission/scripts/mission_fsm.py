@@ -145,6 +145,7 @@ SAME = 0.25            # 단위 m: 기억한 물체와 이 거리 이내인 후�
 STANDOFF = 0.30        # INSPECT 시 물체와 base_footprint 사이 거리(m). observe = x 자세는 base 0.07~0.61 m 바닥이 보임. 12-08: 시연 첫 프레임
                        # (물체 0.10~0.26 m)과 비슷한 구도로 VLM 에 보이도록 0.45 -> 0.30(Isaac: localizer 0.30, 손가락에 안 가림)
 NEAR = 0.10            # 물체까지 STANDOFF + NEAR 안이면 GOTO_OBJECT 는 회전만(짧은 Nav2 목표가 뒤로 가거나 제자리 도는 것 방지)
+NEARBY_R = 0.60        # 로봇 이 거리 안의 후보는 1 번만 봤어도 순찰 재개 전에 먼저 확인(12-10 사용자: 옆에 있는 물체부터)
 GOTO_NEAR = 0.12       # GOTO_OBJECT 자리까지 남은 거리가 이보다 작으면 도착(12-10 Isaac: 0.10 m 앞에서 미세 조정하다 NO_PROGRESS)
 HOLD = 0.7             # INSPECT에서 판단을 보류하는 VLM 확률 임계값(SESSION_HANDOFF 3.4)
 PICK_X = 0.18          # APPROACH 종료 시 물체의 base_footprint 전방 거리(m): 실물 시연 끝 자세 FK 중앙값(12-08, 0.10~0.26)
@@ -1020,9 +1021,15 @@ class MissionFSM(Node):
         return [(o['x'], o['y']) for o in self.memory if o['status'] == 'found'] + self.unhandled()
 
     def unhandled(self):
-        """3 번 넘게 본 물체 중 아직 INSPECT 하지 않은 것(기억 memory 에 없는 것)."""
+        """3 번 넘게 본 물체 중 아직 INSPECT 하지 않은 것(기억 memory 에 없는 것). 로봇 NEARBY_R 안이면 1 번만 봤어도 넣음
+        (이번 회차 dismissed 자리는 빼고)."""
+        r = self.robot()
+        def nearby(o):
+            return (r is not None and math.hypot(o['x'] - r[0], o['y'] - r[1]) < NEARBY_R
+                    and all(math.hypot(o['x'] - x, o['y'] - y) >= VERIFY_R for x, y in self.dismissed))
         with self.obj_lock:
-            return [(o['x'], o['y']) for o in self.seen_objects if o['hits'] >= SEEN_HITS and not self.known(o['x'], o['y'])]
+            return [(o['x'], o['y']) for o in self.seen_objects
+                    if (o['hits'] >= SEEN_HITS or nearby(o)) and not self.known(o['x'], o['y'])]
 
     def next_target(self):
         """가장 가까운 미처리 물체를 goal 로. 없으면 False."""
