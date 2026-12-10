@@ -113,6 +113,12 @@ STANDOFF_CLEAR = 0.25  # GOTO 자리와 다른 물체 사이 최소(m): Nav2 전
 TARGET_STATES = ('GOTO_OBJECT', 'INSPECT', 'REINSPECT', 'CONFIRM', 'APPROACH', 'PICK')
 HELD_A = 0.1  # 단위 A. 닫은 직후 판정. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 실물 12-09·12-10: 물체 0.139~0.245, 빈손 −0.024~0.030
 HELD_LIFT_A = 0.025  # 단위 A. carry로 든 뒤 판정. 실물: 물체 0.046~0.234(찌그러진 팩은 들면 0.05~0.08로 떨어짐), 빈손 0.000
+# 선 페트병(12-10 3b 측정 w_1210_121908~122905): 목에 걸쳐 들어 그리퍼 전류 ≈ 0 → 팔을 앞으로 뻗은 WEIGH_POSE에서 joint4 전류로 무게 판정.
+#   2 s 뒤 2 s 중앙값: 빈손 −0.0753~−0.078, 선 병 −0.1103~−0.1116(흔들림 ≤ 0.004). carry 자세는 지렛대가 짧아 구분 안 됨(Δ 겹침)
+WEIGH_POSE = {'joint1': 0.0, 'joint2': 0.0, 'joint3': 0.0, 'joint4': 0.0}  # 손끝 몸체 앞 0.19 m, 높이 0.31 m(URDF)
+WEIGH_J4_HELD = -0.100   # 이하 = 들고 있음
+WEIGH_J4_EMPTY = -0.088  # 이상 = 빈손. 사이 = 미확인 → 못 잡음으로 처리
+WEIGH_MOVE_S = 4.0       # carry ↔ WEIGH_POSE 이동 시간(s, 측정 때와 같게)
 LIFT_SETTLE_S = 2.0  # carry 도착 후 판정까지 기다리는 시간(s). 0.3 s는 팔이 흔들리는 중이라 전류가 안정되지 않음(실물은 2 s 뒤 값으로 측정)
 ARM_TIME = 3.0         # 프리셋 자세로 이동하는 시간(s)
 CONFIRM_HITS = 3       # PATROL을 멈추기 위해 같은 위치의 후보가 연속 검출되어야 하는 횟수
@@ -189,6 +195,7 @@ class MissionFSM(Node):
         self.amcl_std = None  # (xy, yaw) 표준편차, /amcl_pose 를 못 받았으면 None(가짜 환경)
         self.create_subscription(PoseWithCovarianceStamped, '/amcl_pose', self.on_amcl, LATCHED)
         self.nomotion = self.create_client(Empty, '/request_nomotion_update', callback_group=g)
+        self.j4_cur = None  # joint4 전류(A): 선 병 무게 판정(weigh)
         self.grip_pos = self.grip_cur = None  # gripper_left_joint 위치(m) · 전류(effort, A), 잡기 판정용
         self.create_subscription(JointState, '/joint_states', self.on_joints, 10)
         self.create_service(Command, '/mission/command', self.on_command, callback_group=g)
@@ -271,6 +278,8 @@ class MissionFSM(Node):
             i = msg.name.index('gripper_left_joint')
             self.grip_pos = msg.position[i]
             self.grip_cur = msg.effort[i] if len(msg.effort) == len(msg.name) else None
+        if 'joint4' in msg.name and len(msg.effort) == len(msg.name):
+            self.j4_cur = msg.effort[msg.name.index('joint4')]
 
     def on_candidates(self, msg):
         self.candidates, self.candidates_t = msg, time.monotonic()
@@ -1081,10 +1090,36 @@ class MissionFSM(Node):
         self.grip(GRIPPER_CLOSED)  # 물체에 막히면 목표에 못 가 결과가 실패일 수 있음: 결과 대신 위치 · 전류로 판정
         time.sleep(0.5)
         if not self.holding():
+            if self.category == 'pet' and self.target_top > LYING_TOP:  # 선 병: 손가락이 안 닿아 전류 ≈ 0 → 무게로
+                return self.weigh_grasp()
             return False, f'grasp: {self.grip_state()}'
         self.move_arm('carry')
         time.sleep(LIFT_SETTLE_S)
         return (True, '') if self.holding(HELD_LIFT_A) else (False, f'slipped while lifting: {self.grip_state()}')
+
+    def weigh_grasp(self):
+        """선 페트병: carry로 들고 WEIGH_POSE로 뻗어 joint4 전류 2 s 중앙값으로 판정한 뒤 carry로 복귀. (잡음, 사유)."""
+        self.move_arm('carry')
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = list(WEIGH_POSE)
+        goal.trajectory.points = [self.point(WEIGH_POSE.values(), WEIGH_MOVE_S)]
+        self.arm_at = None  # 이름 있는 프리셋이 아님: 다음 move_arm('carry')가 다시 보냄
+        if not self.trajectory(self.arm, goal):
+            self.move_arm('carry')
+            return False, 'weigh: pose not reached'
+        time.sleep(LIFT_SETTLE_S)
+        vals = []
+        for _ in range(20):
+            if self.j4_cur is not None:
+                vals.append(self.j4_cur)
+            time.sleep(0.1)
+        self.move_arm('carry')
+        if not vals:
+            return False, 'weigh: no joint4 effort'
+        j4 = sorted(vals)[len(vals) // 2]
+        if j4 <= WEIGH_J4_HELD:
+            return True, f'weigh: joint4 {j4:.4f} A'
+        return False, f'weigh: joint4 {j4:.4f} A ({"empty" if j4 >= WEIGH_J4_EMPTY else "unsure"})'
 
     def holding(self, thr=HELD_A):
         """그리퍼 전류(부호 있음)가 thr 이상이면 잡음. 위치 조건은 쓰지 않음: 찌그러진 팩은 거의 끝까지 닫혀
