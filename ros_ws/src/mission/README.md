@@ -52,7 +52,7 @@ INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ R
   (12-08, VLA 시연 시작 자세와 같게. 손목 D435 가 범퍼 앞 0~0.54 m 바닥을 봄, 예전 G 는 0.11~1.11 m) · look(REINSPECT, 그리퍼 완전히 엶) ·
   carry(운반) · place / place_can · stow(끝).
 - **PICK = VLA 접근 + FSM 잡기.** `vla_node` 는 joint1..4 만 움직여 손가락이 물체 양옆에 오는 잡기 직전 자세까지 가고
-  (지시문 `approach the {standing|lying} {can|bottle|carton}`: 변환기가 시연 원문 `pick up the {standing|lying} …` 을 이 형식으로 바꿔 학습, 정책이 멈추면 성공), FSM 이 그리퍼 닫기 → 잡기 판정(완전히 닫히기 3 mm 전에 멈춤 + 전류 ≥ 0.1 A) → carry 로 들기 → 다시 판정.
+  (지시문 `approach the {standing|lying} {can|bottle|carton}`: 변환기가 시연 원문 `pick up the {standing|lying} …` 을 이 형식으로 바꿔 학습, 정책이 멈추면 성공), FSM 이 그리퍼 닫기 → 잡기 판정(전류 ≥ 0.1 A, 위치 조건 없음) → carry 로 들기 → 2 s 뒤 다시 판정(전류 ≥ 0.025 A). 선 페트병은 목에 걸쳐 들어 전류가 0이라 이 판정으로는 '못 잡음'(12-10 실물, 판정 v2 별도).
   실패하면 그리퍼를 열고 APPROACH 재시도, 두 번이면 blacklisted.
 
 | 파일 | 내용 |
