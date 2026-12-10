@@ -276,7 +276,7 @@ class FakeServers(Node):
                     self.objects.remove(ahead[0])
                     self.held = ahead[0]['category']
                     self.picks.append(self.held)
-                self.grip_pos = 0.012 if self.held else -0.0063
+                self.grip_pos = 0.012 if self.held else -0.016  # 빈손이면 닫기 목표(mission_fsm GRIPPER_CLOSED)까지
         if log is self.gripper_goals and log[-1][0] > 0.02:  # 그리퍼 열기: 든 물체를 놓음
             with self.lock:
                 self.grip_pos = 0.0225

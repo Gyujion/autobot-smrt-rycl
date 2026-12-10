@@ -41,7 +41,7 @@ PICK          팔 ready(= observe = 팀 시연 시작 자세 x), 그리퍼 열�
               실패(접근 · 잡기) 시 그리퍼 열고 팔 observe, APPROACH 재시도, 두 번 실패하면 PICK_FAILED -> blacklisted, PATROL
 NAV_TO_BIN    팔을 carry로 옮기고 Nav2로 bin_<category> 이동(준비 위치가 costmap 에서 막혔으면 가까운 빈 자리로 옮김,
               BIN_STAGING_MOVED). BIN_NEAR 안이면 도착(옆으로 어긋나도 됨). 두 번 실패하면 PUT_DOWN(바닥에 놓고 place_failed) -> PATROL
-DOCK          수거함 방향으로 돌고 map x 가 DROP_X 가 될 때까지(앞을 LiDAR 로 막히면 거기서) FSM 직진. 옆 정렬 안 함
+DOCK          수거함 쪽으로 돌고 LiDAR 정면 뒷벽 거리가 DOCK_WALL(0.30 m)이 될 때까지(범퍼 앞이 막히면 거기서) FSM 직진
 PLACE         joint1 을 수거함 칸 쪽으로 돌린 carry -> 손가락 DROP_Z(벽 0.16 m 위)에서 칸 안 가장 가까운 점까지 팔 뻗기(IK)
               -> 그리퍼 열어 떨어뜨림 -> carry. 팔이 못 닿으면 PUT_DOWN, 팔이 못 가면(든 채) ARM_FAILED 정지 -> INIT
 VERIFY_PLACE  미구현(ponytail): look 자세에서 D435로 수거함을 확인하는 기능이 없어 picked로 기록
@@ -102,8 +102,12 @@ FAULTS = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 LATEST = QoSProfile(depth=1)
 QUIET = 0.3            # FSM 주행 전 어떤 노드에서도 /cmd_vel이 오지 않아야 하는 시간(s)
 GRIPPER_OPEN = 0.0225  # SRDF의 "open" 자세(상한 0.0229 바로 아래: 실물이 끝까지 열면 0.022908로 읽혀 한계 초과)
-GRIPPER_CLOSED = -0.0063  # 단위 m, 그리퍼가 완전히 닫히는 위치. 서보가 전류 제한 모드라 물체에 닿으면 거기서 멈춤
-GRASP_MARGIN = 0.003  # 완전히 닫힌 위치까지 이만큼(m) 남기고 멈췄으면 물체에 막힌 것
+# 닫기 목표(12-10 사용자: 전류가 오를 때까지 닫기). 예전 -0.0063(SRDF close)은 실제로 다 닫힌 자리(-0.0174, URDF 하한 -0.0180)보다
+# 11 mm 앞이라, 선 페트병 목처럼 가는 것은 손가락이 안 닿은 채 멈춰 전류 0(12-10 bag 1210_3: -6.3 mm, 0.0 A 두 번).
+# 서보가 전류 제한 모드라 물체에 닿으면 거기서 제한 전류(약 0.21 A)로 쥠. 다 닫힌 자리보다 1.4 mm 앞: 빈손이면 손가락끼리 밀지 않아
+# 전류가 안 올라 빈손으로 판정됨
+GRIPPER_CLOSED = -0.016
+GRASP_MARGIN = 0.001  # 닫기 목표까지 이만큼(m) 남기고 멈췄으면 물체에 막힌 것(전류를 못 읽는 드라이버에서만)
 # 본 물체를 Nav2 장애물로(12-09 사용자: LiDAR 보다 낮은 물체를 밀다 끼임, 들고 가는 중엔 손목 카메라가 물체에 가림):
 # 후보로 SEEN_HITS 번 넘게 본 자리를 /mission/object_map(OccupancyGrid, /map 과 같은 격자)에 반지름 OBJECT_R 원으로 그려
 # Nav2 의 objects_layer(StaticLayer, use_maximum)가 받음. 지금 다루는 물체(TARGET_STATES 의 goal)와 로봇 NEAR_ROBOT 안은 뺌.
@@ -156,6 +160,7 @@ SAME = 0.25            # 단위 m: 기억한 물체와 이 거리 이내인 후�
 STANDOFF = 0.30        # INSPECT 시 물체와 base_footprint 사이 거리(m). observe = x 자세는 base 0.07~0.61 m 바닥이 보임. 12-08: 시연 첫 프레임
                        # (물체 0.10~0.26 m)과 비슷한 구도로 VLM 에 보이도록 0.45 -> 0.30(Isaac: localizer 0.30, 손가락에 안 가림)
 NEAR = 0.10            # 물체까지 STANDOFF + NEAR 안이면 GOTO_OBJECT 는 회전만(짧은 Nav2 목표가 뒤로 가거나 제자리 도는 것 방지)
+LYING_STANDOFF = (0.30, 0.25, 0.35, 0.40, 0.45)  # m: 누운 물체 축 방향 자리를 찾을 거리(가까운 것부터, 0.30 = STANDOFF)
 HOLD = 0.7             # INSPECT에서 판단을 보류하는 VLM 확률 임계값(SESSION_HANDOFF 3.4)
 PICK_X = 0.18          # APPROACH 종료 시 물체의 base_footprint 전방 거리(m): 실물 시연 끝 자세 FK 중앙값(12-08, 0.10~0.26)
 STOP_RANGE = 0.12      # 단위 m: LiDAR가 전방에서 이보다 가까운 물체를 보면 APPROACH 정지
@@ -164,10 +169,17 @@ UNDOCK_M = 0.30
 # 1210_2: 준비 위치 15~24 cm 옆에서 칸막이 끝 때문에 못 돌아 2 분 움찔) 칸 앞까지 직진해 팔을 뻗어 벽 위에서 떨어뜨림.
 # 로봇 x DROP_X 면 칸 가운데에서 옆으로 ±0.2~0.25 m 어긋나도 닿음(URDF FK + map_6, 손가락 0.31 m · 닿는 거리 0.31 m)
 BIN_NEAR = 0.20        # m: 수거함 준비 위치까지 이만큼이면 도착(DOCK 이 직진만 하므로 옆 오차는 팔이 메움)
-DROP_X = 1.83          # m: DOCK 직진 끝 map x(칸막이 끝 x 1.95: 로봇 앞 끝 1.91, map_6 에서 몸체가 벽에서 2 cm 넘게)
-FRONT_GAP = 0.04       # m: 직진 중 로봇 폭 안 LiDAR 점이 앞 끝에서 이만큼이면 멈춤(옆으로 어긋나 칸막이 끝을 마주볼 때)
+# DOCK 끝(12-10 사용자 실측): 수거함 바닥이 뒷벽에서 0.195 m, 앞 범퍼가 LiDAR 앞 0.07 m -> LiDAR 정면 뒷벽 거리
+# 0.07 + 0.195 + 여유 0.035 = 0.30 m 에서 멈춤(범퍼와 수거함 앞 끝 3.5 cm). 1210_3 은 map x 1.83 + 앞 4 cm 로 x 1.82 에서 '애매하게' 섬
+DOCK_WALL = 0.30
+BUMPER = 0.07 - 0.021  # m: base_footprint 에서 앞 범퍼(LiDAR 가 base_footprint 뒤 2.1 cm, 범퍼는 LiDAR 앞 7 cm)
+DROP_X = 2.23 - DOCK_WALL + 0.021  # m: 그때 로봇 map x(뒷벽 x 2.23) = 1.95, DOCK 이 돌 방향을 정할 때만 씀
+FRONT_GAP = 0.015      # m: 직진 중 로봇 폭(±0.17) 안 LiDAR 점이 범퍼에서 이만큼이면 멈춤(옆으로 어긋나 칸막이 끝을 마주볼 때)
+DOCK_AIM_Y = 0.08      # m: DOCK 은 (DROP_X, 준비 위치 y ± 이만큼 안의 로봇 y) 를 향해 돌고 직진(1210_3: 캔 준비 위치 0.18 m 옆에서
+                       # 도착 처리 -> 정면 직진이 PET 칸 앞에 서서 캔 칸까지 0.39 m, 못 닿음)
 BIN_INSIDE = {'can': (0.38, 0.62), 'pet': (0.84, 1.08), 'carton': (1.30, 1.54)}  # 칸 안쪽 y(waypoints.yaml, map_6 실측)
-BIN_X_IN = (2.03, 2.16)  # m: 떨어뜨릴 x(칸 안 1.97~2.23 에서 물체 반폭 + 여유 6 cm 씩)
+BIN_X_IN = (2.03, 2.16)  # m: 떨어뜨릴 x(칸 안 1.97~2.23 에서 물체 반폭 + 여유 6 cm 씩). 닿으면 가운데(BIN_X_MID)에 가깝게
+BIN_X_MID = 2.10
 BIN_MARGIN = 0.06      # m: 떨어뜨릴 점의 옆벽까지 거리(물체 반폭 3.5 cm + 여유)
 DROP_Z = 0.31          # m: 손가락 높이 = 벽 0.16 + 물체 바닥이 손가락 아래 0.13(실물 carton 잡은 높이) + 여유 0.02
 DROP_REACH = 0.31      # m: 팔 축에서 손가락까지 최대(이론 0.33: 다 펴면 들고 버티기 힘듦)
@@ -1237,15 +1249,16 @@ class MissionFSM(Node):
             others = [(o['x'], o['y']) for o in self.seen_objects
                       if o['hits'] >= SEEN_HITS and math.hypot(o['x'] - gx, o['y'] - gy) >= OBJECT_MERGE]
         axis = self.lying_axis(gx, gy)
-        turns = (0, 45, -45, 90, -90, 135, -135)
-        if axis is not None:  # 축 방향 중 지금 방향에 가까운 쪽, 막히면 반대쪽 끝, 그다음 ±20°
+        tries = [(t, STANDOFF) for t in (0, 45, -45, 90, -90, 135, -135)]
+        if axis is not None:  # 축 방향 중 지금 방향에 가까운 쪽, 막히면 반대쪽 끝, 그다음 ±20°. 거리는 LYING_STANDOFF 차례로
+            # (12-10 사용자: 벽 · 다른 물체 옆이라도 한쪽 끝은 대개 빔. APPROACH 가 물체로 직진하니 조금 멀어도 축 방향만 맞으면 됨)
             heading = axis if abs(math.remainder(axis - heading, 2 * math.pi)) <= math.pi / 2 else axis + math.pi
-            turns = (0, 180, 20, -20, 160, -160)
-        if axis is not None:  # 축 방향 자리가 다 막혀 있으면 아무 방향(가로로 잡히더라도 가 보는 편이 나음)
-            turns = turns + (45, -45, 90, -90, 135, -135)
-        for turn in turns:
+            tries = [(t, d) for d in LYING_STANDOFF for t in (0, 180, 20, -20, 160, -160)]
+            # 축 방향 자리가 다 막혀 있으면 아무 방향(가로로 잡히더라도 가 보는 편이 나음)
+            tries += [(t, STANDOFF) for t in (45, -45, 90, -90, 135, -135)]
+        for turn, dist in tries:
             h = heading + math.radians(turn)
-            sx, sy = gx - STANDOFF * math.cos(h), gy - STANDOFF * math.sin(h)
+            sx, sy = gx - dist * math.cos(h), gy - dist * math.sin(h)
             if all(math.hypot(sx - x, sy - y) >= STANDOFF_CLEAR for x, y in others) and self.free(sx, sy):
                 return sx, sy, h
         return gx - STANDOFF * math.cos(heading), gy - STANDOFF * math.sin(heading), heading
@@ -1416,9 +1429,29 @@ class MissionFSM(Node):
         time.sleep(SETTLE)  # 영상 · 후보가 멈춘 상태로 갱신될 시간
         return True
 
+    def align_lying(self):
+        """CONFIRM -> APPROACH 직전: 누운 물체인데 로봇이 긴 축을 따라 보고 있지 않으면 축 방향 STANDOFF 자리로 다시 감(12-10 사용자:
+        VLA 는 로봇 쪽으로 세로로 누운 물체만 배움. 1210_3: GOTO 때는 높이를 몰라(화면 끝에 잘림) 아무 방향으로 왔고, INSPECT 에서
+        4 cm = 누움을 알았지만 그대로 비스듬히 접근 -> 손가락이 빗나감). 물체가 아직 장애물 지도에 있는 CONFIRM 에서 주행.
+        못 가면 그 자리에서 접근."""
+        gx, gy = self.goal
+        axis, r = self.lying_axis(gx, gy), self.robot()
+        if axis is None or r is None:
+            return
+        heading = math.atan2(gy - r[1], gx - r[0])
+        if abs(math.remainder(heading - axis, math.pi)) < math.radians(LYING_TOL):
+            return
+        sx, sy, h = self.standoff(gx, gy, heading)
+        self.event(f'lying object axis {math.degrees(axis):.0f} deg, robot looks along {math.degrees(heading):.0f} deg: '
+                   f'realign to ({sx:.2f}, {sy:.2f}, {math.degrees(h):.0f} deg)')
+        result = self.drive(self.pose(sx, sy, h), progress=True)
+        if result != 'SUCCEEDED':
+            self.fault('REALIGN_FAILED', f'{result}: approach from here')
+
     def confirm(self):
         if self.auto_confirm:
             self.pick_tries = 0
+            self.align_lying()
             return 'APPROACH'
         start = self.t()
         self.question, self.answer = self.category, None
@@ -1435,6 +1468,7 @@ class MissionFSM(Node):
         verdict, _ = self.answer
         if verdict == 'yes':
             self.pick_tries = 0
+            self.align_lying()
             return 'APPROACH'
         self.remember(*self.goal, self.category, 'skipped')  # no 와 redirect: 이 물체만 건너뜀(남은 순서는 그대로)
         return 'PATROL'
@@ -1630,10 +1664,13 @@ class MissionFSM(Node):
         return 'PATROL'  # flowchart "3개 다 확인?": PATROL(k) checks it on entry (RETURN_HOME when done)
 
     def dock(self):
-        # 도착 기준이 11°(Nav2 yaw 0.20)라 직진 전에 수거함 방향(waypoints yaw)으로 맞춤: 직진 0.3 m 에서 옆 오차 < 1.6 cm
+        # 직진할 방향: (DROP_X, 준비 위치 y ± DOCK_AIM_Y 안으로 당긴 로봇 y). 준비 위치 근처(BIN_NEAR)에서 도착 처리하므로 옆으로
+        # 0.2 m 까지 어긋날 수 있음: 그대로 정면 직진하면 옆 칸 앞에 섬(1210_3). 준비 위치는 벽에서 0.30 m 넘어 제자리 회전 가능
         r = self.robot()
         if r is not None:
-            err = math.remainder(self.bins[self.category][2] - r[2], 2 * math.pi)
+            sy = self.bins[self.category][1]
+            ay = min(max(r[1], sy - DOCK_AIM_Y), sy + DOCK_AIM_Y)
+            err = math.remainder(math.atan2(ay - r[1], max(DROP_X - r[0], 0.05)) - r[2], 2 * math.pi)
             if abs(err) > math.radians(3):
                 self.turn_by(err, w=0.25)
         result = self.bin_in()
@@ -1642,8 +1679,8 @@ class MissionFSM(Node):
         return 'PLACE' if result == 'ok' else 'PUT_DOWN'
 
     def bin_in(self):
-        """수거함 방향으로 FSM 직접 직진, map x 가 DROP_X 가 될 때까지(DOCK). 로봇 폭 안 LiDAR 점이 앞 끝에서 FRONT_GAP 이면
-        거기서 멈춤(옆으로 어긋나 칸막이 끝을 마주봄: 팔이 닿는지는 PLACE 가 봄). ok | stale | failed."""
+        """FSM 직접 직진: LiDAR 정면(뒷벽) 거리가 DOCK_WALL 이 될 때까지(DOCK). 로봇 폭 안 LiDAR 점이 범퍼에서 FRONT_GAP 이면
+        거기서 멈춤(칸막이 끝을 마주봄: 팔이 닿는지는 PLACE 가 봄). ok | stale | failed."""
         if not self.take_wheels():
             return 'failed'
         end = self.t() + 20.0
@@ -1651,21 +1688,20 @@ class MissionFSM(Node):
             while rclpy.ok():
                 if self.stale():
                     return 'stale'
-                r = self.robot()
-                if r is None or self.t() > end:
-                    self.fault('DOCK_FAILED', 'no robot pose' if r is None else f'x {r[0]:.2f} after 20 s')
-                    return 'failed'
-                ahead = self.front_gap()
-                if r[0] >= DROP_X or ahead <= FRONT_GAP:
+                wall, ahead = self.front_range(), self.front_gap()
+                if wall <= DOCK_WALL + 0.005 or ahead <= FRONT_GAP:
                     return 'ok'
-                self.drive_twist(max(0.01, min(0.04, 0.5 * min(DROP_X - r[0], ahead - FRONT_GAP))), 0.0)
+                if self.t() > end or not math.isfinite(wall):
+                    self.fault('DOCK_FAILED', f'bin back wall at {wall:.2f} m after 20 s')
+                    return 'failed'
+                self.drive_twist(max(0.01, min(0.04, 0.5 * min(wall - DOCK_WALL, ahead - FRONT_GAP))), 0.0)
                 time.sleep(0.05)
         finally:
             self.drive_twist(0, 0)
         return 'failed'
 
     def front_gap(self):
-        """로봇 앞 끝(base_footprint x 0.08)에서 로봇 폭(±0.17 m) 안 가장 가까운 LiDAR 점까지 거리(m). 없으면 inf."""
+        """앞 범퍼(base_footprint x BUMPER)에서 로봇 폭(±0.17 m) 안 가장 가까운 LiDAR 점까지 거리(m). 없으면 inf."""
         s = self.laser
         if s is None:
             return math.inf
@@ -1675,8 +1711,8 @@ class MissionFSM(Node):
                 continue
             a = s.angle_min + i * s.angle_increment
             x, y = rng * math.cos(a) - 0.021, rng * math.sin(a)  # base_scan 은 base_footprint 뒤 2.1 cm
-            if x > 0.08 and abs(y) < 0.17:
-                best = min(best, x - 0.08)
+            if x > BUMPER and abs(y) < 0.17:
+                best = min(best, x - BUMPER)
         return best
 
     def bin_out(self):
@@ -1700,7 +1736,7 @@ class MissionFSM(Node):
         return 'ok'
 
     def place(self):
-        """칸 안에서 팔 축에 가장 가까운 점(옆벽 BIN_MARGIN, BIN_X_IN 안)을 골라 joint1 을 그쪽으로, 손가락 DROP_Z 수평으로 뻗고
+        """칸 안 점(옆벽 BIN_MARGIN 안 y 는 팔 축에 가깝게, x 는 가운데 BIN_X_MID 부터 닿는 데까지 앞으로)을 골라 joint1 을 그쪽으로, 손가락 DROP_Z 수평으로 뻗고
         PLACE_SETTLE_S 기다렸다 PLACE_LOWER 내려서 엶 -> 다시 위로 -> carry. carry -> (carry, joint1 돌림) -> 뻗기: 들고 있는 물체가
         벽 0.16 m 위로만 지나감(carry 손가락 0.37 m). 내려 놓기는 develop(12-10 pa24 캔): 위에서 바로 놓으면 캔이 튕겨 나감 1/2,
         10 cm 내려 놓으면 2/2."""
@@ -1710,11 +1746,15 @@ class MissionFSM(Node):
             self.fault('PLACE_FAILED', 'no robot pose' if r is None else f'no bin interior for {self.category}')
             return 'PUT_DOWN'
         px, py = r[0] - ARM_PIVOT * math.cos(r[2]), r[1] - ARM_PIVOT * math.sin(r[2])
-        tx = min(max(px, BIN_X_IN[0]), BIN_X_IN[1])
         ty = min(max(py, lo + BIN_MARGIN), hi - BIN_MARGIN)
-        d = math.hypot(tx - px, ty - py)
+        tx = BIN_X_MID  # 칸 가운데부터 앞으로 당기며 닿는 첫 점(12-10 사용자: 입구 쪽에 애매하게 놓임)
+        while True:
+            d = math.hypot(tx - px, ty - py)
+            high, low = drop_ik(d, DROP_Z), drop_ik(d, DROP_Z - PLACE_LOWER)
+            if (high and low) or tx <= BIN_X_IN[0]:
+                break
+            tx = max(tx - 0.01, BIN_X_IN[0])
         j1 = math.remainder(math.atan2(ty - py, tx - px) - r[2], 2 * math.pi)
-        high, low = drop_ik(d, DROP_Z), drop_ik(d, DROP_Z - PLACE_LOWER)
         if high is None or low is None or abs(j1) > 2.8:
             self.fault('PLACE_OUT_OF_REACH', f'({tx:.2f}, {ty:.2f}) {d:.2f} m from the arm, joint1 {math.degrees(j1):.0f} deg')
             return 'PUT_DOWN'
