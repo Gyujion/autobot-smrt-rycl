@@ -97,7 +97,11 @@ FAULTS = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 LATEST = QoSProfile(depth=1)
 QUIET = 0.3            # FSM 주행 전 어떤 노드에서도 /cmd_vel이 오지 않아야 하는 시간(s)
 GRIPPER_OPEN = 0.0225  # SRDF의 "open" 자세(상한 0.0229 바로 아래: 실물이 끝까지 열면 0.022908로 읽혀 한계 초과)
-GRIPPER_CLOSED = -0.0063  # 단위 m, 그리퍼가 완전히 닫히는 위치. 서보가 전류 제한 모드라 물체에 닿으면 거기서 멈춤
+GRIPPER_SHUT = -0.0063  # 단위 m, 옛 닫기 목표. 전류를 안 내보내는 드라이버에서 위치만으로 판정할 때 기준(이보다 GRASP_MARGIN 넘게 덜 닫혔으면 물체에 막힘)
+# 닫기 목표는 그보다 안쪽: 목표에 도착하면 서보가 밀기를 멈춰 쥐는 힘이 0 → 선 페트병 목(−0.0063에서 멈춤)이 매달려 흔들리다 떨어짐
+# (12-10 g_1210_174326). −0.010이면 닿은 뒤에도 계속 밀어 전류 제한까지 쥠: 선 병 0.237 A·캔 0.191·누운 팩 0.194, 집기·놓기 3/3
+# (g_1210_180209·180554·180804). URDF 하한 −0.018 안쪽
+GRIPPER_CLOSED = -0.010
 GRASP_MARGIN = 0.003  # 완전히 닫힌 위치까지 이만큼(m) 남기고 멈췄으면 물체에 막힌 것
 # 본 물체를 Nav2 장애물로(12-09 사용자: LiDAR 보다 낮은 물체를 밀다 끼임, 들고 가는 중엔 손목 카메라가 물체에 가림):
 # 후보로 SEEN_HITS 번 넘게 본 자리를 /mission/object_map(OccupancyGrid, /map 과 같은 격자)에 반지름 OBJECT_R 원으로 그려
@@ -1142,7 +1146,7 @@ class MissionFSM(Node):
         (−5.5~−6.2 mm) 위치 조건에 걸려 4/4 오판(실물 p_1209_24·27·28·32). 전류를 안 내보내는 드라이버면 위치만.
         한계: 선 페트병을 목에 걸쳐 들면 손가락이 닿지 않아 전류 0 → '못 잡음'(판정 v2 별도)."""
         if self.grip_cur is None:
-            return self.grip_pos is not None and self.grip_pos > GRIPPER_CLOSED + GRASP_MARGIN
+            return self.grip_pos is not None and self.grip_pos > GRIPPER_SHUT + GRASP_MARGIN
         return self.grip_cur >= thr
 
     def grip_state(self):
