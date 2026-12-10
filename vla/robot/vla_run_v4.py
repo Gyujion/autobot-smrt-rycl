@@ -110,8 +110,8 @@ def ckpt_name(p):
 
 
 class Runner(Node):
-    def __init__(self, img_topic):
-        super().__init__('vla_run_v4')
+    def __init__(self, img_topic, name='vla_run_v4'):
+        super().__init__(name)
         self.lock = threading.Lock()
         self.meas, self.t_js, self.img, self.t_img, self.urdf = {}, 0.0, None, 0.0, None
         self.eff = {}
@@ -248,6 +248,7 @@ def main():
     ap.add_argument('--prefix', default=None, help='--session 회차 ID 앞부분(기본 p_MMDD_, eval_unit이면 e_MMDD_)')
     ap.add_argument('--mode', default='practice', choices=['practice', 'eval_unit', 'eval_full'])
     ap.add_argument('--cond', default='', help='시험 조건 메모(물체·위치·각도 등). 예: "lying bottle 0deg center"')
+    ap.add_argument('--robot', default='pa24', help='기록용 로봇 이름(예: pa21). OFFSET·시작 자세는 pa24 실측값 그대로')
     ap.add_argument('--img-topic', default='/camera/wrist/color/image_raw/compressed')
     ap.add_argument('--send', action='store_true', help='없으면 VLA 출력 미전송(계산·기록만)')
     ap.add_argument('--goto-start', action='store_true',
@@ -361,7 +362,7 @@ def main():
     def run_trial(task, trial, cond):
         tdir = os.path.join(a.out, trial)
         os.makedirs(tdir)
-        run = dict(trial_id=trial, mode=a.mode, cond=cond, env='real', robot='pa24', send=a.send,
+        run = dict(trial_id=trial, mode=a.mode, cond=cond, env='real', robot=a.robot, send=a.send,
                    goto_start=a.goto_start, session=a.session, model=ckpt_name(ckpt), model_path=ckpt, data=DATA_REF,
                    adapter=ADAPTER, smooth=a.smooth, offset=offset, task=task,
                    speed=a.speed, dt_exec=round(dt, 3), exec_steps=a.exec_steps, max_chunks=a.max_chunks,
