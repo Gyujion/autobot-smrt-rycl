@@ -111,7 +111,9 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.1
-      movement_time_allowance: 10.0
+      # 6 s (was 10, 12-10): in tight gaps between objects MPPI rocked back and forth in place for the whole 10 s
+      # before the recoveries and a new plan (bag integ_1210_1044); give up sooner so the planner picks another way
+      movement_time_allowance: 6.0
     # 10 cm / 11 deg (was 5 cm / 6 deg): MPPI cannot place the robot to 5 cm, it sat 14 cm short of a free goal for
     # 36 s sending +-0.01 m/s, then the progress checker fired recoveries (bag 12-09 mission_1209_9). The fine work
     # after a goal is done by the FSM itself: APPROACH drives to the object, DOCK turns to the bin and drives straight
@@ -370,10 +372,13 @@ global_costmap:
       # wide, gentle slope so the planner keeps to the middle of open space: with 0.20 / 8 the cost was 0 past 0.20 m,
       # and the path ran 0.21 m past a box (inside the 0.264 m turning circle) though a 0.48 m gap was free beside it
       # (real robot bag 2026-12-04); with the 0.17 m radius: 206 at 0.22 m, 150 at 0.30 m, 0 past 0.45 m
+      # 0.28 / 10 (was 0.45 / 4, 12-10): 0.45 painted most of the 2.2 x 1.86 m arena and plans hugged nothing useful;
+      # 0.28 still covers the 0.264 m turning circle. 0.10 (12-10 test) let plans run along walls and objects, where
+      # collision_monitor zeroed cmd_vel and the robot sat still (bag integ_1210_1044)
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 4.0
-        inflation_radius: 0.45
+        cost_scaling_factor: 10.0
+        inflation_radius: 0.28
       always_send_full_costmap: true
       introspection_mode: "disabled"
 
@@ -406,7 +411,9 @@ planner_server:
       max_iterations: 1000000
       max_on_approach_iterations: 1000
       max_planning_time: 1.0
-      cost_travel_multiplier: 2.0
+      # 6 (was 2, 12-10): with the thinner 0.28 inflation, plans went through tight gaps between objects where MPPI
+      # stalled; a higher weight on inflation cost makes a longer path through open space cheaper than the gap
+      cost_travel_multiplier: 6.0
       use_final_approach_orientation: false  # true: the path ends facing its approach and Nav2 succeeds ignoring the goal yaw (Isaac 2026-12-04: bin staging reached at -130 deg, DOCK failed)
       smoother:
         max_iterations: 1000

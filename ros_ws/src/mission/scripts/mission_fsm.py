@@ -118,7 +118,8 @@ COST_FREE = 90  # 전역 costmap(0-100) 이 값 미만이면 GOTO 자리로 씀:
 # VERIFY_R 안에 다시 보이면 물체. 아니면 그 자리는 dismissed(이번 회차에 다시 안 멈춤)
 VERIFY_S, VERIFY_R = 1.0, 0.15
 # GOTO_OBJECT 진척 없음(12-09 bag: 벽 근처 물체 앞 자리에서 60 s 시간 초과 두 번): 이 시간 동안 목표까지 거리가 이만큼도 안 줄면 포기
-NO_PROGRESS_S, NO_PROGRESS_M = 30.0, 0.05
+# 15 s(12-10, 예전 30): 물체 사이 좁은 틈에서 30~37 s 씩 7 번 버티다 포기(bag integ_1210_1044). 빨리 포기하고 다음 물체 · 순찰로
+NO_PROGRESS_S, NO_PROGRESS_M = 15.0, 0.05
 # Nav2 즉시 실패(12-09 bag 1209_8 · 9: 1 s 안에 실패하면 FSM 이 0.1 s 마다 다음 순찰 점 -> 빈 반복):
 INSTANT_S = 1.0        # 이보다 빨리 끝난 실패 = 즉시 실패
 STUCK_N = 6            # 연속 즉시 실패 이만큼이면 NAV_STUCK 으로 정지(INIT)
