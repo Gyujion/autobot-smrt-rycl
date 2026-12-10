@@ -40,7 +40,10 @@ from localize import objects, points_from_depth, transform
 RESULT = QoSProfile(depth=1)
 LIDAR_WALL = 0.12      # m: 지도 벽에서 이보다 가까운 LiDAR 점은 벽(위치 추정 오차 5~10 cm 포함, 1209_10 I1 끝 0.14 m 점)
 LIDAR_CELL = 0.025     # m: LiDAR 점 묶는 격자
-LIDAR_MAX_SIZE = 0.30  # m: 이보다 큰 덩어리(사람 · 큰 장애물)는 후보 아님
+# m: 덩어리 길이(점 범위의 대각선)가 이보다 길면 후보 아님. LiDAR(0.138 m 높이)에 걸리는 재활용품은 서 있는 PET(지름 6.5 cm, 보이는
+# 호 <= 7 cm)뿐. 12-09 bag 1209_6 · 8 · 10: 장애물 상자 정면 · 비스듬히 0.18~0.23 m(일부만 보이면 0.10~0.15), 옆면만 0.05~0.07(드묾,
+# 이건 INSPECT 에서 LoRA 가 nothing). 벽은 지도에 있어 LIDAR_WALL 로 이미 빠짐
+LIDAR_MAX_SIZE = 0.08
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
@@ -160,7 +163,8 @@ class Localizer(Node):
         self.markers_pub.publish(arr)
 
     def lidar_tick(self):
-        """지도 벽에서 LIDAR_WALL 넘게 떨어진 LiDAR 점을 2.5 cm 격자로 묶어, 크기 LIDAR_MAX_SIZE 이하 덩어리의 중심(map)."""
+        """지도 벽에서 LIDAR_WALL 넘게 떨어진 LiDAR 점을 2.5 cm 격자로 묶어, 길이 LIDAR_MAX_SIZE 이하 덩어리(서 있는 PET 크기)의
+        중심(map). 장애물 상자(정면 ~20 cm)는 후보 아님."""
         s = self.scan
         if s is None or self.dist is None:
             return
@@ -188,7 +192,7 @@ class Localizer(Node):
         arr.header.frame_id, arr.header.stamp = 'map', s.header.stamp
         for idx in clusters(pts[keep], LIDAR_CELL):
             q = pts[keep][idx]
-            if len(q) >= 3 and np.ptp(q[:, 0]) <= LIDAR_MAX_SIZE and np.ptp(q[:, 1]) <= LIDAR_MAX_SIZE:
+            if len(q) >= 3 and math.hypot(np.ptp(q[:, 0]), np.ptp(q[:, 1])) <= LIDAR_MAX_SIZE:
                 pose = Pose()
                 pose.position.x, pose.position.y = float(q[:, 0].mean()), float(q[:, 1].mean())
                 pose.orientation.w = 1.0
