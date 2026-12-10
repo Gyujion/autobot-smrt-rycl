@@ -105,8 +105,9 @@ GRASP_MARGIN = 0.003  # 완전히 닫힌 위치까지 이만큼(m) 남기고 멈
 # Nav2 의 objects_layer(StaticLayer, use_maximum)가 받음. 지금 다루는 물체(TARGET_STATES 의 goal)와 로봇 NEAR_ROBOT 안은 뺌.
 OBJECT_R, OBJECT_MERGE, SEEN_HITS = 0.05, 0.10, 3
 # 로봇 둘레 이 안(물체 원 · 캡슐 가장자리까지)의 기억은 장애물 지도에서 뺌: 로봇 반지름 0.17 + OBJECT_R + 여유. 예전 0.25 는 물체
-# 중심까지라 캡슐 끝(+0.10)이 로봇에 닿아 Nav2 가 "Start occupied" 로 출발 못 함(12-09 bag mission_1209_9, 470 번)
-NEAR_ROBOT = 0.30
+# 중심까지라 캡슐 끝(+0.10)이 로봇에 닿아 Nav2 가 "Start occupied" 로 출발 못 함(12-09 bag mission_1209_9, 470 번).
+# 12-10 사용자: 0.30 은 가까운 낮은 물체(LiDAR 아래)를 너무 일찍 지워 밟고 지나감 -> 0.24(로봇 0.17 + OBJECT_R 0.05 + 0.02)
+NEAR_ROBOT = 0.24
 # 보이는 범위인데 안 보이면 지움(12-09 사용자): 정지 상태에서 팔이 PATROL · observe 자세(joint1 0)이고 기억한 물체가 카메라가
 # 확실히 보는 범위(VIEW 의 안쪽) 안인데 후보 메시지 MISS_FORGET 번 연속 안 나오면 기억 · 장애물에서 지움. VIEW 는 URDF FK 로
 # 계산한 바닥 사다리꼴(base_footprint, 앞 x 가까운 끝 · 반폭, 먼 끝 · 반폭)

@@ -42,6 +42,7 @@ ARGS = {'fake': ('all', 'all | ai | none'),
         'vlm_adapter': ('', 'fake:=none: VLM LoRA folder (or $VLM_ADAPTER); empty = lora_v2/epoch_3 if present, none = no LoRA'),
         'vla_python': ('', 'fake:=none: VLA venv python (or $VLA_PYTHON)'),
         'vla_policy': ('', 'fake:=none: SmolVLA pretrained_model dir (or $VLA_POLICY)'),
+        'vla_chunks': ('8', 'fake:=none: VLA v4 chunks per approach (vla_node --max-chunks; 12-10 Isaac lying bottle still moving at 6)'),
         'stop_before': ('', 'test: mission_fsm halts instead of entering this state, e.g. CONFIRM (INIT..INSPECT)'),
         'wrist': ('/camera/wrist', 'fake:=none: D435 topic prefix; /camera for a Pi on develop (no /camera/wrist remap)')}
 
@@ -76,7 +77,8 @@ def nodes(context):
         if arg['vla_policy'] or os.environ.get('VLA_POLICY'):  # 체크포인트가 없으면 PICK 없이(PICK 에서 NO_VLA)
             out.append(Node(package='recycling_manipulation', executable='vla_node.py', parameters=params,
                             output='screen', remappings=cam,
-                            arguments=opt('--python', arg['vla_python']) + opt('--policy', arg['vla_policy'])))
+                            arguments=opt('--python', arg['vla_python']) + opt('--policy', arg['vla_policy'])
+                            + opt('--max-chunks', arg['vla_chunks'])))
     return out
 
 

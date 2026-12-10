@@ -21,6 +21,9 @@ wall_clearance(지도 점유 셀에서 떨어질 거리, m), bin_zone_x(이 x �
 바닥 위 점. Nav2 collision_monitor 의 두 번째 입력(LiDAR 는 시뮬에서 0.4 m 안, 실물에서도 12.8 cm 아래 낮은 물체를 못 봄).
 /mission/state 가 GUARD_STATES 일 때만 점을 내고, 그 밖(APPROACH · PICK: 목표에 일부러 다가감, NAV_TO_BIN · DOCK: 팔이 carry
 라 앞을 안 봄 · 수거함 벽에 붙음, SCAN: 팔이 옆을 봄)에는 빈 구름을 냄(collision_monitor 쪽 source_timeout 0: 마지막 구름이 남음).
+12-10 바닥: /perception/depth_floor(PointCloud2, base_footprint) = 같은 상자 안 바닥 점(|z| < FLOOR_Z). Nav2 지역 costmap 의
+depth_layer 가 depth_obstacles 로 표시하고 이 점까지의 광선으로 지움(장애물 레이어 표시는 시간으로 안 사라짐: 바닥이 다시 보이면
+지워짐). GUARD_STATES 밖이면 상자 전체 격자를 바닥으로 내서 남은 표시를 지움(집은 물체 · 수거함 앞에서 MPPI 가 막히지 않게).
 """
 import json
 import math
@@ -47,6 +50,7 @@ RESULT = QoSProfile(depth=1)
 # 0.55 까지 = 0.1 m/s 로 1 s(collision_monitor time_before_collision) 넘게 여유. z 0.04 부터 = 바닥 기울기 · 잡음(1~2 cm) 위
 GUARD_BOX = ((0.10, 0.55), (-0.22, 0.22), (0.04, 0.40))
 GUARD_STATES = ('PATROL', 'GOTO_OBJECT', 'RETURN_HOME')
+FLOOR_Z, FLOOR_EVERY, FLOOR_GRID = 0.02, 4, 0.03  # 바닥 점 높이 한계(m) · 바닥 점 솎기 · GUARD_STATES 밖에서 내는 격자 간격(m)
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
@@ -75,7 +79,8 @@ class Localizer(Node):
         # base 앞 0.24 m 정면) 물체의 앞쪽 절반을 가려 위치가 +2 cm 밀림 -> 기본은 가리지 않음(빈 상자). 처진 케이블처럼 ROI 안에
         # 들어오는 로봇 부품이 실물에서 보이면 그것만 가림. 측정 도구 handoff_tools/measure_gripper_mask.py
         self.mask_boxes = list(p('gripper_mask', [0.0, 0.0, 0.0, 0.0]).value)
-        self.wall_clearance = p('wall_clearance', 0.06).value
+        # 12-10 Isaac: 0.06 은 위쪽 벽 · I2 끝(벽에서 0.06~0.10 m)을 후보로 올려 순찰이 멈추고 코너로 헛걸음 -> 0.12
+        self.wall_clearance = p('wall_clearance', 0.12).value
         self.bin_zone_x = p('bin_zone_x', 1.85).value  # map_6: 수거함 입구 x 1.95, 칸막이 끝 1.95~2.05
         rate = p('rate', 5.0).value
         self.tf = Buffer()
@@ -90,19 +95,28 @@ class Localizer(Node):
         self.debug_pub = self.create_publisher(String, '/perception/candidates_debug', 10)
         self.markers_pub = self.create_publisher(MarkerArray, '/perception/candidate_markers', 10)
         self.guard_pub = self.create_publisher(PointCloud2, '/perception/depth_obstacles', 10)
+        self.floor_pub = self.create_publisher(PointCloud2, '/perception/depth_floor', 10)
+        (x0, x1), (y0, y1), _ = GUARD_BOX
+        self.box_floor = [(float(x), float(y), 0.0) for x in np.arange(x0, x1, FLOOR_GRID) for y in np.arange(y0, y1, FLOOR_GRID)]
         self.state = ''
         self.create_subscription(String, '/mission/state', lambda m: setattr(self, 'state', m.data), LATCHED)
         self.create_timer(1.0 / rate, self.tick)
 
     def publish_guard(self, p_base, stamp):
-        """로봇 바로 앞 바닥 위 점(GUARD_STATES 에서만, 아니면 빈 구름). p_base None = 이번에 깊이 없음."""
+        """로봇 바로 앞 바닥 위 점(GUARD_STATES 에서만, 아니면 빈 구름)과 같은 상자 안 바닥 점(GUARD_STATES 밖이면 상자 격자).
+        p_base None = 이번에 깊이 없음."""
         header = Header(frame_id='base_footprint', stamp=stamp)
-        pts = []
-        if self.state in GUARD_STATES and p_base is not None:
-            (x0, x1), (y0, y1), (z0, z1) = GUARD_BOX
-            x, y, z = p_base.T
-            pts = p_base[(x > x0) & (x < x1) & (y > y0) & (y < y1) & (z > z0) & (z < z1)]
+        pts, floor = [], self.box_floor
+        if self.state in GUARD_STATES:
+            floor = []
+            if p_base is not None:
+                (x0, x1), (y0, y1), (z0, z1) = GUARD_BOX
+                x, y, z = p_base.T
+                inside = (x > x0) & (x < x1) & (y > y0) & (y < y1)
+                pts = p_base[inside & (z > z0) & (z < z1)]
+                floor = p_base[inside & (np.abs(z) < FLOOR_Z)][::FLOOR_EVERY]
         self.guard_pub.publish(create_cloud_xyz32(header, [tuple(map(float, q)) for q in pts]))
+        self.floor_pub.publish(create_cloud_xyz32(header, [tuple(map(float, q)) for q in floor]))
 
     def on_map(self, msg):
         from scipy.ndimage import distance_transform_edt
