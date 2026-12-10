@@ -1107,8 +1107,10 @@ class MissionFSM(Node):
         if result in ('STALE', 'STUCK'):
             return self.halt(result)
         if result != 'SUCCEEDED':
-            # 12-10 사용자: 다가가지 못하면 팔을 patrol 로 들어(바닥 0.15~0.94 m) 보이면 그 자리에서 INSPECT
-            if 'patrol' in self.arm_poses and self.move_arm('patrol') and self.in_view(gx, gy):
+            # 12-10 사용자: 다가가지 못하면 팔을 patrol 로 들어(바닥 0.15~0.94 m) 보이면 그 자리에서 INSPECT.
+            # 가다가 막힌 경우만(REJECTED 등 Nav2 가 목표를 못 받은 경우는 제자리에서 같은 물체를 되풀이해 봄: 12-10 Isaac)
+            if (result in ('NO_PROGRESS', 'TIMEOUT', 'ABORTED') and 'patrol' in self.arm_poses
+                    and self.move_arm('patrol') and self.in_view(gx, gy)):
                 self.event(f'goto object {result}: inspecting ({gx:.2f}, {gy:.2f}) from here with the arm up')
                 return self.arrived()
             self.fault('NAV_FAILED', f'goto object {result}')
