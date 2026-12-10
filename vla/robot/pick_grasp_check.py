@@ -66,6 +66,8 @@ def main():
     ap.add_argument('--lower-time', type=float, default=2.0, help='위 ↔ 아래 이동 시간(s)')
     ap.add_argument('--place-settle', type=float, default=0.0,
                     help='놓기 자세 도착(궤적 결과) 뒤 그리퍼 열기 전 대기(s). 0 = FSM place()와 같음')
+    ap.add_argument('--close-pos', type=float, default=None,
+                    help='그리퍼 닫기 목표(m, 기본 = FSM GRIPPER_CLOSED −0.0063). 더 작게(예: −0.010) 주면 물체에 닿은 뒤에도 계속 밀어 쥐는 힘이 커짐(URDF 하한 −0.018)')
     ap.add_argument('--scan', action='store_true', help='들기 전·후 /scan 비교(carry 자세 라이다 가림 확인)')
     ap.add_argument('--fsm-dir', default=os.path.expanduser('~/git/team_project/autobot-held/ros_ws/src/mission/scripts'))
     ap.add_argument('--out', default=os.path.expanduser('~/autobot_data/vla_runs'))
@@ -188,7 +190,10 @@ def main():
         if not res.success:
             run['result'] = 'pick_failed'
         else:
-            traj(grip, ['gripper_left_joint'], [F.GRIPPER_CLOSED], 1.5); time.sleep(0.5)
+            close_pos = F.GRIPPER_CLOSED if a.close_pos is None else a.close_pos
+            if not -0.0175 <= close_pos <= 0.0: raise RuntimeError(f'--close-pos {close_pos} 범위 밖(−0.0175~0)')
+            run['close_pos_cmd'] = close_pos
+            traj(grip, ['gripper_left_joint'], [close_pos], 1.5); time.sleep(0.5)
             p1, c1 = gripper()
             h1 = c1 is not None and c1 >= held_a
             run.update(closed_pos=p1, closed_effort=c1, held_close=h1)
