@@ -156,6 +156,11 @@ UNDOCK_M = 0.30
 # 한계 ±162° -> 바로 뒤 약 36° 는 안 봄, 다른 순찰 점이 메움). 바퀴 회전 중 후보는 영상 · TF 시각이 어긋나 가짜가 많았음(12-09 bag)
 SCAN_J1 = [math.radians(a) for a in (-150, -100, -50, 0, 50, 100, 150)]
 SWEEP_W = 1.2          # joint1 을 돌리는 속도(rad/s), 한 칸(50°) 약 0.7 s
+# 12-10 사용자: GOTO_OBJECT 중 손목 카메라가 물체에 시선 고정(joint1), 가까우면 차체 대신 팔을 돌려 봄
+J1_X = -0.080          # base_footprint 에서 joint1 축의 x(m): URDF base_fixed -0.092 + joint1 0.012
+GAZE_MAX = math.radians(60)  # 주행 중 시선 고정 joint1 한계: observe 팔(앞 0.3 m)이 차체 옆으로 너무 나가 벽에 닿지 않게
+GAZE_DT, GAZE_STEP, GAZE_T = 0.3, math.radians(3), 0.5  # 시선 명령 간격(s) · 이보다 작은 변화는 안 보냄 · 도달 시간(s)
+LOOK_MAX = math.radians(90)  # 탐색 중 물체가 STANDOFF + NEAR 안이면 이 각 안에서 팔(joint1)만 돌려 INSPECT
 SETTLE = 0.5           # 로봇 · 팔이 멈추고 이 시간(s)이 지난 뒤의 후보만 셈(Wi-Fi 영상 지연 포함)
 LOOK = 0.8             # 각 각에서 후보를 모으는 시간(s), localizer 5 Hz 로 약 4 장
 MOVING_V, MOVING_W, MOVING_J = 0.02, 0.10, 0.004  # 이보다 크면 움직임: /odom m/s · rad/s, /joint_states 팔 관절 한 메시지 사이 rad
@@ -225,6 +230,7 @@ class MissionFSM(Node):
         self.started, self.waiting, self.initial_sent = threading.Event(), False, False
         self.last_cmd_vel = self.scan_t = self.odom_t = self.joints_t = self.candidates_t = self.moved_t = 0.0
         self.arm_q = {}  # 팔 관절 마지막 위치(움직임 판정)
+        self.gaze_t, self.gaze_j1 = 0.0, None  # 시선 고정: 마지막 명령 시각 · joint1
         self.laser, self.odom_xy, self.odom_yaw = None, None, 0.0
         self.nav_error, self.instant_fails = '', 0
         self.nav_goal = self.nav_result = None
@@ -607,9 +613,9 @@ class MissionFSM(Node):
         p = msg.feedback.current_pose.pose.position
         self.distance = math.hypot(self.goal_xy[0] - p.x, self.goal_xy[1] - p.y)
 
-    def drive(self, goal, watch=False, progress=False, near=0.0):
+    def drive(self, goal, watch=False, progress=False, near=0.0, gaze=None):
         """Nav2 주행. 목표가 장애물 위면 GOAL_SHIFT 안 빈 칸으로 옮기고(GOAL_MOVED), 1 s 안에 끝난 실패는 원인별로 처리
-        (instant_failure). near > 0 이면 그만큼 가까우면 도착(SUCCEEDED)."""
+        (instant_failure). near > 0 이면 그만큼 가까우면 도착(SUCCEEDED). gaze = map (x, y) 면 가는 동안 손목 카메라가 그쪽을 봄."""
         gx, gy = goal.pose.position.x, goal.pose.position.y
         if not self.free(gx, gy):
             moved = self.free_near(gx, gy)
@@ -618,7 +624,7 @@ class MissionFSM(Node):
                 goal.pose.position.x, goal.pose.position.y = moved
         for attempt in range(2):  # Start occupied 면 뒤로 빠진 뒤 한 번 더(물체를 바로 blacklisted 로 버리지 않게)
             start = self.t()
-            result = self.drive_once(goal, watch, progress, near)
+            result = self.drive_once(goal, watch, progress, near, gaze)
             if result in ('SUCCEEDED', 'CANDIDATE', 'STALE', 'SHUTDOWN') or self.t() - start > INSTANT_S:
                 self.instant_fails = 0
                 return result
@@ -679,7 +685,7 @@ class MissionFSM(Node):
                 return ok[0]
         return None
 
-    def drive_once(self, goal, watch=False, progress=False, near=0.0):
+    def drive_once(self, goal, watch=False, progress=False, near=0.0, gaze=None):
         """SUCCEEDED, CANDIDATE(감시 중 새 후보가 확인되어 목표 취소), STALE, TIMEOUT, NO_PROGRESS(progress=True 이고
         NO_PROGRESS_S 동안 목표까지 거리가 NO_PROGRESS_M 도 안 줆) 또는 Nav2의 결과를 반환."""
         if not self.nav_start(goal):
@@ -689,6 +695,8 @@ class MissionFSM(Node):
         best, best_t = math.inf, self.t()
         self.nav_error = ''
         while not self.nav_result.done():
+            if gaze:
+                self.gaze(*gaze)
             if near and self.distance < near:
                 self.stop_nav()
                 return 'SUCCEEDED'
@@ -801,6 +809,34 @@ class MissionFSM(Node):
             self.fault('ARM_FAILED', f'scan joint1 {math.degrees(j1):.0f} deg not reached')
             return False
         return True
+
+    def bearing_j1(self, gx, gy):
+        """map (gx, gy) 를 손목 카메라가 정면으로 보는 joint1(rad, joint1 축 기준 방위). TF 가 없으면 None."""
+        r = self.robot()
+        if r is None:
+            return None
+        c, s = math.cos(r[2]), math.sin(r[2])
+        bx, by = c * (gx - r[0]) + s * (gy - r[1]), -s * (gx - r[0]) + c * (gy - r[1])
+        return math.atan2(by, bx - J1_X)
+
+    def gaze(self, gx, gy):
+        """주행 중 시선 고정: observe 자세에서 joint1 만 물체 쪽으로(GAZE_MAX 안). 결과를 기다리지 않고 GAZE_DT 마다 목표만 보냄."""
+        pose = self.arm_poses.get('observe')
+        if not pose or self.t() - self.gaze_t < GAZE_DT:
+            return
+        j1 = self.bearing_j1(gx, gy)
+        if j1 is None:
+            return
+        j1 = max(-GAZE_MAX, min(GAZE_MAX, j1))
+        self.gaze_t = self.t()
+        if self.gaze_j1 is not None and abs(j1 - self.gaze_j1) < GAZE_STEP:
+            return
+        joints = dict(pose, joint1=j1)
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = list(joints)
+        goal.trajectory.points = [self.point(joints.values(), GAZE_T)]
+        self.arm.send_goal_async(goal)
+        self.gaze_j1, self.arm_at = j1, None  # 이름 있는 자세가 아님: 다음 move_arm 이 다시 보냄
 
     def open_gripper(self):
         """완전히 엶(GRIPPER_OPEN). /joint_states 로 이미 열려 있으면 명령을 다시 보내지 않음."""
@@ -1095,6 +1131,12 @@ class MissionFSM(Node):
         gx, gy = self.goal
         r = self.robot() or (gx - STANDOFF, gy, 0.0)
         heading = math.atan2(gy - r[1], gx - r[0])
+        if self.surveying and 'observe' in self.arm_poses and math.hypot(gx - r[0], gy - r[1]) < STANDOFF + NEAR:
+            # 12-10 사용자: 이미 가까우면 차체를 물체 정면으로 돌리지 않고 팔(joint1)을 돌려 내려다봄(탐색 = 판별만)
+            j1 = self.bearing_j1(gx, gy)
+            if j1 is not None and abs(j1) <= LOOK_MAX and self.turn_wrist(self.arm_poses['observe'], j1):
+                self.event(f'object ({gx:.2f}, {gy:.2f}) close: looking with joint1 {math.degrees(j1):.0f} deg')
+                return self.arrived()
         axis = self.lying_axis(gx, gy)
         aligned = axis is None or abs(math.remainder(heading - axis, math.pi)) < math.radians(LYING_TOL)
         if aligned and math.hypot(gx - r[0], gy - r[1]) < STANDOFF + NEAR:  # 이미 충분히 가까움: 후보 쪽으로만 회전
@@ -1103,7 +1145,8 @@ class MissionFSM(Node):
             sx, sy = r[0], r[1]
         else:
             sx, sy, heading = self.standoff(gx, gy, heading)
-        result = self.drive(self.pose(sx, sy, heading), progress=True, near=GOTO_NEAR)
+        self.gaze_j1 = None
+        result = self.drive(self.pose(sx, sy, heading), progress=True, near=GOTO_NEAR, gaze=(gx, gy))
         if result in ('STALE', 'STUCK'):
             return self.halt(result)
         if result != 'SUCCEEDED':
