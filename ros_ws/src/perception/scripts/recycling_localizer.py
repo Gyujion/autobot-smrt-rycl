@@ -17,6 +17,10 @@ wall_clearance(지도 점유 셀에서 떨어질 거리, m), bin_zone_x(이 x �
 위치로만 빼는 것: 지도 벽 근처(wall_clearance), 수거함 칸 안(bin_zone_x).
 디버그(bag · RViz): /perception/candidates_debug(JSON, 군집마다 크기 · 판정) · /perception/candidate_markers
 (MarkerArray: 초록 = 후보, 빨강 = 뺀 것 + 이유).
+12-10 깊이 가드: /perception/depth_obstacles(PointCloud2, base_footprint) = 같은 깊이 프레임에서 로봇 바로 앞(GUARD_BOX)
+바닥 위 점. Nav2 collision_monitor 의 두 번째 입력(LiDAR 는 시뮬에서 0.4 m 안, 실물에서도 12.8 cm 아래 낮은 물체를 못 봄).
+/mission/state 가 GUARD_STATES 일 때만 점을 내고, 그 밖(APPROACH · PICK: 목표에 일부러 다가감, NAV_TO_BIN · DOCK: 팔이 carry
+라 앞을 안 봄 · 수거함 벽에 붙음, SCAN: 팔이 옆을 봄)에는 빈 구름을 냄(collision_monitor 쪽 source_timeout 0: 마지막 구름이 남음).
 """
 import json
 import math
@@ -27,17 +31,22 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Pose, PoseArray, PoseStamped
 from nav_msgs.msg import OccupancyGrid
-from std_msgs.msg import String
+from std_msgs.msg import Header, String
 from visualization_msgs.msg import Marker, MarkerArray
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, CompressedImage
+from sensor_msgs.msg import CameraInfo, CompressedImage, PointCloud2
+from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
 from tf2_ros import Buffer, TransformListener
 
 from localize import objects, points_from_depth, transform
 
 RESULT = QoSProfile(depth=1)
+# 깊이 가드: base_footprint 기준 x(앞) · y(옆) · z(바닥 위) 범위(m). x 0.10 부터 = 그리퍼 손가락(앞 0.06 m 이하) 제외,
+# 0.55 까지 = 0.1 m/s 로 1 s(collision_monitor time_before_collision) 넘게 여유. z 0.04 부터 = 바닥 기울기 · 잡음(1~2 cm) 위
+GUARD_BOX = ((0.10, 0.55), (-0.22, 0.22), (0.04, 0.40))
+GUARD_STATES = ('PATROL', 'GOTO_OBJECT', 'RETURN_HOME')
 LATCHED = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
 
@@ -80,7 +89,20 @@ class Localizer(Node):
         self.nearest = self.create_publisher(PoseStamped, '/perception/recycling_pose', RESULT)
         self.debug_pub = self.create_publisher(String, '/perception/candidates_debug', 10)
         self.markers_pub = self.create_publisher(MarkerArray, '/perception/candidate_markers', 10)
+        self.guard_pub = self.create_publisher(PointCloud2, '/perception/depth_obstacles', 10)
+        self.state = ''
+        self.create_subscription(String, '/mission/state', lambda m: setattr(self, 'state', m.data), LATCHED)
         self.create_timer(1.0 / rate, self.tick)
+
+    def publish_guard(self, p_base, stamp):
+        """로봇 바로 앞 바닥 위 점(GUARD_STATES 에서만, 아니면 빈 구름). p_base None = 이번에 깊이 없음."""
+        header = Header(frame_id='base_footprint', stamp=stamp)
+        pts = []
+        if self.state in GUARD_STATES and p_base is not None:
+            (x0, x1), (y0, y1), (z0, z1) = GUARD_BOX
+            x, y, z = p_base.T
+            pts = p_base[(x > x0) & (x < x1) & (y > y0) & (y < y1) & (z > z0) & (z < z1)]
+        self.guard_pub.publish(create_cloud_xyz32(header, [tuple(map(float, q)) for q in pts]))
 
     def on_map(self, msg):
         from scipy.ndimage import distance_transform_edt
@@ -134,6 +156,8 @@ class Localizer(Node):
 
     def tick(self):
         depth, info = self.depth, self.info
+        if self.state not in GUARD_STATES:  # 가드 꺼짐: 깊이가 없어도 빈 구름(남아 있던 점 지움)
+            self.publish_guard(None, self.get_clock().now().to_msg())
         if depth is None or info is None:
             return
         # compressedDepth(Wi-Fi): 12 바이트 헤더(형식 · 양자화 파라미터) 뒤에 16UC1 PNG(mm), 무손실
@@ -156,7 +180,10 @@ class Localizer(Node):
                 return
         pts, edge = points_from_depth(d, info.k, mask=self.mask(*d.shape), edges=True)
         t = cam.transform
-        found = objects(transform(pts, quat_matrix(t.rotation), [t.translation.x, t.translation.y, t.translation.z]), edge)
+        p_base = transform(pts, quat_matrix(t.rotation), [t.translation.x, t.translation.y, t.translation.z])
+        if self.state in GUARD_STATES:
+            self.publish_guard(p_base, depth.header.stamp)
+        found = objects(p_base, edge)
         b = base.transform
         rb, tb = quat_matrix(b.rotation), np.array([b.translation.x, b.translation.y, b.translation.z])
         base_yaw = math.atan2(rb[1, 0], rb[0, 0])

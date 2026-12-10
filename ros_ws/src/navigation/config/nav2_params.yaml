@@ -545,12 +545,24 @@ collision_monitor:
       min_points: 4
       visualize: true
       enabled: true
-    observation_sources: ["scan"]
+    observation_sources: ["scan", "depth"]
     scan:
       type: "scan"
       topic: "scan"
       min_height: 0.05
       max_height: 2.0
+      enabled: true
+      exclusion_zones: ["robot_body"]
+    # wrist D435 points just ahead of the robot (recycling_localizer /perception/depth_obstacles, 12-10): the LiDAR misses
+    # objects below its 12.8 cm plane, and in Isaac everything inside 0.4 m (bag sim_1210_1445: the robot touched a wall).
+    # The localizer sends points only in PATROL / GOTO_OBJECT / RETURN_HOME and an empty cloud otherwise.
+    # source_timeout 0: no localizer (fake:=ai) or a late frame must not stop the robot; the last cloud stands
+    depth:
+      type: "pointcloud"
+      topic: "/perception/depth_obstacles"
+      min_height: 0.04
+      max_height: 0.40
+      source_timeout: 0.0
       enabled: true
       exclusion_zones: ["robot_body"]
     # LiDAR hits on the robot itself (the arm base link1/link2, ~5 cm behind base_scan, 12-09) lie inside the footprint
