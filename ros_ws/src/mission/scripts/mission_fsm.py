@@ -111,7 +111,9 @@ BIN_TAGS = {30: 'can', 31: 'pet', 32: 'carton'}
 WRIST_COLOR = '/camera/wrist/color/image_raw/compressed'
 STANDOFF_CLEAR = 0.25  # GOTO 자리와 다른 물체 사이 최소(m): Nav2 전역 robot_radius 0.17 + OBJECT_R 0.05 + 여유
 TARGET_STATES = ('GOTO_OBJECT', 'INSPECT', 'REINSPECT', 'CONFIRM', 'APPROACH', 'PICK')
-HELD_A = 0.1  # 단위 A. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 빈손으로 끝까지 닫힘은 0.02 A 이하(12-05 teleop · 시뮬)
+HELD_A = 0.1  # 단위 A. 닫은 직후 판정. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 실물 12-09·12-10: 물체 0.139~0.245, 빈손 −0.024~0.030
+HELD_LIFT_A = 0.025  # 단위 A. carry로 든 뒤 판정. 실물: 물체 0.046~0.234(찌그러진 팩은 들면 0.05~0.08로 떨어짐), 빈손 0.000
+LIFT_SETTLE_S = 2.0  # carry 도착 후 판정까지 기다리는 시간(s). 0.3 s는 팔이 흔들리는 중이라 전류가 안정되지 않음(실물은 2 s 뒤 값으로 측정)
 ARM_TIME = 3.0         # 프리셋 자세로 이동하는 시간(s)
 CONFIRM_HITS = 3       # PATROL을 멈추기 위해 같은 위치의 후보가 연속 검출되어야 하는 횟수
 SAME = 0.25            # 단위 m: 기억한 물체와 이 거리 이내인 후보는 같은 물체로 판단
@@ -1081,14 +1083,16 @@ class MissionFSM(Node):
         if not self.holding():
             return False, f'grasp: {self.grip_state()}'
         self.move_arm('carry')
-        time.sleep(0.3)
-        return (True, '') if self.holding() else (False, f'slipped while lifting: {self.grip_state()}')
+        time.sleep(LIFT_SETTLE_S)
+        return (True, '') if self.holding(HELD_LIFT_A) else (False, f'slipped while lifting: {self.grip_state()}')
 
-    def holding(self):
-        """완전히 닫히기 전에 멈췄고 전류가 HELD_A 이상(전류를 안 내보내는 드라이버면 위치만)."""
-        if self.grip_pos is None or self.grip_pos <= GRIPPER_CLOSED + GRASP_MARGIN:
-            return False
-        return self.grip_cur is None or self.grip_cur >= HELD_A
+    def holding(self, thr=HELD_A):
+        """그리퍼 전류(부호 있음)가 thr 이상이면 잡음. 위치 조건은 쓰지 않음: 찌그러진 팩은 거의 끝까지 닫혀
+        (−5.5~−6.2 mm) 위치 조건에 걸려 4/4 오판(실물 p_1209_24·27·28·32). 전류를 안 내보내는 드라이버면 위치만.
+        한계: 선 페트병을 목에 걸쳐 들면 손가락이 닿지 않아 전류 0 → '못 잡음'(판정 v2 별도)."""
+        if self.grip_cur is None:
+            return self.grip_pos is not None and self.grip_pos > GRIPPER_CLOSED + GRASP_MARGIN
+        return self.grip_cur >= thr
 
     def grip_state(self):
         pos = 'no gripper' if self.grip_pos is None else f'{self.grip_pos * 1000:.1f} mm'
