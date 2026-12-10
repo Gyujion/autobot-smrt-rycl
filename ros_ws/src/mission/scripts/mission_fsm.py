@@ -139,12 +139,13 @@ TARGET_STATES = ('APPROACH', 'PICK')
 HELD_A = 0.1  # 단위 A. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 빈손으로 끝까지 닫힘은 0.02 A 이하(12-05 teleop · 시뮬)
 # 무게(팔 처짐 · joint3 전류) 판정은 안 씀: 12-10 pa06 VLA v4 선 캔 3 회 모두 그리퍼 0.012~0.014 m · 0.21~0.22 A 로 잡았는데
 # 빈 캔 2 회는 무게 판정 False(joint3 처짐 +0.016), 든 캔만 True(-0.145). 가벼운 재활용품은 무게로 못 가림
-ARM_TIME = 3.0         # 프리셋 자세로 이동하는 시간(s)
+ARM_TIME = 2.0         # 프리셋 자세로 이동하는 시간(s). 12-10 사용자: 3.0 은 너무 느림
 CONFIRM_HITS = 3       # PATROL을 멈추기 위해 같은 위치의 후보가 연속 검출되어야 하는 횟수
 SAME = 0.25            # 단위 m: 기억한 물체와 이 거리 이내인 후보는 같은 물체로 판단
 STANDOFF = 0.30        # INSPECT 시 물체와 base_footprint 사이 거리(m). observe = x 자세는 base 0.07~0.61 m 바닥이 보임. 12-08: 시연 첫 프레임
                        # (물체 0.10~0.26 m)과 비슷한 구도로 VLM 에 보이도록 0.45 -> 0.30(Isaac: localizer 0.30, 손가락에 안 가림)
 NEAR = 0.10            # 물체까지 STANDOFF + NEAR 안이면 GOTO_OBJECT 는 회전만(짧은 Nav2 목표가 뒤로 가거나 제자리 도는 것 방지)
+GOTO_NEAR = 0.12       # GOTO_OBJECT 자리까지 남은 거리가 이보다 작으면 도착(12-10 Isaac: 0.10 m 앞에서 미세 조정하다 NO_PROGRESS)
 HOLD = 0.7             # INSPECT에서 판단을 보류하는 VLM 확률 임계값(SESSION_HANDOFF 3.4)
 PICK_X = 0.18          # APPROACH 종료 시 물체의 base_footprint 전방 거리(m): 실물 시연 끝 자세 FK 중앙값(12-08, 0.10~0.26)
 STOP_RANGE = 0.12      # 단위 m: LiDAR가 전방에서 이보다 가까운 물체를 보면 APPROACH 정지
@@ -1095,10 +1096,14 @@ class MissionFSM(Node):
             sx, sy = r[0], r[1]
         else:
             sx, sy, heading = self.standoff(gx, gy, heading)
-        result = self.drive(self.pose(sx, sy, heading), progress=True)
+        result = self.drive(self.pose(sx, sy, heading), progress=True, near=GOTO_NEAR)
         if result in ('STALE', 'STUCK'):
             return self.halt(result)
         if result != 'SUCCEEDED':
+            # 12-10 사용자: 다가가지 못하면 팔을 patrol 로 들어(바닥 0.15~0.94 m) 보이면 그 자리에서 INSPECT
+            if 'patrol' in self.arm_poses and self.move_arm('patrol') and self.in_view(gx, gy):
+                self.event(f'goto object {result}: inspecting ({gx:.2f}, {gy:.2f}) from here with the arm up')
+                return self.arrived()
             self.fault('NAV_FAILED', f'goto object {result}')
             self.remember(gx, gy, '', 'blacklisted')
             return 'PATROL'
