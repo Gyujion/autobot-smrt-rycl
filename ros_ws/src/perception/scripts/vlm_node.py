@@ -6,15 +6,16 @@
 저장 위치: autobot-smrt-rycl/ros_ws/src/perception/scripts/vlm_node.py.
 요청 시 TF와 camera_info로 map 목표 위치를 투영하여 최신 손목 컬러 영상을 대상 주변으로 자른다.
 대상이 시야 밖이면 전체 영상을 사용한다. vlm_worker.py 가 "What is this object?" → "The object is a ..." 뒤에 올
-종류(can | bottle | carton | none) 점수를 낸다(판정 방식은 vlm_worker 설명). VLM 가상환경의 Python으로 실행하며 JSON 한 줄씩 주고받는다.
+종류(can | bottle | carton | box | none) 점수를 낸다(판정 방식은 vlm_worker 설명). VLM 가상환경의 Python으로 실행하며 JSON 한 줄씩 주고받는다.
 판정(팀 규칙, 12-08): 1 등이 none 이거나 1·2 등 차이가 --margin(기본 0.2) 미만이면 '모름' = category '' · confidence 0
-  -> FSM 이 REINSPECT(두 번이면 UNKNOWN_OBJECT). 그 밖이면 category(can | pet | carton, bottle = pet) · confidence 1.
-  물체 유무는 깊이(localizer 후보)로 이미 정해졌으므로 present 는 항상 true: VLM 으로 '없음' 을 판정하지 않음
-  (VLM 은 잡음 영상에도 자신 있게 답함, 팀 VLM 문서 1-1).
+  -> FSM 이 REINSPECT(두 번이면 UNKNOWN_OBJECT). 그 밖이면 category(can | pet | carton | box, bottle = pet, box = 장애물 상자) · confidence 1.
+  12-09: LoRA(--adapter, 객관식)면 1 등 nothing 이 차이 --margin 이상일 때 present false(물체 없음, FSM ignored).
+  주관식(어댑터 없음)은 빈 바닥을 못 가려(0 %) 예전처럼 present 항상 true.
 pose는 localizer가 검출한 목표에서 0.15 m 이내 후보를 사용하고, 없으면 요청 목표를 그대로 사용한다.
 모델이 무거워 매 프레임 실행하지 않고 요청이 있을 때만 추론한다(약 1.2 s).
 --ask (또는 VLM_ASK=1): 기록용으로 자유 답도 생성해 로그에 남김(판정에는 안 씀, +0.3 s).
 --save DIR (또는 VLM_SAVE): 판정에 쓴 영상과 점수를 DIR 에 저장(시험용).
+디버그 토픽(bag): /perception/inspect_image(판정에 쓴 손목 컬러 그대로) · /perception/inspect_result(JSON: 점수 · 자른 영역 · 결과).
 """
 import argparse
 import base64
@@ -36,10 +37,11 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from recycling_interfaces.srv import Inspect
 from sensor_msgs.msg import CameraInfo, CompressedImage
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
-CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton'}  # vlm_worker 종류(VLA 단어) -> FSM 분류
+CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton', 'box': 'box'}  # vlm_worker 종류 -> FSM 분류(box = 장애물 상자)
 CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
 TIMEOUT = 30.0  # 응답 한 번의 제한 시간(s)(동의어 15 개 점수 약 1.2 s + --ask 면 자유 답)
 
@@ -52,9 +54,10 @@ def quat_matrix(q):
 
 
 class Worker:
-    def __init__(self, python):
+    def __init__(self, python, adapter=''):
         env = {k: v for k, v in os.environ.items() if k not in ('PYTHONPATH', 'AMENT_PREFIX_PATH')}
-        self.proc = subprocess.Popen([python, '-I', str(HERE / 'vlm_worker.py')], stdin=subprocess.PIPE,
+        cmd = [python, '-I', str(HERE / 'vlm_worker.py')] + (['--adapter', adapter] if adapter else [])
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, env=env)
         self.lock = threading.Lock()
         self.ready = self.read(180.0)
@@ -82,9 +85,10 @@ class Worker:
 
 
 class VlmNode(Node):
-    def __init__(self, worker, ask=False, save=None, margin=0.2):
+    def __init__(self, worker, ask=False, save=None, margin=0.2, adapter=''):
         super().__init__('vlm_node')
         self.worker, self.ask, self.save, self.n, self.margin = worker, ask, save, 0, margin
+        self.adapter = adapter  # LoRA(객관식)면 nothing 을 '물체 없음'으로 믿음
         self.image = self.info = None
         self.candidates = None
         self.tf = Buffer()
@@ -94,6 +98,9 @@ class VlmNode(Node):
         self.create_subscription(PoseArray, '/perception/recycling_candidates',
                                  lambda m: setattr(self, 'candidates', m), 1)
         self.create_service(Inspect, '/perception/inspect', self.inspect, callback_group=ReentrantCallbackGroup())
+        # 디버그(bag): 판정에 쓴 영상 그대로와 판정 내용(점수 · 자른 영역 · 대상 · 결과)을 INSPECT 마다 한 번씩
+        self.image_pub = self.create_publisher(CompressedImage, '/perception/inspect_image', 10)
+        self.result_pub = self.create_publisher(String, '/perception/inspect_result', 10)
 
     def crop_box(self, target, image):
         """영상에서 대상 주변의 픽셀 영역을 반환. 투영할 수 없으면 None."""
@@ -142,12 +149,26 @@ class VlmNode(Node):
             self.get_logger().warning(f'no VLM answer: {reply}')
             return response
         label = max(reply['probs'], key=reply['probs'].get)
-        if label == 'none' or reply['margin'] < self.margin:
+        if label == 'none' and reply['margin'] >= self.margin and self.adapter:
+            # 12-09 사용자: localizer 는 '어디에 뭔가'만, 진짜 물체인지는 VLM. lora_v2 는 nothing(빈 바닥)을 학습해 확실하면 '없음'
+            # -> FSM 이 ignored 로 기억 · 장애물에서 지움(REINSPECT 안 함). 주관식(어댑터 없음)은 빈 바닥 0 % 라 예전처럼 모름
+            response.present = False
+            label = 'nothing'
+        elif label == 'none' or reply['margin'] < self.margin:
             label = 'unknown'
         if self.save:
             self.dump(image, box, request.target, reply, label)
         response.category = CATEGORY.get(label, '')
         response.confidence = 1.0 if response.category else 0.0
+        ranked = ' '.join(f'{k} {v:.2f}' for k, v in sorted(reply['probs'].items(), key=lambda kv: -kv[1]))
+        why = ('top is none (floor)' if max(reply['probs'], key=reply['probs'].get) == 'none'
+               else f"margin {reply['margin']:.2f} < {self.margin:.2f}") if label == 'unknown' else f"margin {reply['margin']:.2f}"
+        response.detail = f'{ranked}; {why} -> {label}'
+        t = request.target.pose.position
+        self.image_pub.publish(image)
+        self.result_pub.publish(String(data=json.dumps(dict(
+            stamp=image.header.stamp.sec + image.header.stamp.nanosec * 1e-9, target=[round(t.x, 3), round(t.y, 3)],
+            frame=request.target.header.frame_id, box=box, label=label, category=response.category, **reply))))
         c = self.candidates
         if c and c.poses:
             t = request.target.pose.position
@@ -177,15 +198,18 @@ def main():
     ap.add_argument('--margin', type=float, default=float(os.environ.get('VLM_MARGIN', 0.2)),
                     help='1st - 2nd probability below this = unknown -> REINSPECT ($VLM_MARGIN)')
     ap.add_argument('--save', default=os.environ.get('VLM_SAVE'), help='save each inspected image + answer here')
+    ap.add_argument('--adapter', default=os.environ.get('VLM_ADAPTER', ''),
+                    help='LoRA folder for vlm_worker (label-score fine-tune, e.g. lora_v2/epoch_3; $VLM_ADAPTER)')
     args, _ = ap.parse_known_args()
     if not args.python:
         ap.error('--python (or VLM_PYTHON): the VLM venv Python, e.g. vla/.venv_vlm/bin/python')
     rclpy.init()
-    worker = Worker(os.path.expanduser(args.python))
+    worker = Worker(os.path.expanduser(args.python), os.path.expanduser(args.adapter) if args.adapter else '')
     if not worker.ready:
-        raise SystemExit('vlm_worker did not start: the --python venv needs torch and transformers')
-    node = VlmNode(worker, args.ask, args.save, args.margin)
-    node.get_logger().info(f"{worker.ready['model']} on {worker.ready['device']}, loaded in {worker.ready['load_s']} s")
+        raise SystemExit('vlm_worker did not start: the --python venv needs torch and transformers (+ peft for --adapter)')
+    node = VlmNode(worker, args.ask, args.save, args.margin, worker.ready.get('adapter') or '')
+    node.get_logger().info(f"{worker.ready['model']} (adapter {worker.ready.get('adapter') or 'none'}) "
+                           f"on {worker.ready['device']}, loaded in {worker.ready['load_s']} s")
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     try:

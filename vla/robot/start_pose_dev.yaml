@@ -1,0 +1,4 @@
+# VLA 시작 자세 = 인식 자세(ROS 실제 각도, 12/8). park.py --file start_pose_dev.yaml 로 이동
+# 바닥 근처 자세에서 stow로 바로 못 갈 때(이동량 > 2.5 rad) 중간 자세로도 사용
+joints: [joint1, joint2, joint3, joint4]
+positions: [0.0, -0.46, -1.05, 2.04]

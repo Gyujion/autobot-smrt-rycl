@@ -47,6 +47,7 @@ TAIL = 0.5          # 목표 종료 후 /cmd_vel에 0 속도가 이어지는 시
 TAIL_FRAME = 'fake_nav'
 PLAN = 0.2          # 새 목표가 거리 0을 보고하는 시간(s)(Nav2 플래너가 첫 경로를 만들기 전)
 CMD_SPEEDUP = 4.0   # 이 가상 환경에서 FSM 직접 주행 속도에 곱하는 배율
+BIN_ZONE_X = 1.85  # recycling_localizer bin_zone_x
 VIEW = 1.0          # 단위 m: 손목 카메라가 물체를 볼 수 있는 거리
 BIN_X = 1.6         # 단위 m: 이 좌표를 넘는 Nav2 목표는 수거함 준비 위치로 판단(fail = {'bin'}); 준비 위치 x 1.65~1.68, 순찰점 x <= 1.55
 LIDAR = (-0.0212, 0.0)  # base_footprint 기준 base_scan 위치
@@ -185,6 +186,11 @@ class FakeServers(Node):
         self.nav_goals.append((round(target.position.x, 3), round(target.position.y, 3)))
         with self.lock:
             self.active_goals += 1
+        if 'nav_now' in self.fail:  # Nav2 이 바로 실패(12-09 실물: Start occupied 로 0.06 s 만에 ABORTED)
+            with self.lock:
+                self.active_goals -= 1
+            goal_handle.abort()
+            return NavigateToPose.Result(error_code=206, error_msg='GridBasedplugin failed to plan: "Start occupied"')
         try:
             fb, dt = NavigateToPose.Feedback(), 0.05
             fb.current_pose.header.frame_id = 'map'
@@ -286,7 +292,8 @@ class FakeServers(Node):
             except Exception:
                 return
         with self.lock:
-            seen = [o for o in self.objects if math.hypot(o['x'] - self.x, o['y'] - self.y) < VIEW]
+            # 수거함 칸 안(x > BIN_ZONE_X)은 안 보냄: 실물 recycling_localizer 의 bin_zone_x 와 같게(넣은 물체를 다시 집지 않게)
+            seen = [o for o in self.objects if math.hypot(o['x'] - self.x, o['y'] - self.y) < VIEW and o['x'] <= BIN_ZONE_X]
             local = [(self.in_robot(o), o) for o in seen]
         arr = PoseArray()
         arr.header.frame_id, arr.header.stamp = 'map', self.get_clock().now().to_msg()
@@ -312,6 +319,9 @@ class FakeServers(Node):
             near = [o for o in self.objects if math.hypot(o['x'] - t.x, o['y'] - t.y) < 0.2]
         response.pose = request.target
         if not near or (self.absent_first and self.inspections == 1):
+            return response
+        if near[0]['category'] == 'nothing':  # 가짜 후보(기둥 받침 등): LoRA 가 nothing 이라 함 -> 물체 없음
+            response.detail = 'nothing 0.95; margin 0.90 -> nothing'
             return response
         response.present, response.category = True, near[0]['category']
         response.confidence = 0.5 if (self.unsure_first and self.inspections == 1) else 0.9

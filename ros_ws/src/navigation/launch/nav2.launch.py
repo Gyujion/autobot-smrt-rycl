@@ -92,7 +92,11 @@ def start(context):
         {'Class': 'rviz_default_plugins/Map', 'Name': 'Mission object map', 'Enabled': True, 'Alpha': 0.6,
          'Color Scheme': 'costmap', 'Topic': dict(latched, Value='/mission/object_map')},
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission objects', 'Enabled': True,
-         'Topic': dict(latched, Value='/mission/objects')}]
+         'Topic': dict(latched, Value='/mission/objects')},
+        # recycling_localizer: this frame's clusters (green = candidate, red = dropped + reason) and remembered boxes
+        {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Localizer clusters', 'Enabled': True,
+         'Topic': {'Depth': 10, 'Durability Policy': 'Volatile', 'History Policy': 'Keep Last',
+                   'Reliability Policy': 'Reliable', 'Value': '/perception/candidate_markers'}}]
     rviz_file = tempfile.NamedTemporaryFile('w', prefix='nav2_', suffix='.rviz', delete=False)
     yaml.safe_dump(rviz, rviz_file, sort_keys=False)
     rviz_file.close()

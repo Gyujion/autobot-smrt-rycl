@@ -44,9 +44,12 @@ INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ R
   내보내고 Nav2 전역 costmap 의 `objects_layer`(StaticLayer, use_maximum)가 받음: LiDAR 보다 낮은 물체를 밀거나 끼지 않게 경로가 비켜 감
   (들고 가는 동안 손목 카메라는 물체에 가림). 지금 다루는 물체 · 로봇 0.25 m 안은 빼고, 집은 물체는 지움. 지역 costmap 엔 안 넣음(물체 사이에서
   MPPI · 회전이 멈춤). GOTO 자리가 다른 물체 0.25 m 안이면 접근 방향을 45° 씩 돌림. PUT_DOWN 은 실제로 놓은 자리(로봇 앞 0.10 m)를 기억.
-  **흐름(12-09):** 순찰 한 바퀴(+y 먼저)를 끝까지 돌며 물체 자리만 모음(탐색) → 찾은 수 N 확정 → CHECK_BINS(위쪽 수거함 2 개에 붙어
-  태그를 읽고 남은 하나는 남은 종류) → 기억한 물체를 가까운 것부터 집음(수거) → N 개를 모두 처리하면 RETURN_HOME. 두 번째 바퀴 없음,
-  `--objects` · `--laps` 는 안 씀. 수거함 갈 때 나머지 물체 자리를 이미 알고 피함.
+  **흐름(12-09 2차):** 순찰 한 바퀴(+y 먼저). 주행 중 새 후보가 3 번 연속 보이면 멈추고, 정지 상태에서 다시 보이면 GOTO_OBJECT →
+  INSPECT 로 종류만 기억(found, 집지 않음)하고 순찰을 계속, 안 보이면 그 자리는 무시(dismissed). VLM 이 box 면 장애물(obstacle)로 남김.
+  한 바퀴 뒤 찾은 수 N 확정 → found 를 가까운 것부터 GOTO_OBJECT → CONFIRM → 집기 → 남은 게 없으면 SCAN(팔 joint1 회전) 한 번 →
+  RETURN_HOME. CHECK_BINS(태그) 없음: 수거함은 waypoints 고정, 준비 위치가 막혔으면 가까운 빈 자리로 옮김(BIN_STAGING_MOVED).
+  디버그: `/mission/event` · `/mission/memory` · `/perception/inspect_result` · `/perception/candidates_debug`,
+  분석은 `scripts/bag_report.py <bag>`.
 - 워치독: INIT 밖에서 `/scan` · `/odom` · `/joint_states` 가 2 s 끊기면 SENSOR_STALE → INIT (주행 중 즉시, 그 밖은 상태가 끝나는 즉시).
 - 팔 프리셋(`model/waffle.srdf`): observe(순찰 · 탐색) = ready(PICK 시작) = **팀 VLA 시연 시작 자세 (0, −0.446, −1.072, 1.985)** (`docs/data/teleop_v3.md`)
   (12-08, VLA 시연 시작 자세와 같게. 손목 D435 가 범퍼 앞 0~0.54 m 바닥을 봄, 예전 G 는 0.11~1.11 m) · look(REINSPECT, 그리퍼 완전히 엶) ·
