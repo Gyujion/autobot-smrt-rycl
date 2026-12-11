@@ -1,0 +1,210 @@
+[0.051s] DEBUG:colcon:Command line arguments: ['/usr/bin/colcon', 'build', '--symlink-install', '--packages-select', 'waffle_navigation', '--base-paths', 'ros_ws/src', '--build-base', 'ros_ws/build', '--install-base', 'ros_ws/install']
+[0.051s] DEBUG:colcon:Parsed command line arguments: Namespace(log_base=None, log_level=None, verb_name='build', build_base='/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build', install_base='/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install', merge_install=False, symlink_install=True, test_result_base=None, continue_on_error=False, executor='parallel', parallel_workers=24, event_handlers=None, ignore_user_meta=False, metas=['./colcon.meta'], base_paths=['ros_ws/src'], packages_ignore=None, packages_ignore_regex=None, paths=None, packages_up_to=None, packages_up_to_regex=None, packages_above=None, packages_above_and_dependencies=None, packages_above_depth=None, packages_select_by_dep=None, packages_skip_by_dep=None, packages_skip_up_to=None, packages_select_build_failed=False, packages_skip_build_finished=False, packages_select_test_failures=False, packages_skip_test_passed=False, packages_select=['waffle_navigation'], packages_skip=None, packages_select_regex=None, packages_skip_regex=None, packages_start=None, packages_end=None, allow_overriding=[], cmake_args=None, cmake_target=None, cmake_target_skip_unavailable=False, cmake_clean_cache=False, cmake_clean_first=False, cmake_force_configure=False, ament_cmake_args=None, catkin_cmake_args=None, catkin_skip_building_tests=False, mixin_files=None, mixin=None, verb_parser=<colcon_mixin.mixin.mixin_argument.MixinArgumentDecorator object at 0x731409fbf920>, verb_extension=<colcon_core.verb.build.BuildVerb object at 0x731409fbf440>, main=<bound method BuildVerb.main of <colcon_core.verb.build.BuildVerb object at 0x731409fbf440>>, mixin_verb=('build',))
+[0.068s] Level 1:colcon.colcon_core.package_discovery:discover_packages(colcon_meta) check parameters
+[0.068s] Level 1:colcon.colcon_core.package_discovery:discover_packages(recursive) check parameters
+[0.068s] Level 1:colcon.colcon_core.package_discovery:discover_packages(ignore) check parameters
+[0.068s] Level 1:colcon.colcon_core.package_discovery:discover_packages(path) check parameters
+[0.068s] Level 1:colcon.colcon_core.package_discovery:discover_packages(recursive) discover
+[0.068s] INFO:colcon.colcon_core.package_discovery:Crawling recursively for packages in '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/src'
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extensions ['ignore', 'ignore_ament_install']
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'ignore'
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'ignore_ament_install'
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extensions ['colcon_pkg']
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'colcon_pkg'
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extensions ['colcon_meta']
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'colcon_meta'
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extensions ['ros']
+[0.068s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'ros'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extensions ['cmake', 'python']
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'cmake'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'python'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extensions ['python_setup_py']
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src) by extension 'python_setup_py'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extensions ['ignore', 'ignore_ament_install']
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extension 'ignore'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extension 'ignore_ament_install'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extensions ['colcon_pkg']
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extension 'colcon_pkg'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extensions ['colcon_meta']
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extension 'colcon_meta'
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extensions ['ros']
+[0.080s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/bringup) by extension 'ros'
+[0.081s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/bringup' with type 'ros.ament_cmake' and name 'waffle_bringup'
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extensions ['ignore', 'ignore_ament_install']
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extension 'ignore'
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extension 'ignore_ament_install'
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extensions ['colcon_pkg']
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extension 'colcon_pkg'
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extensions ['colcon_meta']
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extension 'colcon_meta'
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extensions ['ros']
+[0.082s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/camera_ros) by extension 'ros'
+[0.083s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/camera_ros' with type 'ros.ament_cmake' and name 'camera_ros'
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extensions ['ignore', 'ignore_ament_install']
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extension 'ignore'
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extension 'ignore_ament_install'
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extensions ['colcon_pkg']
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extension 'colcon_pkg'
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extensions ['colcon_meta']
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extension 'colcon_meta'
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extensions ['ros']
+[0.083s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/description) by extension 'ros'
+[0.084s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/description' with type 'ros.ament_cmake' and name 'waffle_description'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extensions ['ignore', 'ignore_ament_install']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extension 'ignore'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extension 'ignore_ament_install'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extensions ['colcon_pkg']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extension 'colcon_pkg'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extensions ['colcon_meta']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extension 'colcon_meta'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extensions ['ros']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/hardware) by extension 'ros'
+[0.084s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/hardware' with type 'ros.ament_cmake' and name 'waffle_hardware'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extensions ['ignore', 'ignore_ament_install']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extension 'ignore'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extension 'ignore_ament_install'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extensions ['colcon_pkg']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extension 'colcon_pkg'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extensions ['colcon_meta']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extension 'colcon_meta'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extensions ['ros']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/interfaces) by extension 'ros'
+[0.084s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/interfaces' with type 'ros.ament_cmake' and name 'recycling_interfaces'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extensions ['ignore', 'ignore_ament_install']
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extension 'ignore'
+[0.084s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extension 'ignore_ament_install'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extensions ['colcon_pkg']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extension 'colcon_pkg'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extensions ['colcon_meta']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extension 'colcon_meta'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extensions ['ros']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/manipulation) by extension 'ros'
+[0.085s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/manipulation' with type 'ros.ament_cmake' and name 'recycling_manipulation'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extensions ['ignore', 'ignore_ament_install']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extension 'ignore'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extension 'ignore_ament_install'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extensions ['colcon_pkg']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extension 'colcon_pkg'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extensions ['colcon_meta']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extension 'colcon_meta'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extensions ['ros']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/mission) by extension 'ros'
+[0.085s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/mission' with type 'ros.ament_cmake' and name 'waffle_mission'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extensions ['ignore', 'ignore_ament_install']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extension 'ignore'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extension 'ignore_ament_install'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extensions ['colcon_pkg']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extension 'colcon_pkg'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extensions ['colcon_meta']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extension 'colcon_meta'
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extensions ['ros']
+[0.085s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/navigation) by extension 'ros'
+[0.086s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/navigation' with type 'ros.ament_cmake' and name 'waffle_navigation'
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extensions ['ignore', 'ignore_ament_install']
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extension 'ignore'
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extension 'ignore_ament_install'
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extensions ['colcon_pkg']
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extension 'colcon_pkg'
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extensions ['colcon_meta']
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extension 'colcon_meta'
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extensions ['ros']
+[0.086s] Level 1:colcon.colcon_core.package_identification:_identify(ros_ws/src/perception) by extension 'ros'
+[0.086s] DEBUG:colcon.colcon_core.package_identification:Package 'ros_ws/src/perception' with type 'ros.ament_cmake' and name 'recycling_perception'
+[0.086s] Level 1:colcon.colcon_core.package_discovery:discover_packages(recursive) using defaults
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'camera_ros' in 'ros_ws/src/camera_ros'
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'recycling_interfaces' in 'ros_ws/src/interfaces'
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'waffle_description' in 'ros_ws/src/description'
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'waffle_hardware' in 'ros_ws/src/hardware'
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'recycling_manipulation' in 'ros_ws/src/manipulation'
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'recycling_perception' in 'ros_ws/src/perception'
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'waffle_bringup' in 'ros_ws/src/bringup'
+[0.095s] INFO:colcon.colcon_core.package_selection:Skipping not selected package 'waffle_mission' in 'ros_ws/src/mission'
+[0.095s] Level 1:colcon.colcon_core.package_discovery:discover_packages(prefix_path) check parameters
+[0.095s] Level 1:colcon.colcon_core.package_discovery:discover_packages(prefix_path) discover
+[0.116s] DEBUG:colcon.colcon_installed_package_information.package_discovery:Found 9 installed packages in /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install
+[0.116s] DEBUG:colcon.colcon_installed_package_information.package_discovery:Found 442 installed packages in /opt/ros/lyrical
+[0.117s] Level 1:colcon.colcon_core.package_discovery:discover_packages(prefix_path) using defaults
+[0.145s] WARNING:colcon.colcon_core.package_selection:Some selected packages are already built in one or more underlay workspaces:
+	'waffle_navigation' is in: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation
+If a package in a merged underlay workspace is overridden and it installs headers, then all packages in the overlay must sort their include directories by workspace order. Failure to do so may result in build failures or undefined behavior at run time.
+If the overridden package is used by another package in any underlay, then the overriding package in the overlay must be API and ABI compatible or undefined behavior at run time may occur.
+
+If you understand the risks and want to override a package anyways, add the following to the command line:
+	--allow-overriding waffle_navigation
+
+This may be promoted to an error in a future release of colcon-override-check.
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'cmake_args' from command line to 'None'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'cmake_target' from command line to 'None'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'cmake_target_skip_unavailable' from command line to 'False'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'cmake_clean_cache' from command line to 'False'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'cmake_clean_first' from command line to 'False'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'cmake_force_configure' from command line to 'False'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'ament_cmake_args' from command line to 'None'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'catkin_cmake_args' from command line to 'None'
+[0.146s] Level 5:colcon.colcon_core.verb:set package 'waffle_navigation' build argument 'catkin_skip_building_tests' from command line to 'False'
+[0.146s] DEBUG:colcon.colcon_core.verb:Building package 'waffle_navigation' with the following arguments: {'ament_cmake_args': None, 'build_base': '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation', 'catkin_cmake_args': None, 'catkin_skip_building_tests': False, 'cmake_args': None, 'cmake_clean_cache': False, 'cmake_clean_first': False, 'cmake_force_configure': False, 'cmake_target': None, 'cmake_target_skip_unavailable': False, 'install_base': '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation', 'merge_install': False, 'path': '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/src/navigation', 'symlink_install': True, 'test_result_base': None}
+[0.146s] INFO:colcon.colcon_core.executor:Executing jobs using 'parallel' executor
+[0.147s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:run_until_complete
+[0.147s] INFO:colcon.colcon_ros.task.ament_cmake.build:Building ROS package in '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/src/navigation' with build type 'ament_cmake'
+[0.147s] INFO:colcon.colcon_cmake.task.cmake.build:Building CMake package in '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/src/navigation'
+[0.148s] INFO:colcon.colcon_core.plugin_system:Skipping extension 'colcon_core.shell.bat': Not used on non-Windows systems
+[0.148s] INFO:colcon.colcon_core.shell:Skip shell extension 'powershell' for command environment: Not usable outside of PowerShell
+[0.148s] DEBUG:colcon.colcon_core.shell:Skip shell extension 'dsv' for command environment
+[0.154s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/opt/ros/lyrical DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation -- -j24 -l24
+[1.019s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation' returned '0': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/opt/ros/lyrical DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --build /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation -- -j24 -l24
+[1.025s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoking command in '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/opt/ros/lyrical DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --install /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation
+[1.050s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(waffle_navigation)
+[1.051s] DEBUG:colcon.colcon_core.event_handler.log_command:Invoked command in '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation' returned '0': CMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH}:/opt/ros/lyrical DEBUGINFOD_URLS=https://debuginfod.ubuntu.com /usr/bin/cmake --install /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation
+[1.052s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation' for CMake module files
+[1.052s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation' for CMake config files
+[1.052s] Level 1:colcon.colcon_core.shell:create_environment_hook('waffle_navigation', 'cmake_prefix_path')
+[1.052s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/hook/cmake_prefix_path.ps1'
+[1.053s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/hook/cmake_prefix_path.dsv'
+[1.053s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/hook/cmake_prefix_path.sh'
+[1.053s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/lib'
+[1.053s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/bin'
+[1.053s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/lib/pkgconfig/waffle_navigation.pc'
+[1.054s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/lib/python3.12/site-packages'
+[1.054s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/bin'
+[1.054s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.ps1'
+[1.054s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.dsv'
+[1.055s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.sh'
+[1.055s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.bash'
+[1.055s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.zsh'
+[1.055s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/colcon-core/packages/waffle_navigation)
+[1.056s] Level 1:colcon.colcon_core.environment:create_environment_scripts_only(waffle_navigation)
+[1.056s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation' for CMake module files
+[1.056s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation' for CMake config files
+[1.056s] Level 1:colcon.colcon_core.shell:create_environment_hook('waffle_navigation', 'cmake_prefix_path')
+[1.056s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/hook/cmake_prefix_path.ps1'
+[1.057s] INFO:colcon.colcon_core.shell:Creating environment descriptor '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/hook/cmake_prefix_path.dsv'
+[1.057s] INFO:colcon.colcon_core.shell:Creating environment hook '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/hook/cmake_prefix_path.sh'
+[1.057s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/lib'
+[1.057s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/bin'
+[1.057s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/lib/pkgconfig/waffle_navigation.pc'
+[1.057s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/lib/python3.12/site-packages'
+[1.057s] Level 1:colcon.colcon_core.environment:checking '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/bin'
+[1.058s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.ps1'
+[1.058s] INFO:colcon.colcon_core.shell:Creating package descriptor '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.dsv'
+[1.058s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.sh'
+[1.058s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.bash'
+[1.058s] INFO:colcon.colcon_core.shell:Creating package script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.zsh'
+[1.059s] Level 1:colcon.colcon_core.environment:create_file_with_runtime_dependencies(/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/colcon-core/packages/waffle_navigation)
+[1.059s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:closing loop
+[1.059s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:loop closed
+[1.059s] DEBUG:colcon.colcon_parallel_executor.executor.parallel:run_until_complete finished with '0'
+[1.059s] DEBUG:colcon.colcon_core.event_reactor:joining thread
+[1.062s] INFO:colcon.colcon_core.plugin_system:Skipping extension 'colcon_notification.desktop_notification.terminal_notifier': Not used on non-Darwin systems
+[1.062s] INFO:colcon.colcon_core.plugin_system:Skipping extension 'colcon_notification.desktop_notification.win32': Not used on non-Windows systems
+[1.062s] INFO:colcon.colcon_notification.desktop_notification:Sending desktop notification using 'notify2'
+[1.074s] DEBUG:colcon.colcon_core.event_reactor:joined thread
+[1.074s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/local_setup.ps1'
+[1.075s] INFO:colcon.colcon_core.shell:Creating prefix util module '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/_local_setup_util_ps1.py'
+[1.075s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/setup.ps1'
+[1.076s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/local_setup.sh'
+[1.076s] INFO:colcon.colcon_core.shell:Creating prefix util module '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/_local_setup_util_sh.py'
+[1.076s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/setup.sh'
+[1.077s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/local_setup.bash'
+[1.077s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/setup.bash'
+[1.078s] INFO:colcon.colcon_core.shell:Creating prefix script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/local_setup.zsh'
+[1.078s] INFO:colcon.colcon_core.shell:Creating prefix chain script '/home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/setup.zsh'

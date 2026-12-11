@@ -1,0 +1,83 @@
+-- Found ament_cmake: 2.8.8 (/opt/ros/lyrical/share/ament_cmake/cmake)
+-- Override CMake install command with custom implementation using symlinks instead of copying resources
+-- Found rclcpp: 32.0.3 (/opt/ros/lyrical/share/rclcpp/cmake)
+-- Found rosidl_generator_c: 5.2.1 (/opt/ros/lyrical/share/rosidl_generator_c/cmake)
+-- Found rosidl_generator_cpp: 5.2.1 (/opt/ros/lyrical/share/rosidl_generator_cpp/cmake)
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+-- Found rmw_implementation_cmake: 7.10.2 (/opt/ros/lyrical/share/rmw_implementation_cmake/cmake)
+-- Found rmw_fastrtps_cpp: 9.4.10 (/opt/ros/lyrical/share/rmw_fastrtps_cpp/cmake)
+-- Using RMW implementation 'rmw_fastrtps_cpp' as default
+-- Found tf2_ros: 0.45.10 (/opt/ros/lyrical/share/tf2_ros/cmake)
+-- Found urdf: 2.13.2 (/opt/ros/lyrical/share/urdf/cmake)
+-- Found cartographer_ros_msgs: 2.0.9003 (/opt/ros/lyrical/share/cartographer_ros_msgs/cmake)
+-- Found visualization_msgs: 5.9.3 (/opt/ros/lyrical/share/visualization_msgs/cmake)
+-- Found nav_msgs: 5.9.3 (/opt/ros/lyrical/share/nav_msgs/cmake)
+-- Found AMD headers in: /usr/include/suitesparse
+-- Found AMD library: /usr/lib/x86_64-linux-gnu/libamd.so
+-- Found CAMD headers in: /usr/include/suitesparse
+-- Found CAMD library: /usr/lib/x86_64-linux-gnu/libcamd.so
+-- Found CCOLAMD headers in: /usr/include/suitesparse
+-- Found CCOLAMD library: /usr/lib/x86_64-linux-gnu/libccolamd.so
+-- Found CHOLMOD headers in: /usr/include/suitesparse
+-- Found CHOLMOD library: /usr/lib/x86_64-linux-gnu/libcholmod.so
+-- Found COLAMD headers in: /usr/include/suitesparse
+-- Found COLAMD library: /usr/lib/x86_64-linux-gnu/libcolamd.so
+-- Found SPQR headers in: /usr/include/suitesparse
+-- Found SPQR library: /usr/lib/x86_64-linux-gnu/libspqr.so
+-- Found Config headers in: /usr/include/suitesparse
+-- Found Config library: /usr/lib/x86_64-linux-gnu/libsuitesparseconfig.so
+-- Found Intel Thread Building Blocks (TBB) library (2021.11 / ) include location: . Assuming SuiteSparseQR was compiled with TBB.
+-- Adding librt to SuiteSparse_config libraries (required on Linux & Unix [not OSX] if SuiteSparse is compiled with timing).
+-- Could NOT find METIS (missing: METIS_INCLUDE_DIR METIS_LIBRARY) 
+-- Found required Ceres dependency: Eigen version 3.4.0 in /usr/share/eigen3/cmake
+-- Found required Ceres dependency: glog
+-- Found required Ceres dependency: gflags
+-- Found Ceres version: 2.2.0 installed in: /usr with components: [EigenSparse, SparseLinearAlgebraLibrary, LAPACK, SuiteSparse, SchurSpecializations]
+-- Configuring done (0.8s)
+-- Generating done (0.0s)
+-- Build files have been written to: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/build/waffle_navigation
+[100%] Built target cartographer_online
+-- Install configuration: ""
+-- Execute custom install script
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/launch/cartographer.launch.py
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/launch/nav2.launch.py
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/config/cartographer.lua
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/config/cartographer.rviz
+-- Symlinking: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/config/ekf.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/config/nav2_params.yaml
+-- Symlinking: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/config/navigate_to_pose_no_spin.xml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/config/waypoints.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/.gitkeep
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/arena.pgm
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/arena.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_4.pbstream
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_4.pgm
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_4.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_5.png
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_5.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_6.png
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_6.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_6_arena.pgm
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_6_arena.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_6_clean.pgm
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/map_6_clean.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/sim_scene.pgm
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/maps/sim_scene.yaml
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/lib/waffle_navigation/cartographer_online
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/ament_index/resource_index/package_run_dependencies/waffle_navigation
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/ament_index/resource_index/parent_prefix_path/waffle_navigation
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/environment/ament_prefix_path.sh
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/environment/ament_prefix_path.dsv
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/environment/path.sh
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/environment/path.dsv
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/local_setup.bash
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/local_setup.fish
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/local_setup.sh
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/local_setup.zsh
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/local_setup.dsv
+-- Symlinking: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.dsv
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/ament_index/resource_index/packages/waffle_navigation
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/cmake/waffle_navigationConfig.cmake
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/cmake/waffle_navigationConfig-version.cmake
+-- Up-to-date symlink: /home/haeminkim/바탕화면/git/autobot-smrt-rycl/ros_ws/install/waffle_navigation/share/waffle_navigation/package.xml

@@ -44,6 +44,7 @@ NAV_TO_BIN    팔을 carry로 옮기고 Nav2로 bin_<category> 이동(준비 위
 DOCK          (12-11 develop) 캔처럼 준비 위치가 칸 가운데에서 벗어났으면 먼저 칸 정면 줄(BIN_ENTRY_X, 칸 가운데 y)로 FSM 이 들어감.
               칸 쪽으로 돌고 범퍼 앞 로봇 폭 안 가장 가까운 것까지 DOCK_GAP(3.5 cm, LiDAR-뒷벽 0.30 m)이 될 때까지 FSM 직진.
               LiDAR 가 못 보면(Isaac 0.4 m 안) 칸 AprilTag(BIN_TAGS, 거리만)의 뒷벽 거리, 둘 다 없으면 마지막 값 - odom 이동거리
+              끝에 DOCK 동안 본 칸 태그로 확인: 다른 종류 칸이면 기억하고 확인 안 한 다른 칸으로(NAV_TO_BIN), 못 보면 그냥 넣음
 PLACE         (12-11 develop) joint1 을 수거함 칸 쪽으로 돌린 carry -> 손가락 DROP_Z(벽 0.16 m 위)에서 칸 안 점까지 팔 뻗기(IK)
               -> 10 cm 내려 그리퍼 열어 놓음 -> 위 -> carry. 팔이 안 닿으면 한 번: 0.15 m 뒤로 빠져 칸 가운데를 보고 다시 DOCK,
               그래도 안 닿으면 PUT_DOWN. 팔이 못 가면(든 채) ARM_FAILED 정지 -> INIT
@@ -194,9 +195,22 @@ DROP_X = 2.23 - DOCK_WALL + 0.021  # m: 그때 로봇 map x(뒷벽 x 2.23) = 1.9
 # DOCK 멈춤: 범퍼 앞 로봇 폭 안 가장 가까운 LiDAR 점까지 DOCK_GAP(칸 정면이면 칸 옆벽 끝 = LiDAR-뒷벽 0.30 m, 칸막이를 마주보면
 # 그 앞 3.5 cm). LiDAR 가 못 보면(Isaac 0.4 m 안) 칸 태그의 뒷벽 거리 - DOCK_WALL, 둘 다 없으면 마지막 값 - odom 이동거리(우리 것)
 DOCK_GAP = 0.035
+# 12-11 Isaac(bag sim_1211_1526): LiDAR 가 0.4 m 안을 못 봐 칸 앞 끝이 사라지고 0.4 m 언저리 칸 옆벽 점만 남아 남은 거리가 0.31 m 에
+# 머묾 -> 범퍼로 수거함을 60 s 밀다 DOCK_FAILED. 그래서 남은 거리는 줄기만 함(새 값이 '마지막 값 - odom 이동거리' 보다 크면 안 믿음),
+# 앞으로 가라는데 DOCK_STALL_S 동안 DOCK_STALL_M 도 못 가면 이미 닿은 것 -> 멈추고 PLACE(더 밀지 않음)
+DOCK_STALL_S, DOCK_STALL_M = 1.5, 0.005
+# 움직이는 장애물(12-11 사용자: FSM 직접 주행은 Nav2 처럼 돌아가지 못함). FSM 주행(DOCK · 칸 정면 줄 · 후진) 중 진행 방향 차체 폭 안
+# DYN_STOP 안에 '아는 것'이 아닌 LiDAR 점이 있으면 멈춰 기다리고, DYN_WAIT 동안 안 비키면 그 주행을 그만둠(DOCK 은 빠져서 NAV_TO_BIN
+# 부터 다시: Nav2 가 돌아감, 실패로 세지 않음). 아는 것 = 지도 벽(MAP_TOL 안) 또는 수거함 구역 BIN_ZONE(지도마다 수거함이 다르게
+# 그려져 있음: map_6 는 칸막이까지, arena · sim_scene 은 일부만). 지도 · 위치가 없으면(가짜 환경) 검사 안 함.
+DYN_STOP, DYN_WAIT, MAP_TOL = 0.25, 5.0, 0.08  # m, s, m(MAP_TOL: AMCL 오차 몇 cm 로 벽이 장애물로 보이지 않게)
+BIN_ZONE = ((1.95, 2.40), (0.30, 1.62))  # map x, y: 수거함 3 칸(칸 안 x 1.97~2.23, y 0.38~1.54) + 칸막이 · 옆벽 끝
 # 칸 정면 줄 들어가기: 준비 위치가 칸 가운데에서 BIN_ENTRY_DY 넘게 벗어나면(캔 y 0.70 vs 0.50) FSM 이
 # (BIN_ENTRY_X, 칸 가운데 y) 까지 직접 감. x 1.75 면 I1 끝(1.48, 0.39)을 지나 제자리 회전(0.264 m)이 I1(0.29 m) · 칸 옆벽 끝(x 2.035)에 안 닿음
 BIN_ENTRY_X, BIN_ENTRY_DY = 1.75, 0.05
+# 12-11 사용자: 캔 칸은 정면 줄로 들어가지 않고 측면 주차(준비 위치 y 0.70, 칸막이 앞까지 똑바로) + 팔(joint1)만 돌려 넣기.
+# 칸 입구를 향해 들어가지 않으므로 수거함을 밀 일이 없음. 칸막이 앞 3.5 cm 에서 joint1 축 -> 칸 안 (2.03, 0.56) 약 0.25 m(팔 0.31 m 안)
+SIDE_PARK = {'can'}
 FOOT = (-0.21, 0.08, 0.16)  # nav2_params footprint: x 최소 · 최대, 반폭(m)
 TURN_MARGIN = 0.01     # m: 칸 정면 줄 회전 확인(turn_clear_by)의 footprint 여유
 DOCK_AIM_Y = 0.08      # m: DOCK 은 (DROP_X, 준비 위치 y ± 이만큼 안의 로봇 y) 를 향해 돌고 직진(1210_3: 캔 준비 위치 0.18 m 옆에서
@@ -211,9 +225,14 @@ PLACE_LOWER = 0.10     # m: DROP_Z 에서 이만큼 내려 엶(develop place_can
 PLACE_ARM_S = 1.5      # s: PLACE 의 carry -> 돌림 -> 위, 위 -> carry 각 구간
 # 12-11 사용자: DOCK 뒷벽 거리를 파이카메라 AprilTag 로(Isaac LiDAR 는 0.4 m 안을 못 봐 inf -> DOCK_FAILED, 12-10 20:08 시험).
 # Isaac 수거함(sim/assets/recycle_bin): 칸 안쪽 뒷벽 가운데 tag36h11, 검은 사각 0.0488 m(6.1 cm 판의 80 %), 중심 높이 0.10 m.
-# 실물 수거함 태그 id · 크기는 아직 모름(실물은 bringup picam:=true 여야 /camera/front 가 나옴)
+# 실물(12-11 튜터 인쇄 시트 project3-apriltag-A4.pdf): tag36h11 ID 30 캔 · 31 페트 · 32 종이팩, 검은 사각 48 mm(흰 여백 포함 60 mm),
+# Isaac 과 같은 자리(우리가 정한 수거함 위치)에 붙임. 실물은 bringup picam:=true 여야 /camera/front 가 나옴
 BIN_TAGS = {'can': 30, 'pet': 31, 'carton': 32}
-TAG_SIZE = 0.0488
+TAG_CATEGORY = {i: c for c, i in BIN_TAGS.items()}
+TAG_SIZE = 0.048       # m: 인쇄 시트 48 mm(Isaac 은 0.0488, 거리 1.6 % 차이)
+# 수거함 확인(12-11 사용자): DOCK 동안 본 태그로 그 칸이 맞는지 확인. 다르면 '이 칸 = 태그 종류'로 기억하고 아직 확인 안 한 다른 칸으로,
+# 맞으면 넣음. 태그를 못 보면 waypoints 칸을 믿고 넣음. 기억은 한 회차(명령) 동안 다음 물체에도 씀
+TAG_VOTES = 3          # DOCK 동안 이만큼 본 태그 id 를 그 칸의 태그로(가장 많이 본 것)
 PI_CAM, PI_CAM_INFO = '/camera/front/image_raw/compressed', '/camera/front/camera_info'
 PI_K = (497.38, 497.06, 316.68, 232.57)  # camera_info 가 없을 때(Isaac 은 안 냄): sim/build_robot.py 의 pi_camera fx fy cx cy
 TAG_FRESH = 0.5        # 이보다 오래된 태그 · LiDAR 거리는 안 씀(s)
@@ -282,7 +301,8 @@ class MissionFSM(Node):
         self.cmd_vel = self.create_publisher(TwistStamped, '/cmd_vel', LATEST)
         self.create_subscription(PoseArray, '/perception/recycling_candidates', self.on_candidates, LATEST)
         self.map_info, self.object_cells, self.obj_lock = None, None, threading.Lock()
-        self.create_subscription(OccupancyGrid, '/map', lambda m: setattr(self, 'map_info', m.info), LATCHED)
+        self.static_map = None  # /map 전체: FSM 주행 중 지도에 없는 점(움직이는 장애물) 구분
+        self.create_subscription(OccupancyGrid, '/map', self.on_static_map, LATCHED)
         self.objects_pub = self.create_publisher(OccupancyGrid, '/mission/object_map', LATCHED)
         self.markers_pub = self.create_publisher(MarkerArray, '/mission/objects', LATCHED)  # RViz: 기억한 물체 · 상태
         self.marker_key = None
@@ -337,6 +357,8 @@ class MissionFSM(Node):
         self.leg = 1 if len(self.patrol_points) > 1 else 0  # patrol_points[0] = home(출발점): patrol_1 부터, home 은 한 바퀴의 끝
         self.targets = list(CATEGORIES)
         self.memory = []  # 딕셔너리 항목: x, y, category, status
+        self.slot_of, self.slot_cat = {}, {}  # 태그로 확인한 수거함: 종류 -> 칸(waypoints bin_<칸>), 칸 -> 종류
+        self.slot, self.dock_tags = None, {}  # 지금 가는 칸, 이번 DOCK 에서 본 태그 id -> 횟수
         self.seen_objects = []  # 후보로 본 자리(장애물): x, y, top, axis, hits
         self.surveying = True  # 1 단계: 첫 바퀴는 집지 않고 물체 자리만 모음(12-09 사용자: 다 찾고 나서 집기)
         self.found = 0  # 탐색 한 바퀴에서 찾은 물체 수(12-09: 이 수만큼 처리하면 끝)
@@ -804,19 +826,81 @@ class MissionFSM(Node):
                     return False
         return True
 
+    def on_static_map(self, msg):
+        self.map_info = msg.info
+        self.static_map = (msg.info, np.array(msg.data, np.int8).reshape(msg.info.height, msg.info.width))
+
+    def known_point(self, mx, my):
+        """map 점이 아는 것: 수거함 구역(BIN_ZONE) 또는 지도 벽 칸에서 MAP_TOL 안."""
+        (x0, x1), (y0, y1) = BIN_ZONE
+        if x0 < mx < x1 and y0 < my < y1:
+            return True
+        info, grid = self.static_map
+        res = info.resolution
+        c, r = int((mx - info.origin.position.x) / res), int((my - info.origin.position.y) / res)
+        n = int(math.ceil(MAP_TOL / res))
+        win = grid[max(r - n, 0):r + n + 1, max(c - n, 0):c + n + 1]
+        return win.size == 0 or bool((win > 50).any())  # 지도 밖도 아는 것(벽 바깥)
+
+    def dyn_gap(self, back=False, reach=0.45):
+        """진행 방향(앞, back 이면 뒤) 차체 폭 안 reach 안에 있는 '아는 것'이 아닌 LiDAR 점까지 차체 끝에서 거리(m). 없으면 inf.
+        지도 · 위치 · 스캔이 없으면 inf(검사 안 함)."""
+        s, r = self.laser, self.robot()
+        if s is None or r is None or self.static_map is None:
+            return math.inf
+        c, sn = math.cos(r[2]), math.sin(r[2])
+        best = math.inf
+        for i, rng in enumerate(s.ranges):
+            if not max(s.range_min, 0.12) < rng < min(s.range_max, 1.0):
+                continue
+            a = s.angle_min + i * s.angle_increment
+            x, y = rng * math.cos(a) + SCAN_X, rng * math.sin(a)
+            gap = (FOOT[0] - x) if back else (x - FOOT[1])
+            if not 0.0 < gap < min(reach, best) or abs(y) > FOOT[2] + 0.02:
+                continue
+            if not self.known_point(r[0] + c * x - sn * y, r[1] + sn * x + c * y):
+                best = gap
+        return best
+
+    def dyn_hold(self, back, hold, what):
+        """FSM 주행 루프 안에서: 진행 방향에 움직이는 장애물이 DYN_STOP 안이면 바퀴 0 으로 기다림.
+        돌려줌 (hold: 기다리기 시작한 시각 또는 None, 그만둘지). DYN_WAIT 넘게 안 비키면 그만둠(fault DYN_BLOCKED)."""
+        d = self.dyn_gap(back)
+        if d >= DYN_STOP:
+            if hold is not None:
+                self.event(f'{what}: way clear again after {self.t() - hold:.1f} s')
+            return None, False
+        self.drive_twist(0, 0)
+        if hold is None:
+            self.event(f'{what}: something not on the map {d:.2f} m {"behind" if back else "ahead"}: wait up to {DYN_WAIT:.0f} s')
+            return self.t(), False
+        if self.t() - hold > DYN_WAIT:
+            self.fault('DYN_BLOCKED', f'{what}: still blocked {d:.2f} m {"behind" if back else "ahead"} after {DYN_WAIT:.0f} s')
+            return hold, True
+        return hold, False
+
     def creep(self, dist):
-        """(develop) FSM 직접 직진(+) · 후진(-) dist m, 0.05 m/s, odom 기준(거리에 맞춘 시간 + 2 s 안)."""
+        """(develop) FSM 직접 직진(+) · 후진(-) dist m, 0.05 m/s, odom 기준(거리에 맞춘 시간 + 2 s 안). 움직이는 장애물이
+        DYN_WAIT 넘게 안 비키면 False(멈춘 자리)."""
         if not self.take_wheels():
-            return
-        start, end = self.odom_xy, self.t() + abs(dist) / 0.05 + 2.0
+            return False
+        start, end, hold = self.odom_xy, self.t() + abs(dist) / 0.05 + 2.0, None
         try:
             while rclpy.ok() and start and self.t() < end and not self.stale():
                 if math.hypot(self.odom_xy[0] - start[0], self.odom_xy[1] - start[1]) >= abs(dist):
                     break
+                hold, quit_ = self.dyn_hold(dist < 0, hold, 'creep')
+                if quit_:
+                    return False
+                if hold is not None:  # 기다리는 동안은 시간에서 뺌
+                    end += 0.05
+                    time.sleep(0.05)
+                    continue
                 self.drive_twist(math.copysign(0.05, dist), 0.0)
                 time.sleep(0.05)
         finally:
             self.drive_twist(0, 0)
+        return True
 
     def drive_straight(self, goal, watch=False, near=0.0, gaze=None):
         """FSM 직접 주행: 목표 쪽으로 제자리 회전 -> 직진(AMCL 로 방향 보정, 가감속) -> 목표 방향으로 회전(순찰 watch 는 안 함).
@@ -900,11 +984,18 @@ class MissionFSM(Node):
         """FSM 직접 후진 dist m(뒤 LiDAR 0.20 m 안에 뭐가 있으면 안 함)."""
         if self.rear_range() < 0.20 or not self.take_wheels():
             return
-        start, end = self.odom_xy, self.t() + 5.0
+        start, end, hold = self.odom_xy, self.t() + 5.0, None
         try:
             while rclpy.ok() and start and self.t() < end and not self.stale():
                 if math.hypot(self.odom_xy[0] - start[0], self.odom_xy[1] - start[1]) >= dist:
                     break
+                hold, quit_ = self.dyn_hold(True, hold, 'back off')
+                if quit_:
+                    break
+                if hold is not None:
+                    end += 0.05
+                    time.sleep(0.05)
+                    continue
                 self.drive_twist(-0.05, 0.0)
                 time.sleep(0.05)
         finally:
@@ -1748,18 +1839,30 @@ class MissionFSM(Node):
         pos = 'no gripper' if self.grip_pos is None else f'{self.grip_pos * 1000:.1f} mm'
         return f'gripper {pos}, {self.grip_cur} A'
 
+    def bin_slot(self, category):
+        """넣으러 갈 칸: 태그로 확인한 칸 -> 이름이 같은 칸(다른 종류로 확인되지 않았으면) -> 아직 확인 안 한 다른 칸. 없으면 None."""
+        if category in self.slot_of:
+            return self.slot_of[category]
+        if category in self.bins and category not in self.slot_cat:
+            return category
+        return next((k for k in self.bins if k in BIN_TAGS and k not in self.slot_cat), None)
+
     def nav_to_bin(self):
-        if self.category not in self.bins:
-            self.fault('NO_BIN', f'no bin_{self.category} waypoint')
+        self.slot = self.bin_slot(self.category)
+        if self.slot is None:
+            self.fault('NO_BIN', f'no bin_{self.category} waypoint' if not self.slot_cat
+                       else f'no unchecked bin left for {self.category} (tags: {self.slot_cat})')
             return 'PUT_DOWN'
+        if self.slot != self.category:
+            self.event(f'{self.category}: going to bin_{self.slot} (tags so far: {self.slot_cat})')
         if not self.move_arm('carry'):
             return 'INIT'
-        sx, sy, yaw = self.bin_staging(self.category)
+        sx, sy, yaw = self.bin_staging(self.slot)
         result = self.drive(self.pose(sx, sy, yaw), near=BIN_NEAR)
         if result == 'SUCCEEDED':
             r = self.robot()
             if r is not None and math.hypot(sx - r[0], sy - r[1]) > BIN_OK:  # 한 번만: 뒤로 빠져 수거함 방향으로 직진 재접근
-                self.event(f'bin_{self.category}: {math.hypot(sx - r[0], sy - r[1]):.2f} m off -> back off and come in straight')
+                self.event(f'bin_{self.slot}: {math.hypot(sx - r[0], sy - r[1]):.2f} m off -> back off and come in straight')
                 back = self.pose(sx - BIN_BACK * math.cos(yaw), sy - BIN_BACK * math.sin(yaw), yaw)
                 if self.drive(back, near=0.08) == 'SUCCEEDED':
                     self.bin_straight(sx, sy, yaw)
@@ -1829,23 +1932,57 @@ class MissionFSM(Node):
         # 직진할 방향: (DROP_X, 준비 위치 y ± DOCK_AIM_Y 안으로 당긴 로봇 y). 준비 위치 근처(BIN_NEAR)에서 도착 처리하므로 옆으로
         # 어긋날 수 있음: 그대로 정면 직진하면 옆 칸 앞에 섬(develop 1210_3). 칸 정면 줄 · 다시 대기면 칸 가운데를 봄(develop 12-10)
         r = self.robot()
-        cy = sum(BIN_INSIDE[self.category]) / 2 if self.category in BIN_INSIDE else None
+        cy = sum(BIN_INSIDE[self.slot]) / 2 if self.slot in BIN_INSIDE else None
         entered = False
-        if r is not None and cy is not None and abs(self.bins[self.category][1] - cy) > BIN_ENTRY_DY and not self.redock:
+        # 측면 주차: 칸 정면 줄 · 칸 가운데 보기 없이 준비 위치 y 그대로 똑바로. 팔이 안 닿아 다시 댈 때(redock)만 칸 가운데를 봄
+        # (check_fsm 7: 준비 위치 0.15 m 옆에 서서 측면 주차가 0.31 m, 같은 방향으로 다시 대도 안 닿음)
+        side = self.slot in SIDE_PARK and not self.redock
+        if r is not None and cy is not None and abs(self.bins[self.slot][1] - cy) > BIN_ENTRY_DY and not self.redock \
+                and not side:
             entered = self.enter_bin_line(cy)
             r = self.robot()
         if r is not None:
-            sy = self.bins[self.category][1]
+            sy = self.bins[self.slot][1]
             ay = min(max(r[1], sy - DOCK_AIM_Y), sy + DOCK_AIM_Y)
-            if (self.redock or entered) and cy is not None:  # 칸 가운데를 봄(캔 준비 위치 y 0.70 은 칸 가운데 0.50 에서 0.20 옆)
+            if side:
+                ay = sy
+            elif (self.redock or entered) and cy is not None:  # 칸 가운데를 봄(캔 준비 위치 y 0.70 은 칸 가운데 0.50 에서 0.20 옆)
                 ay = cy
             err = math.remainder(math.atan2(ay - r[1], max(DROP_X - r[0], 0.05)) - r[2], 2 * math.pi)
             if abs(err) > math.radians(3):
                 self.turn_by(err, w=0.25)
-        result = self.bin_in()
+        result = self.bin_in(use_tag=not side)  # 측면 주차: 칸 태그는 뒷벽 거리라 앞의 칸막이와 다름 -> LiDAR · odom 만(확인은 함)
         if result == 'stale':
             return self.halt('STALE')
-        return 'PLACE' if result == 'ok' else 'PUT_DOWN'
+        if result == 'blocked':  # 움직이는 장애물이 안 비킴: 빠져서 Nav2 로 다시(돌아감), 실패로 세지 않음
+            self.back_off(0.15)
+            self.redock = False
+            return 'NAV_TO_BIN'
+        if result != 'ok':
+            return 'PUT_DOWN'
+        return self.check_bin_tag()
+
+    def check_bin_tag(self):
+        """DOCK 끝: 이번 DOCK 에서 가장 많이 본 태그(TAG_VOTES 번 이상)로 칸 확인. 맞음 · 못 봄 -> PLACE, 다름 -> 기억하고
+        아직 확인 안 한 다른 칸으로(NAV_TO_BIN), 갈 칸이 없으면 PUT_DOWN(다시 집으러 옴)."""
+        votes = {i: n for i, n in self.dock_tags.items() if i in TAG_CATEGORY and n >= TAG_VOTES}
+        if not votes:
+            self.event(f'bin_{self.slot}: no tag seen ({self.dock_tags}) -> trust the waypoint, drop {self.category}')
+            return 'PLACE'
+        seen = TAG_CATEGORY[max(votes, key=votes.get)]
+        self.slot_cat[self.slot], self.slot_of[seen] = seen, self.slot
+        if seen == self.category:
+            self.event(f'bin_{self.slot}: tag {BIN_TAGS[seen]} = {seen}, matches -> drop')
+            return 'PLACE'
+        nxt = self.bin_slot(self.category)
+        self.fault('BIN_TAG_MISMATCH', f'bin_{self.slot} has tag {BIN_TAGS[seen]} ({seen}), not {self.category}: '
+                                       + (f'remembered, try bin_{nxt}' if nxt else 'no unchecked bin left -> put down'))
+        if nxt is None:
+            return 'PUT_DOWN'
+        if self.bin_out() == 'stale':  # 칸에서 똑바로 빠진 뒤 다른 칸으로
+            return self.halt('STALE')
+        self.bin_tries, self.redock = 0, False
+        return 'NAV_TO_BIN'
 
     def enter_bin_line(self, cy):
         """준비 위치가 칸 가운데에서 벗어난 수거함(캔: I1 벽 때문에 y 0.70, 칸 가운데 0.50): Nav2 대신 FSM 이 칸 정면 줄의
@@ -1865,12 +2002,12 @@ class MissionFSM(Node):
         free = min((x - rad - FOOT[1] for x, y, rad in self.obstacle_points()
                     if x > FOOT[1] and abs(y) < FOOT[2] + rad), default=math.inf)
         go = min(dist, free - 0.03)
-        self.event(f'bin_{self.category}: FSM into the bin line ({BIN_ENTRY_X:.2f}, {cy:.2f}): {go:.2f} of {dist:.2f} m')
-        if go > 0.02:
-            self.creep(go)
+        self.event(f'bin_{self.slot}: FSM into the bin line ({BIN_ENTRY_X:.2f}, {cy:.2f}): {go:.2f} of {dist:.2f} m')
+        if go > 0.02 and not self.creep(go):  # 움직이는 장애물이 안 비킴: 칸 정면 줄 못 들어감
+            return False
         return go >= dist - 0.03
 
-    def bin_in(self):
+    def bin_in(self, use_tag=True):
         """FSM 직접 직진, 남은 거리가 0 이 될 때까지(DOCK, 팔이 닿는지는 PLACE 가 봄). ok | stale | failed.
         남은 거리: 범퍼에서 로봇 폭 안 가장 가까운 LiDAR 점까지 - DOCK_GAP(develop, 칸막이 앞에서도 멈춤)과 칸 태그(파이카메라,
         거리만: 태그 쪽으로 돌지 않음)의 뒷벽 거리 - DOCK_WALL 중 작은 것 -> 둘 다 없으면 마지막으로 잰 값 - 그 뒤 odom 으로 간 거리
@@ -1881,35 +2018,58 @@ class MissionFSM(Node):
         subs = [self.create_subscription(CompressedImage, PI_CAM, self.on_front_image, qos_profile_sensor_data),
                 self.create_subscription(CameraInfo, PI_CAM_INFO, self.on_front_info, qos_profile_sensor_data)]
         last, used = None, set()  # last = (잰 남은 거리, 그때 odom xy)
+        self.dock_tags = {}
+        stall = None  # (시각, odom xy): 마지막으로 DOCK_STALL_M 넘게 움직인 때
+        hold = None  # 움직이는 장애물 때문에 기다리기 시작한 시각
         start = self.t()
         end = start + 20.0
         try:
             while rclpy.ok():
                 if self.stale():
                     return 'stale'
-                tag, gap = self.bin_tag(self.category), self.front_gap()
+                hold, quit_ = self.dyn_hold(False, hold, f'DOCK bin_{self.slot}')
+                if quit_:
+                    return 'blocked'
+                if hold is not None:  # 기다리는 동안: 시간 · 정체 판정 멈춤
+                    end += 0.05
+                    stall = None
+                    time.sleep(0.05)
+                    continue
+                tag, gap = self.bin_tag(), self.front_gap()
+                if tag is not None:
+                    self.dock_tags[tag[2]] = self.dock_tags.get(tag[2], 0) + 1
+                    if not use_tag:
+                        tag = None
                 seen = {}
                 if math.isfinite(gap):
                     seen['lidar'] = gap - DOCK_GAP
                 if tag is not None:
                     seen['tag'] = tag[0] - DOCK_WALL
+                if last is not None and self.odom_xy:  # 남은 거리는 줄기만 함(Isaac: 가까운 것이 안 보이면 먼 점이 남음)
+                    seen['odom'] = last[0] - math.hypot(self.odom_xy[0] - last[1][0], self.odom_xy[1] - last[1][1])
                 if seen:
                     src = min(seen, key=seen.get)
                     left = seen[src]
                     last = (left, self.odom_xy)
-                elif last is not None and self.odom_xy:
-                    left, src = last[0] - math.hypot(self.odom_xy[0] - last[1][0], self.odom_xy[1] - last[1][1]), 'odom'
                 else:
                     left, src = None, None
                 if src:
                     used.add(src)
                 if left is not None and left <= 0.005:
-                    self.event(f'DOCK bin_{self.category}: {left + DOCK_GAP:.3f} m bumper gap by {src} (used {sorted(used)})')
+                    self.event(f'DOCK bin_{self.slot}: {left + DOCK_GAP:.3f} m bumper gap by {src} (used {sorted(used)}, '
+                               f'tags {self.dock_tags})')
                     return 'ok'
                 if self.t() > end or (left is None and self.t() - start > 3.0):
                     self.fault('DOCK_FAILED', f'bin {"unseen" if left is None else f"still {left:.2f} m away"} '
                                               f'(tag / LiDAR / odom used: {sorted(used)})')
                     return 'failed'
+                if self.odom_xy and (stall is None or math.hypot(self.odom_xy[0] - stall[1][0],
+                                                                 self.odom_xy[1] - stall[1][1]) > DOCK_STALL_M):
+                    stall = (self.t(), self.odom_xy)
+                elif stall and left is not None and self.t() - stall[0] > DOCK_STALL_S:  # 밀어도 안 나감 = 이미 닿음
+                    self.fault('DOCK_STALLED', f'bin_{self.slot}: no progress for {DOCK_STALL_S:.1f} s at {left:.3f} m '
+                                               f'left by {src} (used {sorted(used)}): touching, stop and place')
+                    return 'ok'
                 v = 0.0 if left is None else max(0.01, min(DOCK_V, 0.5 * left))
                 self.drive_twist(v, 0.0)
                 time.sleep(0.05)
@@ -1920,18 +2080,23 @@ class MissionFSM(Node):
         return 'failed'
 
     def front_gap(self):
-        """앞 범퍼(base_footprint x BUMPER)에서 로봇 폭(±0.17 m) 안 가장 가까운 LiDAR 점까지 거리(m). 없으면 inf."""
+        """앞 범퍼(base_footprint x BUMPER)에서 로봇 폭(±0.17 m) 안 가장 가까운 LiDAR 점까지 거리(m). 없으면 inf.
+        지도가 있으면 지도 벽 · 수거함 구역의 점만(known_point)."""
         s = self.laser
         if s is None:
             return math.inf
+        r = self.robot() if self.static_map is not None else None
+        c, sn = (math.cos(r[2]), math.sin(r[2])) if r is not None else (1.0, 0.0)
         best = math.inf
         for i, rng in enumerate(s.ranges):
             if not s.range_min < rng < s.range_max:
                 continue
             a = s.angle_min + i * s.angle_increment
             x, y = rng * math.cos(a) + SCAN_X, rng * math.sin(a)  # base_scan 은 base_footprint 뒤 2.1 cm
-            if x > BUMPER and abs(y) < 0.17:
-                best = min(best, x - BUMPER)
+            if x > BUMPER and abs(y) < 0.17 and x - BUMPER < best:
+                if r is not None and not self.known_point(r[0] + c * x - sn * y, r[1] + sn * x + c * y):
+                    continue  # 지도 · 수거함이 아닌 점(움직이는 장애물): 수거함으로 착각해 그 앞에 서지 않음(dyn_hold 가 기다림)
+                best = x - BUMPER
         return best
 
     def on_front_image(self, msg):
@@ -1941,18 +2106,22 @@ class MissionFSM(Node):
         if msg.k[0] > 0:
             self.front_k = (msg.k[0], msg.k[4], msg.k[2], msg.k[5])
 
-    def bin_tag(self, category):
-        """파이카메라 최신 영상(TAG_FRESH 안)에서 그 칸 태그(BIN_TAGS) 중심의 base_scan 좌표 (x 앞, y 왼쪽), 없으면 None."""
-        msg, want = self.front_img, BIN_TAGS.get(category)
-        if msg is None or want is None or self.t() - self.front_img_t > TAG_FRESH:
+    def bin_tag(self):
+        """파이카메라 최신 영상(TAG_FRESH 안)에서 수거함 태그(BIN_TAGS) 중 화면 가운데에 가장 가까운 것의 base_scan 좌표와 id
+        (x 앞, y 왼쪽, id), 없으면 None. 어느 칸인지는 id 로(check_bin_tag)."""
+        msg = self.front_img
+        if msg is None or self.t() - self.front_img_t > TAG_FRESH:
             return None
         img = cv2.imdecode(np.frombuffer(bytes(msg.data), np.uint8), cv2.IMREAD_GRAYSCALE)
         if img is None:
             return None
         corners, ids, _ = self.detect_tags(img)
-        if ids is None or want not in ids.ravel():
+        ours = [k for k, i in enumerate(ids.ravel()) if i in TAG_CATEGORY] if ids is not None else []
+        if not ours:
             return None
-        c = corners[list(ids.ravel()).index(want)].reshape(4, 2).astype(np.float64)
+        k = min(ours, key=lambda k: abs(corners[k].reshape(4, 2)[:, 0].mean() - img.shape[1] / 2))
+        want = int(ids.ravel()[k])
+        c = corners[k].reshape(4, 2).astype(np.float64)
         s = TAG_SIZE / 2  # 모서리 순서: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래(SOLVEPNP_IPPE_SQUARE)
         obj = np.array([[-s, s, 0], [s, s, 0], [s, -s, 0], [-s, -s, 0]], np.float64)
         fx, fy, cx, cy = self.front_k or PI_K
@@ -1969,19 +2138,26 @@ class MissionFSM(Node):
         u, v = np.array([q.x, q.y, q.z]), t.ravel()
         k = 2 * np.cross(u, v)
         x, y, _ = v + q.w * k + np.cross(u, k) + np.array([p.x, p.y, p.z])  # 사원수 회전 + 이동
-        return float(x), float(y)
+        return float(x), float(y), want
 
     def bin_out(self):
         """UNDOCK_M 직선 후진(UNDOCK). ok | stale | skipped(바퀴 못 넘겨받음)."""
         if not self.take_wheels():
             return 'skipped'
-        start, end = self.odom_xy, self.t() + 15.0
+        start, end, hold = self.odom_xy, self.t() + 15.0, None
         try:
             while rclpy.ok() and start is not None:
                 if self.stale():
                     return 'stale'
                 if math.hypot(self.odom_xy[0] - start[0], self.odom_xy[1] - start[1]) >= UNDOCK_M:
                     break
+                hold, quit_ = self.dyn_hold(True, hold, 'undock')
+                if quit_:  # 뒤가 계속 막힘: 여기서 Nav2 에 맡김
+                    break
+                if hold is not None:
+                    end += 0.05
+                    time.sleep(0.05)
+                    continue
                 if self.t() > end:
                     self.fault('UNDOCK_TIMEOUT')
                     break
@@ -1997,9 +2173,9 @@ class MissionFSM(Node):
         carry -> (carry, joint1 돌림) -> 뻗기: 들고 있는 물체가 벽 0.16 m 위로만 지나감. 내려 놓기(12-10 pa24 캔): 위에서 바로 놓으면
         캔이 튕겨 나감 1/2, 10 cm 내려 놓으면 2/2. 안 닿으면 한 번 0.15 m 빠져 칸 가운데를 보고 다시 DOCK, 그래도 안 닿으면 PUT_DOWN."""
         r = self.robot()
-        lo, hi = BIN_INSIDE.get(self.category, (None, None))
+        lo, hi = BIN_INSIDE.get(self.slot, (None, None))
         if r is None or lo is None:
-            self.fault('PLACE_FAILED', 'no robot pose' if r is None else f'no bin interior for {self.category}')
+            self.fault('PLACE_FAILED', 'no robot pose' if r is None else f'no bin interior for {self.slot}')
             return 'PUT_DOWN'
         px, py = r[0] - ARM_PIVOT * math.cos(r[2]), r[1] - ARM_PIVOT * math.sin(r[2])
         ty = min(max(py, lo + BIN_MARGIN), hi - BIN_MARGIN)
@@ -2019,7 +2195,7 @@ class MissionFSM(Node):
             self.redock = True  # 바로 버리지 말고 한 번 다시 대기(develop 1210_7: 칸막이 앞에서 캔을 버림)
             self.back_off(0.15)
             return 'DOCK'
-        self.event(f'drop into bin_{self.category} at ({tx:.2f}, {ty:.2f}): {d:.2f} m, joint1 {math.degrees(j1):.0f} deg')
+        self.event(f'{self.category}: drop into bin_{self.slot} at ({tx:.2f}, {ty:.2f}): {d:.2f} m, joint1 {math.degrees(j1):.0f} deg')
         carry = self.arm_poses.get('carry')
         turned = dict(carry, joint1=j1) if carry else None
         above = dict(joint1=j1, joint2=high[0], joint3=high[1], joint4=high[2])
