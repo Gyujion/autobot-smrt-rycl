@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import object_pose as op                     # noqa: E402
 import reorient_push as rp                   # noqa: E402
 
-AUTO_VER = 'v1.0'   # v1.0: object_pose v0.9(범퍼 앞만·가림 덩어리 합침·누움=높이), 부분 인식이면 joint1 ±0.3 rad로 옆에서 다시 봄. v0.9: v0.9: 밀기 계획이 IK 밖이면 미는 길이 9 → 7 → 5 cm로 줄여 다시 계획. v0.8: v0.8: 밀기 사이 다가가기 목표 x 0.21(0.17은 그리퍼 가림), 성공 뒤 VLA용 x 0.18로 다가가고 끝(재인식 안 함), 밀고 난 뒤 '세움'은 가림 의심으로 성공 처리 안 함, --category 기록. v0.7: v0.7: 몸체 다가가기 — 물체가 밀려 멀어지면(또는 끝나고 VLA 범위 밖이면) /cmd_vel로 회전·직진해 물체 중심을 --base-target x에 맞춘 뒤 다시 인식(밀기 횟수에 안 셈). 12/11: 한 번 밀기 30~36°·3.5~4.9 cm 이동, 두 번째가 도달 거리 밖. v0.6: v0.6: 바깥 밀기만. v0.5: v0.5: 당기기 높이·처짐 보정 인자, 밀기 종류 출력. v0.4: v0.4: end_frac 0.35. v0.3: v0.3: 판정 이유 출력, stroke·end_frac 인자. v0.2: v0.2: 컬러 저장, 종료 segfault 수정
+AUTO_VER = 'v1.1'   # v1.1: 몸체 이동 검사는 직진 1 cm 넘을 때만(회전만 하면 물체 거리가 늘 수 있음), object_pose v0.10. v1.0: v1.0: object_pose v0.9(범퍼 앞만·가림 덩어리 합침·누움=높이), 부분 인식이면 joint1 ±0.3 rad로 옆에서 다시 봄. v0.9: v0.9: 밀기 계획이 IK 밖이면 미는 길이 9 → 7 → 5 cm로 줄여 다시 계획. v0.8: v0.8: 밀기 사이 다가가기 목표 x 0.21(0.17은 그리퍼 가림), 성공 뒤 VLA용 x 0.18로 다가가고 끝(재인식 안 함), 밀고 난 뒤 '세움'은 가림 의심으로 성공 처리 안 함, --category 기록. v0.7: v0.7: 몸체 다가가기 — 물체가 밀려 멀어지면(또는 끝나고 VLA 범위 밖이면) /cmd_vel로 회전·직진해 물체 중심을 --base-target x에 맞춘 뒤 다시 인식(밀기 횟수에 안 셈). 12/11: 한 번 밀기 30~36°·3.5~4.9 cm 이동, 두 번째가 도달 거리 밖. v0.6: v0.6: 바깥 밀기만. v0.5: v0.5: 당기기 높이·처짐 보정 인자, 밀기 종류 출력. v0.4: v0.4: end_frac 0.35. v0.3: v0.3: 판정 이유 출력, stroke·end_frac 인자. v0.2: v0.2: 컬러 저장, 종료 segfault 수정
 
 
 def push_args(a):
@@ -203,7 +203,7 @@ def main():
             if last and 'x_after' not in last and not last.get('final'):               # 다가간 직후 인식: 물체가 실제로 가까워졌나(odom만 믿지 않음)
                 last['x_after'] = round(math.hypot(*res['center']), 3)
                 seen = last['x_before'] - last['x_after']
-                if seen < 0.5 * last['got'][1]:
+                if last['got'][1] > 0.01 and seen < 0.5 * last['got'][1]:   # v1.1: 제자리 회전만(직진 0)이면 검사 안 함(auto_1211_142756 오판)
                     rec.update(result='fail', reason=f"몸체 이동 안 됨: odom {last['got'][1]:.3f} m인데 물체 거리 변화 {seen:.3f} m "
                                                      f"(/cmd_vel 형식·구독자, /odom 발행자 확인)"); break
             done = res['delta_deg'] < a.min_deg
