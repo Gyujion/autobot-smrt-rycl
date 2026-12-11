@@ -40,7 +40,7 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 OBJECTS = [('can', 0.95, 0.60), ('pet', 1.45, 0.95), ('carton', 0.90, 1.30)]  # 순찰 경로의 구간 위에 배치
-DOCKED = 1.80       # 단위 m: 이 x 를 넘은 로봇이 그리퍼를 열면 수거함 안(DOCK 이 map x 1.83 에서 멈추고 팔로 넣음)
+ARM_PIVOT = 0.080   # 단위 m: base_footprint 뒤 팔 축(joint1) 거리(mission_fsm ARM_PIVOT)
 REACH = 0.35       # 단위 m: 접근 끝(잡기 직전 자세)에서 그리퍼가 닿는 로봇 앞 거리
 DROP = 0.20         # 단위 m: PUT_DOWN 에서 물체를 놓는 로봇 앞 거리(drop 자세 손가락 가운데)
 TAIL = 0.5          # 목표 종료 후 /cmd_vel에 0 속도가 이어지는 시간(s)(Nav2: velocity_smoother)
@@ -88,6 +88,7 @@ class FakeServers(Node):
         self.active_goals, self.tail_until = 0, 0.0
         self.cmd_vel_count = self.cmd_vel_while_nav = 0
         self.arm_goals, self.gripper_goals, self.picks = [], [], []
+        self.arm_j1 = 0.0  # 마지막 팔 목표의 joint1(rad): 그리퍼를 열 때 물체가 떨어지는 방향(12-11 캔 옆 도킹 joint1 +90°)
         self.twist, self.twist_t = (0.0, 0.0), 0.0
         if nav:
             ActionServer(self, NavigateToPose, 'navigate_to_pose', self.navigate, callback_group=g,
@@ -269,6 +270,9 @@ class FakeServers(Node):
 
     def trajectory(self, goal_handle, log):
         log.append([round(p, 4) for p in goal_handle.request.trajectory.points[-1].positions])
+        names = list(goal_handle.request.trajectory.joint_names)
+        if log is self.arm_goals and 'joint1' in names:
+            self.arm_j1 = goal_handle.request.trajectory.points[-1].positions[names.index('joint1')]
         if log is self.gripper_goals and log[-1][0] < 0.0:  # 그리퍼 닫기: 손끝 앞(REACH) 물체를 쥠, 없으면 끝까지 닫힘
             with self.lock:
                 ahead = [o for o in self.objects if 0.05 < self.in_robot(o)[0] < REACH and abs(self.in_robot(o)[1]) < 0.08]
@@ -280,11 +284,15 @@ class FakeServers(Node):
         if log is self.gripper_goals and log[-1][0] > 0.02:  # 그리퍼 열기: 든 물체를 놓음
             with self.lock:
                 self.grip_pos = 0.0225
-                if self.held and self.x > DOCKED:  # DOCK 뒤(x ~1.88): 수거함 안으로
+                # 12-11: 놓는 점 = 팔 축에서 joint1 방향으로 DROP m. 정면 도킹(x ~1.83, joint1 ~0)과 캔 옆 도킹(x 1.79, -90°,
+                # joint1 +90°) 모두 x 1.95~1.99 -> 수거함 안. 그 밖(PUT_DOWN, joint1 0)은 그 점 바닥에
+                a = self.yaw + self.arm_j1
+                dx = self.x - ARM_PIVOT * math.cos(self.yaw) + DROP * math.cos(a)
+                dy = self.y - ARM_PIVOT * math.sin(self.yaw) + DROP * math.sin(a)
+                if self.held and dx > BIN_ZONE_X:  # localizer 가 안 보는 칸 쪽 = 수거함 안
                     self.binned.append(self.held)
-                elif self.held:  # 그 밖(PUT_DOWN): 로봇 앞 DROP m 바닥에
-                    self.objects.append(dict(category=self.held, x=self.x + DROP * math.cos(self.yaw),
-                                             y=self.y + DROP * math.sin(self.yaw)))
+                elif self.held:
+                    self.objects.append(dict(category=self.held, x=dx, y=dy))
                 self.held = None
         time.sleep(0.2)
         goal_handle.succeed()
