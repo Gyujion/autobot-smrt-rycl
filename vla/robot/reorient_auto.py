@@ -378,6 +378,7 @@ def main():
                     help='성공 뒤 VLA 잡기용 물체 중심 x(m, 범퍼 앞 약 11 cm). 다가간 뒤 다시 인식하지 않음(가림)')
     ap.add_argument('--category', default='carton', choices=['carton', 'can', 'pet'], help='기록용(물체별 규칙은 측정 뒤)')
     ap.add_argument('--base-max', type=float, default=0.15, help='한 번에 직진 최대(m)')
+    ap.add_argument('--yes', action='store_true', help='시작 엔터 대기 없음(mission_fsm 이 부를 때)')
     ap.add_argument('--strategy', default='auto', choices=['auto', 'push', 'base'],
                     help='push = 밀어 돌리기, base = 몸체를 긴 축 끝으로 옮기기(v1.2), auto = 캔 base · 나머지 push')
     ap.add_argument('--realign-dist', type=float, default=0.28, help='base: 물체 중심 ~ 목표 자리(base_footprint) 거리 m')
@@ -401,7 +402,8 @@ def main():
     pa = push_args(a)
     node = op.make_capture_node()
     try:
-        input(f'[{run_id}] 물체를 놓고 주변 확인 후 엔터 (중단 Ctrl+C) ')
+        if not a.yes:
+            input(f'[{run_id}] 물체를 놓고 주변 확인 후 엔터 (중단 Ctrl+C) ')
         if not a.no_base:
             base_setup(node)                                 # v1.3: dry 에서도 /scan·/odom 구독(발행은 움직일 때만)
         rec['base_moves'] = []
@@ -611,7 +613,8 @@ def main():
             f.write(json.dumps(rec, ensure_ascii=False) + '\n')        # 실패·중단도 기록(분모 포함)
         print(f"\n[{run_id}] 결과 {rec.get('result')} — {rec.get('reason')}")
         op.close_node(node)
+    return rec.get('result')
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(0 if main() in ('success', 'skip') else 1)  # mission_fsm: 0 = 잡을 수 있는 방향(또는 세운 물체)

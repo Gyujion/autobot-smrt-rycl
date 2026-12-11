@@ -11,12 +11,20 @@ frame: map
 # start mark, facing +X (AMCL also starts here: nav2_params.yaml amcl initial_pose)
 initial_pose: {x: 0.55, y: 0.55, yaw: 0.0}
 
+# AprilTag (tag36h11, also tried 25h9) on each bin: id -> category. The three bin slots stay where they are (bin_can =
+# the slot next to I1, side dock; bin_pet; bin_carton); only which category sits in which slot changes. mission_fsm
+# looks at the bins from home before the home scan and remaps. Remove this to keep the default order.
+# ❗ ids from the Isaac scene (30 can, 31 PET, 32 carton): set them to the real tags (the log prints every id it sees)
+bin_tags: {30: can, 31: pet, 32: carton}
+
 waypoints:
   # bins E1 can, E2 PET, E3 carton (fixed): staging poses for NAV_TO_BIN (the largest x with >= 0.30 m to every wall,
   # map_6 distance transform; in-place turn needs 0.264 m), then the FSM dock drives straight until the LiDAR sees the
   # bin back wall at DOCK_RANGE (~x 1.88). E1 is staged at y 0.70, not its centre 0.50: below y 0.70 I1's tip and the
   # bin wall leave < 0.30 m anywhere; from y 0.70 the arm reaches in at joint1 -30 deg.
-  - {name: bin_can, x: 1.65, y: 0.70, yaw: 0.0}     # E1 (bin centre y 0.50)
+  # E1 (bin centre y 0.50): 12-11 side dock, staged in front of the PET bin facing -Y; mission_fsm side_dock() drives
+  # down to x 1.79 (left side 5 cm from the divider tips) and drops sideways, then backs up to here (in-place turn OK at x 1.65)
+  - {name: bin_can, x: 1.65, y: 0.95, yaw: -1.5708}
   - {name: bin_pet, x: 1.68, y: 0.96, yaw: 0.0}     # E2
   - {name: bin_carton, x: 1.68, y: 1.42, yaw: 0.0}  # E3
   - {name: home, x: 0.55, y: 0.55, yaw: 0.0}        # back on the start mark
