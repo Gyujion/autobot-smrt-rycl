@@ -11,6 +11,12 @@ frame: map
 # start mark, facing +X (AMCL also starts here: nav2_params.yaml amcl initial_pose)
 initial_pose: {x: 0.55, y: 0.55, yaw: 0.0}
 
+# AprilTag (tag36h11, also tried 25h9) on each bin: id -> category. The three bin slots stay where they are (bin_can =
+# the slot next to I1, side dock; bin_pet; bin_carton); only which category sits in which slot changes. mission_fsm
+# looks at the bins from home before the home scan and remaps. Remove this to keep the default order.
+# ❗ ids from the Isaac scene (30 can, 31 PET, 32 carton): set them to the real tags (the log prints every id it sees)
+bin_tags: {30: can, 31: pet, 32: carton}
+
 waypoints:
   # bins E1 can, E2 PET, E3 carton (fixed): staging poses for NAV_TO_BIN (the largest x with >= 0.30 m to every wall,
   # map_6 distance transform; in-place turn needs 0.264 m), then the FSM dock drives straight until the LiDAR sees the

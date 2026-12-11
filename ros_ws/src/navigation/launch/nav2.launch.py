@@ -97,6 +97,9 @@ def start(context):
          'Color Scheme': 'costmap', 'Topic': dict(latched, Value='/mission/object_map')},
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission objects', 'Enabled': True,
          'Topic': dict(latched, Value='/mission/objects')},
+        # mission_fsm: which category sits in which bin slot (AprilTag read from home, or the default order)
+        {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission bins', 'Enabled': True,
+         'Topic': dict(latched, Value='/mission/bins')},
         # mission_fsm explore: floor the wrist camera has seen (0) and not yet (50)
         {'Class': 'rviz_default_plugins/Map', 'Name': 'Seen floor', 'Enabled': True, 'Alpha': 0.35,
          'Color Scheme': 'map', 'Topic': dict(latched, Value='/mission/seen_floor')},

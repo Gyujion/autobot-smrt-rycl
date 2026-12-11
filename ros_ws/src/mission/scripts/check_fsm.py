@@ -51,7 +51,7 @@ def run_episode(fsm):
 
 def main():
     rclpy.init()
-    frame, patrol, bins, initial = load(WAYPOINTS)
+    frame, patrol, bins, initial, _ = load(WAYPOINTS)
     fake = FakeServers(speed=1.0, unsure_first=True)
     arm = {n: srdf_pose(n) for n in ARM_PRESETS}
     fsm = MissionFSM(frame, patrol, bins, initial, objects=3, laps=1, scan_time=1.0, auto_confirm=True, arm_poses=arm)
