@@ -99,7 +99,7 @@ class Leader:
             first = self.arm is None
             self.arm = np.array([q[n] for n in mapping.ARM + [mapping.ARM_GRIPPER]])
             if first and self.sweep_grip is None:
-                self.reset()  # bringup just came up: align once so teleop.py engages without touching anything
+                self.reset()  # bringup just came up: align the puppet to the arm once (teleop.py follows the change from there)
 
     def reset(self):
         """Align the leader to the turtlebot arm: its /joint_states shape (the stow shape until the bringup is up),

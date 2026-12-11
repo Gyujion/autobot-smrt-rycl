@@ -35,6 +35,16 @@
         <joint name="joint3" value="-1.072"/>
         <joint name="joint4" value="1.985"/>
     </group_state>
+    <!-- PATROL / SCAN (12-09): observe with the wrist raised (joint4 1.985 -> 1.85) to see farther while driving: the wrist
+         D435 floor view goes from 0.08-0.67 m to 0.15-0.94 m ahead of base_footprint (URDF FK). A candidate first seen at
+         the far edge stays in view after the robot stops (bag 12-09 mission_1209_9: seen at 0.6 m, gone when stopped).
+         APPROACH / PICK keep observe (= ready, the VLA demo start pose) -->
+    <group_state name="patrol" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="-0.446"/>
+        <joint name="joint3" value="-1.072"/>
+        <joint name="joint4" value="1.85"/>
+    </group_state>
     <!-- INSPECT/REINSPECT close look (pose D, 12-03: floor 0.20-0.70 m ahead). Used with the gripper fully open (0.0225):
          mission_fsm move_arm('look') opens it (12-08) -->
     <group_state name="look" group="arm">
@@ -58,6 +68,15 @@
         <joint name="joint2" value="-1.7191"/>
         <joint name="joint3" value="1.2303"/>
         <joint name="joint4" value="0.60"/>
+    </group_state>
+    <!-- PUT_DOWN (12-10 bag 1210_2): put the held object back on the floor the way the VLA picked it = the VLA grasp end pose
+         (real carton pick): finger middle 0.20 m ahead of base_footprint, 0.13 m up, gripper level. look (fingers 0.05 m
+         ahead, 0.25 m up, over the robot's own front plate) dropped the carton onto the robot -->
+    <group_state name="drop" group="arm">
+        <joint name="joint1" value="0"/>
+        <joint name="joint2" value="0.816"/>
+        <joint name="joint3" value="0.283"/>
+        <joint name="joint4" value="-1.048"/>
     </group_state>
     <!-- carrying to a bin (12-10): = VLA start/observe pose measured on pa24. The old value [0, -0.86, -0.38, 1.43]
          made the held object touch the Pi camera (p_1209_24/27/28); this pose had no contact in p_1209_01~49, e_1210_02~18.
