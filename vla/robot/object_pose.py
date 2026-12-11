@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-POSE_VER = 'v0.9'   # v0.9: 범퍼 앞 점만, 손가락 가림으로 갈라진 낮은 덩어리 합침, 누움 = 높이만(partial = 길이 8 cm 미만). v0.8: v0.8: 기본은 압축 토픽만 구독(원본 구독이 Wi‑Fi를 막음), --raw로 원본. v0.7: 카메라 기울기 30° → 27.9°(develop URDF). v0.6: 깊이를 compressedDepth(PNG 16UC1)로도 받음 — develop 브링업은 raw 깊이 6 fps를 Wi‑Fi로 보내면 best effort에서 다 잃음(12/11 auto_1211_110046 깊이 0장), 컬러도 JPEG로 받음. v0.5: 인식 자세 = VLA 시작 자세, 덩어리 격자 2 cm(가림 틈 메움). v0.4: v0.4: 컬러 영상도 저장(확인용), 종료 시 executor 정리(segfault 수정). v0.3: v0.3: 인식 자세 이동 시간을 거리에 맞춤(0.4 rad/s, stow에서 약 5.5 s). v0.2: v0.2: D435 토픽 /camera/wrist/...(develop 브링업)와 /camera/...(예전) 둘 다 받음
+POSE_VER = 'v0.10'  # v0.10: 합칠 덩어리는 높이 중앙값 ±1.5 cm만. v0.9: v0.9: 범퍼 앞 점만, 손가락 가림으로 갈라진 낮은 덩어리 합침, 누움 = 높이만(partial = 길이 8 cm 미만). v0.8: v0.8: 기본은 압축 토픽만 구독(원본 구독이 Wi‑Fi를 막음), --raw로 원본. v0.7: 카메라 기울기 30° → 27.9°(develop URDF). v0.6: 깊이를 compressedDepth(PNG 16UC1)로도 받음 — develop 브링업은 raw 깊이 6 fps를 Wi‑Fi로 보내면 best effort에서 다 잃음(12/11 auto_1211_110046 깊이 0장), 컬러도 JPEG로 받음. v0.5: 인식 자세 = VLA 시작 자세, 덩어리 격자 2 cm(가림 틈 메움). v0.4: v0.4: 컬러 영상도 저장(확인용), 종료 시 executor 정리(segfault 수정). v0.3: v0.3: 인식 자세 이동 시간을 거리에 맞춤(0.4 rad/s, stow에서 약 5.5 s). v0.2: v0.2: D435 토픽 /camera/wrist/...(develop 브링업)와 /camera/...(예전) 둘 다 받음
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
 # 인식 자세 v0.5: VLA 학습 시작 자세(v3 0 -0.446 -1.072 1.985 → 실제 각도)와 같게. develop 한계(j3 ≥ -1.83, j4 ≤ 2.18) 안.
 # 카메라 높이 약 0.46 m, 광축이 바닥 x≈0.22 m. 이전 [0, 0, -0.9, 1.7]은 그리퍼가 x 0.13~0.18 바닥을 가려 물체가 둘로 갈라짐(pose_1208_073603)
@@ -167,10 +167,12 @@ def estimate(depth_mm, K, q, near=None, min_h=0.012, max_h=0.25, min_pts=60, see
         pick = max(cand, key=lambda t: t[1])[0]
     sel = lab == pick
     # v0.9: 그리퍼 손가락이 화면에서 누운 물체를 가려 둘로 갈라짐(12/11 pose_1211_115003·115154) → 가까운 낮은 덩어리 합침
-    if np.percentile(Oh[sel], 95) < LYING_H:
+    h0 = np.percentile(Oh[sel], 95)
+    if h0 < LYING_H:
         c0 = O[sel, :2].mean(0)
         for i, cn in cand:
-            if i != pick and np.percentile(Oh[lab == i], 95) < LYING_H and \
+            # v0.10: 높이 중앙값이 비슷한(±1.5 cm) 덩어리만 합침 — 손가락 가장자리 깊이 번짐(높이 7 cm 안팎)은 제외(12/11 pose_1211_142832 폭 12 cm 오합침)
+            if i != pick and abs(np.median(Oh[lab == i]) - np.median(Oh[sel])) < 0.015 and \
                     np.min(np.linalg.norm(O[lab == i, :2] - c0, axis=1)) < MERGE_R:
                 sel |= lab == i
     S, Sh = O[sel, :2], Oh[sel]
