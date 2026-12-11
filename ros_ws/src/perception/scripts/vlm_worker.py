@@ -18,6 +18,10 @@ torch와 transformers >= 5가 있는 다른 가상환경도 사용할 수 있다
   각 라벨이 올 점수(토큰 log 확률 합)를 softmax, 이미지 분할 켬(vla/vlm_label_score.py 기본값과 같음).
   eval_v2(observe 128 장, 전체 영상) 0.984. 주관식(위 방식)에 같은 LoRA 를 쓰면 0.62 라 질문을 바꿈.
   출력 키는 위와 같음(can | bottle | carton | none). 어댑터에는 VLM 가상환경의 peft 가 필요.
+--list(12-11, v8 다중 물체 LoRA, autobot_vlm_v8 README): 자르지 않은 손목 사진 한 장에 LIST_QUESTION 을 물어 보이는 물체를
+  모두 '종류 자세 x y' (x, y 0~99 = 사진 속 중심)로 생성. 분할 끔 + 긴 변 512(학습 조건, 둘 다 필요). 약 0.5 s.
+  요청 {"jpeg": ...} -> {"objects": [{"category": can|pet|carton, "posture": standing|lying, "u": px, "v": px}], "ok", "raw", "ms"}.
+  상자는 모름(세 종류 중 하나로 답할 수 있음), 실제 빈 바닥 'none' 은 검증 전.
 출력: 최초 한 번 {"ready": true, ...}. 이후 요청마다
 {"jpeg": base64, "box": [x0, y0, x1, y1] 또는 null, "ask": bool} ->
 {"probs": {"can": p, "bottle": p, "carton": p, "box": p, "none": p}, "margin": 1등-2등, "ms": n}
@@ -27,6 +31,7 @@ import argparse
 import base64
 import io
 import json
+import re
 import sys
 import time
 
@@ -48,18 +53,40 @@ SYNONYMS = {'can': ['can', 'soda can', 'can of soda', 'Coca-Cola can'],
 # --adapter: 종류 -> LoRA 학습 라벨, 질문(vla/vlm_label_score.py PROMPT_TMPL 과 같음)
 LABELS = {'can': 'can', 'bottle': 'plastic bottle', 'carton': 'carton', 'none': 'nothing'}
 LABEL_QUESTION = 'What is the main object in this image? Answer with exactly one of: ' + ', '.join(LABELS.values()) + '.'
+# --list(v8): 학습 문장 그대로(한 글자라도 바꾸면 학습 조건과 달라짐)
+LIST_QUESTION = ('List every object in this image from left to right. For each one give its type (can, plastic bottle, carton), '
+                 'its pose (standing, lying) and its position x y from 0 to 99.')
+ITEM = re.compile(r'^(can|plastic bottle|carton) (standing|lying) (\d{1,2}) (\d{1,2})$')
+LIST_CATEGORY = {'can': 'can', 'plastic bottle': 'pet', 'carton': 'carton'}
+
+
+def parse_list(text, w=640, h=480):
+    """v8 답 -> (물체 목록, 모든 항목이 형식에 맞는지). 'none' = 빈 목록."""
+    out, ok = [], True
+    if text.strip() == 'none':
+        return out, ok
+    for item in text.strip().split(';'):
+        m = ITEM.match(item.strip())
+        if not m:
+            ok = False
+            continue
+        out.append(dict(category=LIST_CATEGORY[m[1]], posture=m[2], u=(int(m[3]) + .5) * w / 100, v=(int(m[4]) + .5) * h / 100))
+    return out, ok
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--adapter', default='', help='LoRA folder (label-score fine-tune); empty = synonyms scoring')
+    ap.add_argument('--list', action='store_true', help='v8 multi-object LoRA: list every object in the full image')
     args = ap.parse_args()
     t0 = time.time()
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     dtype = torch.bfloat16 if device == 'cuda' else torch.float32
     proc = AutoProcessor.from_pretrained(MODEL)
-    if not args.adapter:
-        proc.image_processor.do_image_splitting = False  # 타일 하나만 사용: 잘라낸 영상이 작으므로 더 빠름
+    if not args.adapter or args.list:
+        proc.image_processor.do_image_splitting = False  # 타일 하나만 사용: 잘라낸 영상이 작으므로 더 빠름(v8 은 학습 조건)
+    if args.list:
+        proc.image_processor.size = {'longest_edge': 512}  # v8 학습 조건
     model = AutoModelForImageTextToText.from_pretrained(MODEL, dtype=dtype).to(device).eval()
     if args.adapter:
         from peft import PeftModel
@@ -76,13 +103,24 @@ def main():
         logp = torch.log_softmax(model(**e).logits[0, :-1].float(), -1)
         return logp.gather(-1, e['input_ids'][0, 1:][:, None])[:, 0][n0 - 1:]
 
-    print(json.dumps({'ready': True, 'model': MODEL, 'adapter': args.adapter, 'device': device,
+    msgs = [{'role': 'user', 'content': [{'type': 'image'}, {'type': 'text', 'text': LIST_QUESTION}]}]
+    list_question = proc.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
+    eos = proc.tokenizer.convert_tokens_to_ids('<end_of_utterance>')
+    print(json.dumps({'ready': True, 'model': MODEL, 'adapter': args.adapter, 'list': args.list, 'device': device,
                       'load_s': round(time.time() - t0, 1)}), flush=True)
     for line in sys.stdin:
         try:
             req = json.loads(line)
             t = time.time()
             img = Image.open(io.BytesIO(base64.b64decode(req['jpeg']))).convert('RGB')
+            if args.list:  # v8: 자르지 않은 전체 사진, 생성
+                with torch.inference_mode():
+                    e = enc(list_question, img)
+                    out = model.generate(**e, max_new_tokens=70, do_sample=False, eos_token_id=eos)
+                raw = proc.batch_decode(out[:, e['input_ids'].shape[1]:], skip_special_tokens=True)[0].strip()
+                objs, ok = parse_list(raw, *img.size)
+                print(json.dumps({'objects': objs, 'ok': ok, 'raw': raw, 'ms': round((time.time() - t) * 1000)}), flush=True)
+                continue
             if req.get('box'):
                 img = img.crop(tuple(req['box']))
             scores = {}

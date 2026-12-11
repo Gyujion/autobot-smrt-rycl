@@ -16,6 +16,11 @@ pose는 localizer가 검출한 목표에서 0.15 m 이내 후보를 사용하고
 --ask (또는 VLM_ASK=1): 기록용으로 자유 답도 생성해 로그에 남김(판정에는 안 씀, +0.3 s).
 --save DIR (또는 VLM_SAVE): 판정에 쓴 영상과 점수를 DIR 에 저장(시험용).
 디버그 토픽(bag): /perception/inspect_image(판정에 쓴 손목 컬러 그대로) · /perception/inspect_result(JSON: 점수 · 자른 영역 · 결과).
+--list(12-11, v8 다중 물체 LoRA): 자르지 않은 사진 한 장에서 물체마다 종류 · 자세 · 픽셀 중심을 받음(vlm_worker --list).
+  /perception/inspect: 목표(물체 중심 높이 OBJ_Z)를 화면에 투영해 LIST_NEAR px 안 가장 가까운 답의 종류 · 자세(detail 끝에
+  'posture lying|standing'). 없거나 none 이면 '모름'(REINSPECT): v8 의 none 은 실제 빈 바닥에서 검증 전이라 present 는 늘 true.
+  /perception/label(std_srvs/Trigger): 지금 사진 한 장으로 localizer 후보 전부에 종류 · 자세를 붙여 message 에 JSON
+  [{"x", "y", "category", "posture"}] 로 답함. FSM 이 멈춰 볼 때마다 불러 INSPECT 없이 종류를 앎(12-11 사용자). 상자는 모름.
 """
 import argparse
 import base64
@@ -38,11 +43,14 @@ from rclpy.time import Time
 from recycling_interfaces.srv import Inspect
 from sensor_msgs.msg import CameraInfo, CompressedImage
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 
 HERE = Path(__file__).resolve().parent
 CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton', 'box': 'box'}  # vlm_worker 종류 -> FSM 분류(box = 장애물 상자)
 CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
+OBJ_Z = 0.05  # m: 후보를 화면에 투영할 물체 중심 높이(12-11: localizer 가 높이를 안 줌. 누운 것 3 cm ~ 선 PET 10 cm 의 중간)
+LIST_NEAR = 60.0  # px: v8 답과 투영한 후보가 이만큼 안이면 같은 물체(README 시작값: test 위치 오차 95 % 33 px)
 TIMEOUT = 30.0  # 응답 한 번의 제한 시간(s)(동의어 15 개 점수 약 1.2 s + --ask 면 자유 답)
 
 
@@ -54,9 +62,10 @@ def quat_matrix(q):
 
 
 class Worker:
-    def __init__(self, python, adapter=''):
+    def __init__(self, python, adapter='', list_mode=False):
         env = {k: v for k, v in os.environ.items() if k not in ('PYTHONPATH', 'AMENT_PREFIX_PATH')}
-        cmd = [python, '-I', str(HERE / 'vlm_worker.py')] + (['--adapter', adapter] if adapter else [])
+        cmd = [python, '-I', str(HERE / 'vlm_worker.py')] + (['--adapter', adapter] if adapter else []) + \
+            (['--list'] if list_mode else [])
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True, env=env)
         self.lock = threading.Lock()
@@ -98,30 +107,73 @@ class VlmNode(Node):
         self.create_subscription(PoseArray, '/perception/recycling_candidates',
                                  lambda m: setattr(self, 'candidates', m), 1)
         self.create_service(Inspect, '/perception/inspect', self.inspect, callback_group=ReentrantCallbackGroup())
+        self.list_mode = bool(getattr(worker, 'ready', None) and worker.ready.get('list'))
+        if self.list_mode:
+            self.create_service(Trigger, '/perception/label', self.label, callback_group=ReentrantCallbackGroup())
         # 디버그(bag): 판정에 쓴 영상 그대로와 판정 내용(점수 · 자른 영역 · 대상 · 결과)을 INSPECT 마다 한 번씩
         self.image_pub = self.create_publisher(CompressedImage, '/perception/inspect_image', 10)
         self.result_pub = self.create_publisher(String, '/perception/inspect_result', 10)
 
-    def crop_box(self, target, image):
-        """영상에서 대상 주변의 픽셀 영역을 반환. 투영할 수 없으면 None."""
+    def project(self, frame, x, y, z, image):
+        """frame 의 (x, y, z) 를 손목 컬러 영상 픽셀 (u, v) 로. 화면 밖 · 투영 못 하면 None."""
         info = self.info
         if info is None:
             return None
         try:
-            t = self.tf.lookup_transform(image.header.frame_id or info.header.frame_id, target.header.frame_id, Time())
+            t = self.tf.lookup_transform(image.header.frame_id or info.header.frame_id, frame, Time())
         except Exception:
             return None
-        p = target.pose.position
-        c = quat_matrix(t.transform.rotation) @ [p.x, p.y, p.z] + [t.transform.translation.x,
-                                                                   t.transform.translation.y, t.transform.translation.z]
+        c = quat_matrix(t.transform.rotation) @ [x, y, z] + [t.transform.translation.x,
+                                                             t.transform.translation.y, t.transform.translation.z]
         if c[2] <= 0.05:
             return None
         u = info.k[0] * c[0] / c[2] + info.k[2]
         v = info.k[4] * c[1] / c[2] + info.k[5]
-        if not (0 <= u < info.width and 0 <= v < info.height):
+        return (u, v) if 0 <= u < info.width and 0 <= v < info.height else None
+
+    def crop_box(self, target, image):
+        """영상에서 대상 주변의 픽셀 영역을 반환. 투영할 수 없으면 None."""
+        p = target.pose.position
+        uv = self.project(target.header.frame_id, p.x, p.y, p.z, image)
+        if uv is None:
             return None
-        return [int(max(0, u - CROP)), int(max(0, v - CROP)), int(min(info.width, u + CROP)),
-                int(min(info.height, v + CROP))]
+        u, v = uv
+        return [int(max(0, u - CROP)), int(max(0, v - CROP)), int(min(self.info.width, u + CROP)),
+                int(min(self.info.height, v + CROP))]
+
+    def ask_list(self, image):
+        reply = self.worker.ask({'jpeg': base64.b64encode(bytes(image.data)).decode()})
+        return reply if reply and 'objects' in reply else None
+
+    @staticmethod
+    def nearest(objs, uv):
+        if uv is None:
+            return None
+        best = min(objs, key=lambda o: math.hypot(o['u'] - uv[0], o['v'] - uv[1]), default=None)
+        return best if best and math.hypot(best['u'] - uv[0], best['v'] - uv[1]) <= LIST_NEAR else None
+
+    def label(self, request, response):
+        """/perception/label: 지금 사진 한 장으로 localizer 후보 전부에 종류 · 자세(--list 전용)."""
+        image, c = self.fresh_image(), self.candidates
+        response.success, response.message = False, '[]'
+        if image is None or c is None:
+            return response
+        reply = self.ask_list(image)
+        if reply is None:
+            return response
+        out = []
+        for q in c.poses:  # 후보 z = 꼭대기(잘리면 0): 물체 중심 높이 = z / 2(모르면 3 cm)
+            p = q.position
+            o = self.nearest(reply['objects'], self.project(c.header.frame_id, p.x, p.y, OBJ_Z, image))
+            if o:
+                out.append(dict(x=round(p.x, 3), y=round(p.y, 3), category=o['category'], posture=o['posture']))
+        response.success, response.message = True, json.dumps(out)
+        self.image_pub.publish(image)
+        self.result_pub.publish(String(data=json.dumps(dict(
+            kind='label', stamp=image.header.stamp.sec + image.header.stamp.nanosec * 1e-9, raw=reply['raw'],
+            objects=reply['objects'], labels=out, ms=reply['ms']))))
+        self.get_logger().info(f'label: "{reply["raw"]}" -> {len(out)} of {len(c.poses)} candidates ({reply["ms"]} ms)')
+        return response
 
     def fresh_image(self, timeout=3.0):
         """color 를 잠깐 구독해 지금 이후의 영상 한 장을 받음. 없으면 None."""
@@ -143,6 +195,8 @@ class VlmNode(Node):
         if image is None:
             self.get_logger().warning('no wrist image')
             return response
+        if self.list_mode:
+            return self.inspect_list(request, response, image)
         box = self.crop_box(request.target, image)
         reply = self.worker.ask({'jpeg': base64.b64encode(bytes(image.data)).decode(), 'box': box, 'ask': self.ask})
         if not reply or 'probs' not in reply:
@@ -180,6 +234,25 @@ class VlmNode(Node):
                                f'({reply["ms"]} ms, crop {box}{said})')
         return response
 
+    def inspect_list(self, request, response, image):
+        """v8: 사진 전체 목록에서 목표(중심 높이 z / 2)에 가장 가까운 답. 없거나 none 이면 '모름'(present 는 true)."""
+        p = request.target.pose.position
+        uv = self.project(request.target.header.frame_id, p.x, p.y, OBJ_Z, image)
+        reply = self.ask_list(image)
+        o = self.nearest(reply['objects'], uv) if reply else None
+        response.category = o['category'] if o else ''
+        response.confidence = 1.0 if o else 0.0
+        raw = reply['raw'] if reply else 'no answer'
+        response.detail = (f'"{raw}" at {[round(x) for x in uv] if uv else "off-image"} -> '
+                           + (f"{o['category']} posture {o['posture']}" if o else 'unknown'))
+        self.image_pub.publish(image)
+        self.result_pub.publish(String(data=json.dumps(dict(
+            kind='inspect', stamp=image.header.stamp.sec + image.header.stamp.nanosec * 1e-9, target=[round(p.x, 3), round(p.y, 3)],
+            uv=uv, raw=raw, objects=reply['objects'] if reply else [], label=o['category'] if o else 'unknown',
+            posture=o['posture'] if o else '', category=response.category, ms=reply['ms'] if reply else 0))))
+        self.get_logger().info(f'inspect: {response.detail}')
+        return response
+
     def dump(self, image, box, target, reply, label):
         self.n += 1
         stem = Path(self.save) / f'inspect_{self.n:02d}'
@@ -198,13 +271,15 @@ def main():
     ap.add_argument('--margin', type=float, default=float(os.environ.get('VLM_MARGIN', 0.2)),
                     help='1st - 2nd probability below this = unknown -> REINSPECT ($VLM_MARGIN)')
     ap.add_argument('--save', default=os.environ.get('VLM_SAVE'), help='save each inspected image + answer here')
+    ap.add_argument('--list', action='store_true', default=os.environ.get('VLM_LIST') == '1',
+                    help='v8 multi-object LoRA: list every object in the full image ($VLM_LIST=1)')
     ap.add_argument('--adapter', default=os.environ.get('VLM_ADAPTER', ''),
                     help='LoRA folder for vlm_worker (label-score fine-tune, e.g. lora_v2/epoch_3; $VLM_ADAPTER)')
     args, _ = ap.parse_known_args()
     if not args.python:
         ap.error('--python (or VLM_PYTHON): the VLM venv Python, e.g. vla/.venv_vlm/bin/python')
     rclpy.init()
-    worker = Worker(os.path.expanduser(args.python), os.path.expanduser(args.adapter) if args.adapter else '')
+    worker = Worker(os.path.expanduser(args.python), os.path.expanduser(args.adapter) if args.adapter else '', args.list)
     if not worker.ready:
         raise SystemExit('vlm_worker did not start: the --python venv needs torch and transformers (+ peft for --adapter)')
     node = VlmNode(worker, args.ask, args.save, args.margin, worker.ready.get('adapter') or '')

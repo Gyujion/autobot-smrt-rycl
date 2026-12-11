@@ -5,8 +5,7 @@
         python3 ros_ws/src/mission/scripts/check_fsm.py
 
 저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/check_fsm.py. 실제 waypoints.yaml과 SRDF 프리셋 사용.
-1. "clean all", 자동 확인: 탐색 바퀴에서 주행 중 본 세 물체(can, pet, carton)마다 멈춰 INSPECT(종류만 기억), 한 바퀴 뒤
-   가까운 것부터 접근·집기·운반·도킹·놓기·후진한다(첫 INSPECT 는 확신 부족으로 REINSPECT). CHECK_BINS 없음,
+1. "clean all", 자동 확인: 본 물체(can, pet, carton)마다 가서 INSPECT 하고 바로(12-10) 접근·집기·운반·도킹·놓기·후진한다(첫 INSPECT 는 확신 부족으로 REINSPECT). CHECK_BINS 없음,
    셋을 다 넣었으면 SCAN 없이 바로 RETURN_HOME.
    RETURN_HOME, DONE까지 진행하며 Nav2 주행 중 /cmd_vel 발행이 없고 모든 팔 프리셋이 사용되어야 한다.
 2. "pick up the cans", /mission/answer로 응답: 캔은 "yes"로 확인하여 수거하고 나머지는 건너뛴다.
@@ -79,9 +78,10 @@ def main():
     for state in ('INIT', 'PATROL', 'GOTO_OBJECT', 'INSPECT', 'REINSPECT', 'CONFIRM', 'APPROACH', 'PICK',
                   'NAV_TO_BIN', 'DOCK', 'PLACE', 'VERIFY_PLACE', 'UNDOCK', 'RETURN_HOME', 'DONE'):
         assert state in h, (state, h)
-    # 12-09 2차: 탐색 중 INSPECT 3 번(+ REINSPECT) 이 모두 첫 집기보다 먼저, CHECK_BINS 없음,
-    # 셋 다 찾고 넣었으면 SCAN 없이 바로 집으로
-    assert h.count('INSPECT') == 3 and max(i for i, x in enumerate(h) if x == 'INSPECT') < h.index('APPROACH'), h
+    # 12-10: 보면 바로 집기 = INSPECT 3 번(+ REINSPECT), 첫 집기는 첫 INSPECT 바로 뒤(둘째 INSPECT 전), CHECK_BINS 없음,
+    # 셋 다 넣었으면 SCAN 없이 바로 집으로
+    ins = [i for i, x in enumerate(h) if x == 'INSPECT']
+    assert len(ins) == 3 and ins[0] < h.index('APPROACH') < ins[1], h
     assert 'CHECK_BINS' not in h and 'SCAN' not in h and h[-4:] == ['UNDOCK', 'PATROL', 'RETURN_HOME', 'DONE'], h
     assert sorted(fake.picks) == ['can', 'carton', 'pet'], fake.picks
     assert fake.cmd_vel_while_nav == 0 and fake.cmd_vel_count > 0, (fake.cmd_vel_while_nav, fake.cmd_vel_count)
@@ -180,7 +180,7 @@ def main():
     assert fsm.explorer is not None and fsm.explore_legs > legs, (fsm.explore_legs, legs)
     explored = fsm.explore_legs - legs
 
-    # 11. 물체가 둘뿐: 끝까지 탐색(본 바닥 95 % 또는 갈 자리 없음) -> "찾은 것만 집을까?" 채팅 질문 -> yes -> 둘 다 수거
+    # 11. 물체가 둘뿐: 보이는 대로 둘 다 넣고 끝까지 탐색(본 바닥 95 % 또는 갈 자리 없음) -> 묻지 않고 끝 보고(못 찾은 carton)
     fake.reset_world([('can', 0.95, 0.60), ('pet', 1.45, 0.95)])
     fake.picks, fsm.history, fsm.n_objects, fsm.auto_confirm = [], [], 3, False
     t = run_episode(fsm)
@@ -194,7 +194,7 @@ def main():
                 time.sleep(0.05)
         time.sleep(0.05)
     picked = {o['category'] for o in fsm.summary if o['status'] == 'picked'}
-    assert 'partial' in asked and picked == {'can', 'pet'}, (asked, fsm.summary)
+    assert 'partial' not in asked and picked == {'can', 'pet'}, (asked, fsm.summary)
     fsm.auto_confirm = True
 
     # 8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 뒤로 빠지고 기다리다 STUCK_N 번이면 NAV_STUCK 으로 INIT

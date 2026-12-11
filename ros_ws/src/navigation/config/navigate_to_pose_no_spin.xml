@@ -4,6 +4,12 @@
   bt_navigator default_nav_to_pose_bt_xml). Spin turns the robot 90 deg so a narrow-view sensor sees around it and clears
   stale marks; the 360 deg LiDAR already sees everything, so the turn only slipped the wheels (odom yaw -11 and -24 deg,
   bag 1210_2) and swept the rear corner past the bin side-wall tips. Clearing, Wait and BackUp stay.
+  BackUp now comes before Wait, 0.15 m at 0.10 m/s (was Wait first, 0.30 m at 0.15): stuck between objects the robot
+  cannot turn in place (rear corner circle 0.264 m, objects 0.24-0.26 m away, bag 1210_4), and the FSM gave up after
+  30 s before the round robin reached BackUp. A short back-off makes room to turn; 0.30 m was long for tight spots.
+  BackUp sits in the first recovery step, right after clearing (bag 1210_5): the first progress failure (10 s) is
+  handled inside FollowPath, the second (20 s) runs the round robin's first child, and the FSM gives up at 30 s, so a
+  BackUp as the second child never ran. If it cannot back up (something behind), the step fails and Wait comes next.
 -->
 
 <!--
@@ -58,9 +64,9 @@
             <Sequence name="ClearingActions">
               <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
               <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
+              <BackUp backup_dist="0.15" backup_speed="0.10" error_code_id="{backup_error_code}" error_msg="{backup_error_msg}"/>
             </Sequence>
             <Wait wait_duration="5.0" error_code_id="{wait_error_code}" error_msg="{wait_error_msg}"/>
-            <BackUp backup_dist="0.30" backup_speed="0.15" error_code_id="{backup_error_code}" error_msg="{backup_error_msg}"/>
           </RoundRobin>
         </ReactiveFallback>
       </Sequence>
