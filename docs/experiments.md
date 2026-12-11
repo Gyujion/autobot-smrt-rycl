@@ -360,3 +360,16 @@
 - 조건: 맵 `map_6_arena`, 로봇 시작 마크(0.55, 0.55) +X, 물체 1개(누운 팩, 90° = 긴 축이 로봇 시작 방향과 수직), `objects:=1`, `auto_confirm:=true`, VLM v8(`v8_epoch3`, --check 5/5), VLA = vla_pick_server(서버 먼저)
 - 회차: P_1211_01 팩 90°, P_1211_02 팩 90°(자리 다르게). bag 폴더 = 회차 ID
 - 볼 것: `/mission/event`의 `lying object axis … realign to (…)` 줄, 그 뒤 `REALIGN_FAILED` fault 여부, APPROACH 때 물체 각도(손목 사진), PICK 결과, 놓기
+
+## VLA 회차 기록을 bag에 남기기 — `/autobot/vla_log` run_summary (12/11 18:10~18:32, practice)
+- 목적(발제 기록 규칙): 회차 ID별 원출력·변환값·거부 사유·전송 여부·환경·입력 출처·모델 버전을 bag에 남김. 이전에는 chunk 기록만 `/autobot/vla_log`로 발행되고 **회차 요약(결과·접근 종료 사유·모델 경로·데이터 버전·시드)은 `runs.jsonl`에만** 있었음 → 명령문·시작 자세 거부처럼 chunk 전에 끝난 회차는 bag에 흔적 없음
+- 수정: `vla_pick_server.py` `finish()`에서 회차 요약을 `/autobot/vla_log`(std_msgs/String JSON, `kind=run_summary`)로도 발행. 접근 동작·판정은 그대로
+- 확인 방법: 서버 재시작 → 다른 창 `PYTHONUNBUFFERED=1 ros2 topic echo /autobot/vla_log --field data | grep --line-buffered -o '"kind": "run_summary"\|"trial_id": "[^"]*"'` → `pick_grasp_check.py` 1회
+
+| 회차 | 조건 | VLA 회차 | 명령문 | 접근 | 잡기·놓기(사람) | run_summary 발행 |
+|---|---|---|---|---|---|---|
+| P-LOG1 | 선 캔 정면, **`--z 0.07`(조건 오류)** | fsm_1211_182414 / g_1211_182414 | `pick up the lying can` | max_chunks(6), 25.4 s | held y / 놓기 y — 단, 누운 캔 동작으로 꼭대기 대각선을 잡음(의도와 다름) | 미확인(창 B 출력이 어느 회차 것인지 구분 안 함) |
+| P-LOG2 | 선 캔 정면, `--z 0.12` | fsm_1211_183038 / g_1211_183038 | `pick up the standing can` | still(chunk 4), 16.86 s | held y(옆면 수평 잡기, 의도대로) / 놓기 y(E1 오른쪽 20 cm), 사이클 26.31 s | 확인 |
+
+- P-LOG1 원인: `pick_grasp_check --z`는 물체 꼭대기 높이(m)이고 0.10 이하면 lying 명령문(`UPRIGHT_M = 0.10`). 선 캔 시험에 누운 캔용 값 0.07을 넣은 안내 오류. 모델은 명령문대로 동작함. **선 캔 단독 시험은 `--z 0.12`**(FSM 실측 선 캔 꼭대기 0.133)
+- 결론: run_summary 발행 동작 확인. 평가 bag 녹화 토픽에 `/autobot/vla_log`를 넣으면 VLA 회차 기록이 bag에 남음
