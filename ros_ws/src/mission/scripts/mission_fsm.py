@@ -113,9 +113,13 @@ GRASP_MARGIN = 0.003  # 완전히 닫힌 위치까지 이만큼(m) 남기고 멈
 # 후보로 SEEN_HITS 번 넘게 본 자리를 /mission/object_map(OccupancyGrid, /map 과 같은 격자)에 반지름 OBJECT_R 원으로 그려
 # Nav2 의 objects_layer(StaticLayer, use_maximum)가 받음. 지금 다루는 물체(TARGET_STATES 의 goal)와 로봇 NEAR_ROBOT 안은 뺌.
 OBJECT_R, OBJECT_MERGE, SEEN_HITS = 0.05, 0.10, 3
-# 자세(12-11 사용자): 종류는 v8 VLM, 자세는 localizer 높이. 멈춰서(APPROACH · PICK 빼고) 잰 안 잘린 높이를 물체마다 최근
+# 확인할 자리(12-11 사용자, bag 1211_14: 구석 carton 은 잘린 채 4 번 · PET 는 주행 중 5 번 보였는데 정지 3 번도, 주행 중 '가장 가까운
+# 것 3 번 연속'도 못 채워 탐색이 끝남): 움직이든 잘렸든 후보 메시지마다 자리별(SIGHT_R 안)로 셈, SIGHT_MIN 번 넘은 미확인 자리는
+# PATROL 이 탐색 전에 찾아가 정면에서 봄(한 자리 한 번)
+SIGHT_R, SIGHT_MIN = 0.15, 3
+# 자세(12-11 사용자, v9 업데이트 뒤): VLM v9 자세가 먼저, VLM 자세가 없으면 localizer 높이. (v8 때는 높이 먼저였음: 멈춰서(APPROACH · PICK 빼고) 잰 안 잘린 높이를 물체마다 최근
 # POSTURE_KEEP 개, POSTURE_N 개 넘으면 중앙값 POSTURE_H 이상 standing · 미만 lying, 모자라면 VLM 자세(bag 1211_3~5: 선 캔 0.133 ·
-# 선 carton 0.121, 누운 PET 0.053~0.056 · 캔 0.052 · carton 0.036; 한 장씩 0.094 · 0.275 튐 -> 중앙값; VLM 은 누운 투명 PET 6/6 틀림)
+# 선 carton 0.121, 누운 PET 0.053~0.056 · 캔 0.052 · carton 0.036; 한 장씩 0.094 · 0.275 튐 -> 중앙값; v8 은 누운 투명 PET 6/6 틀림)
 POSTURE_H, POSTURE_N, POSTURE_KEEP = 0.09, 3, 10
 # 로봇 중심이 물체(원 · 캡슐 중심선)에서 이 안이면 = 이미 겹침(Nav2 lethal 0.17 + OBJECT_R 0.05 = 0.22 안): 그 물체만 장애물 지도에서
 # 뺌(Start occupied 로 갇히지 않게). 12-09 bag 1209_10: 0.30 이었을 때 다가가는 중에 캔이 지워져 MPPI 가 캔을 치고 감(11 cm 밀림)
@@ -185,9 +189,23 @@ PICK_X = 0.18          # APPROACH 종료 시 물체의 base_footprint 전방 거
 # PICK_X 에서 -1 ~ +2 cm 면 도착(비례 제어가 끝에서 느려 ±1 cm 에 잘 안 닿음), 또 odom 으로 PUSH_ODOM 넘게 나갔는데 목표 거리가
 # PUSH_GAIN 도 안 줄면 이미 물체를 밀고 있음 -> 그 자리에서 PICK
 PICK_TOL = (-0.01, 0.02)
+# 누운 물체(12-11 사용자, 데모 20 회 17 성공 vs 미션 구석 0/4): 중심 PICK_X 0.18(시연 '끝' 자세의 물체 거리)로 맞추면 20 cm 병의
+# 앞 끝(뚜껑)이 0.15 m, 그리퍼 바로 밑 -> VLA 가 빈 곳으로 감. 데모 성공은 앞 끝 0.21 ~ 0.25 m 에서 시작. 누운 물체는 localizer 앞 끝
+# (recycling_pose z)을 LYING_NEAR_X 로, 앞 끝을 모르면(잘림) 중심을 LYING_CENTER_X 로
+LYING_NEAR_X, LYING_CENTER_X = 0.21, 0.30
+# 진입로 검사(12-11 사용자, bag 1211_16: I2 끝 옆 주머니의 carton 을 축 방향으로 들어가다 I2 끝에 낌): standoff 자리만 비었는지가 아니라
+# 그 자리에서 물체 쪽으로 APPROACH 가 멈출 거리(누운 축 방향 LYING_CENTER_X, 그 밖 PICK_X)까지 PATH_STEP 마다 footprint(+ PATH_MARGIN)
+# 가 지도 벽에 안 닿아야 그 자리. 축 방향이 다 막히면 2순위(옆) 자리로 들어가고, 종이팩은 PICK 앞 reorient 가 세로로 돌림
+PATH_STEP, PATH_MARGIN = 0.03, 0.01
 # 12-11 bag 1211_12: 0.35 m 에서 또 오판(localizer 갱신이 느려 3 cm 동안 목표가 안 바뀜) -> 새 측정 PUSH_MEAS 번 넘게, 6 cm,
 # 물체가 PUSH_NEAR 안일 때만
 PUSH_ODOM, PUSH_GAIN, PUSH_MEAS, PUSH_NEAR = 0.06, 0.01, 3, 0.25
+# APPROACH 몸통 충돌(12-11 사용자, bag 1211_16: I2 끝 옆 carton, 출발 때 이미 I2 끝이 base (0.16, -0.11) = 몸 폭 안 진로인데
+# 정면 ±5° STOP_RANGE 만 봐서 그대로 직진 -> 오른쪽 앞 모서리가 끼어 바퀴만 돎). 남은 거리만큼 앞으로 간 footprint(+ APPROACH_SIDE_M)
+# 안에 LiDAR 점(몸체 반사 0.12 m 안 · 대상 물체 APPROACH_TARGET_R 안은 뺌)이 APPROACH_SIDE_WAIT 넘게 있으면, 또 odom 으로 SLIP_ODOM
+# 나갔는데 정면 거리가 SLIP_GAIN 도 안 줄면(헛돎) -> 멈추고 조금 뒤로 빠져 blacklist
+APPROACH_SIDE_M, APPROACH_TARGET_R, APPROACH_SIDE_WAIT = 0.01, 0.08, 3.0
+SLIP_ODOM, SLIP_GAIN = 0.04, 0.01
 STOP_RANGE = 0.12      # 단위 m: LiDAR가 전방에서 이보다 가까운 물체를 보면 APPROACH 정지
 UNDOCK_M = 0.30
 # 가로로 누운 종이팩 돌리기(12-11 사용자, develop PR #58 vla/robot/reorient_auto.py, 실물 평가 v3 누운 팩 5/5): 손목 깊이로 긴 축을
@@ -295,9 +313,12 @@ class MissionFSM(Node):
         self.arm_poses = arm_poses or {}  # 이름 -> {관절: rad}; 비어 있으면 팔을 제어하지 않음(테스트용)
         self.reorient = reorient == 'carton' and REORIENT_SCRIPT.exists() and bool(self.arm_poses)
         self.reoriented = None  # 이미 돌려 본 물체 자리(PICK 재시도에선 다시 안 함)
+        self.side_tried = None  # APPROACH 가 막혀 옆 진입으로 다시 간 물체 자리(한 번만)
+        self.target_obstacle = False  # APPROACH · PICK 중 Nav2 로 자리를 옮길 때 대상도 장애물로(drive_around)
         self.bin_tags = {int(k): v for k, v in (bin_tags or {}).items()}  # AprilTag id -> 종류
         self.bin_slot = {c: c for c in BIN_INSIDE}  # 종류 -> 칸 이름(기본 배치 그대로, 태그를 읽으면 바뀜)
         self.bin_shift = {}  # 칸 이름 -> (dx, dy): 태그 PnP 로 잰 실제 칸이 지도 칸에서 옮겨진 양
+        self.sightings = []  # 자리별 본 횟수(확인할 자리, count_sightings)
         self.bins_read = False
         self.nav_timeout, self.approach_timeout = nav_timeout, approach_timeout
         self.stop_before = stop_before  # 시험용: 이 상태로 넘어가기 직전에 멈추고 INIT(다음 명령 대기)
@@ -318,6 +339,7 @@ class MissionFSM(Node):
         self.cmd_vel = self.create_publisher(TwistStamped, '/cmd_vel', LATEST)
         self.create_subscription(PoseArray, '/perception/recycling_candidates', self.on_candidates, LATEST)
         self.map_info, self.object_cells, self.obj_lock = None, None, threading.Lock()
+        self.walls = None
         self.create_subscription(OccupancyGrid, '/map', self.on_map, LATCHED)
         self.explore, self.explorer = explore, None  # unseen: 안 본 바닥 탐색(지도 받으면 Explorer), waypoints: 순찰 점
         self.explore_legs = 0  # 지금까지 간 탐색 자리 수(누적, 시험용)
@@ -328,6 +350,9 @@ class MissionFSM(Node):
         self.objects_pub = self.create_publisher(OccupancyGrid, '/mission/object_map', LATCHED)
         self.markers_pub = self.create_publisher(MarkerArray, '/mission/objects', LATCHED)  # RViz: 기억한 물체 · 상태
         self.bins_pub = self.create_publisher(MarkerArray, '/mission/bins', LATCHED)  # RViz: 칸마다 어느 수거함인지
+        # RViz: 확인할 자리(자리별 본 횟수)와 주행 중 따라가는 후보(12-11 사용자)
+        self.cands_pub = self.create_publisher(MarkerArray, '/mission/candidates', LATCHED)
+        self.cands_t = 0.0
         self.marker_key = None
         self.memory_pub = self.create_publisher(String, '/mission/memory', LATCHED)  # 디버그: 기억 전체(JSON)
         self.event_pub = self.create_publisher(String, '/mission/event', FAULTS)  # 디버그: 판단 한 줄씩(bag 분석용)
@@ -453,6 +478,8 @@ class MissionFSM(Node):
 
     def on_candidates(self, msg):
         self.candidates, self.candidates_t = msg, self.t()
+        if msg.header.frame_id == self.frame and not (self.history and self.history[-1] in TARGET_STATES):
+            self.count_sightings(msg)
         if msg.header.frame_id != self.frame or not self.still():  # 움직이는 중 후보는 위치가 틀어져 가짜가 많음
             return
         matched = set()
@@ -473,6 +500,51 @@ class MissionFSM(Node):
             gone = self.count_misses(matched)
         for o in gone:
             self.lost(o)
+
+    def count_sightings(self, msg):
+        """후보 메시지마다 자리별 본 횟수(움직이는 중 · 화면 끝에 잘린 것 포함). 이미 아는 물체 자리는 셈하지 않음."""
+        with self.obj_lock:
+            for p in msg.poses:
+                x, y = p.position.x, p.position.y
+                if self.known(x, y):
+                    continue
+                o = next((o for o in self.sightings if math.hypot(o['x'] - x, o['y'] - y) < SIGHT_R), None)
+                if o:
+                    n = o['n'] + 1
+                    o.update(x=(o['x'] * o['n'] + x) / n, y=(o['y'] * o['n'] + y) / n, n=n)
+                else:
+                    self.sightings.append(dict(x=x, y=y, n=1, tried=False))
+        if self.t() - self.cands_t > 0.5:
+            self.cands_t = self.t()
+            self.publish_candidates()
+
+    def publish_candidates(self):
+        """RViz /mission/candidates: 확인할 자리 = 원(회색 SIGHT_MIN 미만, 주황 찾아갈 것, 파랑 이미 가 봄) + 본 횟수,
+        주행 중 따라가는 후보 = 노란 고리 + 연속 횟수."""
+        with self.obj_lock:
+            spots = [(o['x'], o['y'], o['n'], o['tried']) for o in self.sightings]
+        arr = MarkerArray(markers=[Marker(action=Marker.DELETEALL)])
+        stamp = self.get_clock().now().to_msg()
+        k = 0
+        rows = [(x, y, f'{n}', (0.3, 0.5, 1.0) if tried else (1.0, 0.55, 0.0) if n >= SIGHT_MIN else (0.6, 0.6, 0.6), 0.06)
+                for x, y, n, tried in spots]
+        if self.track:
+            rows.append((self.track[0], self.track[1], f'track {self.hits}/{CONFIRM_HITS}', (1.0, 1.0, 0.0), 0.10))
+        for x, y, text, rgb, size in rows:
+            for kind in (Marker.CYLINDER, Marker.TEXT_VIEW_FACING):
+                m = Marker(type=kind, id=k, ns='mission_candidates')
+                k += 1
+                m.header.frame_id, m.header.stamp = self.frame, stamp
+                m.pose.position.x, m.pose.position.y, m.pose.orientation.w = x, y, 1.0
+                if kind == Marker.CYLINDER:
+                    m.scale.x, m.scale.y, m.scale.z = size, size, 0.01
+                    m.pose.position.z = 0.005
+                    m.color.r, m.color.g, m.color.b, m.color.a = *rgb, 0.7
+                else:
+                    m.scale.z, m.pose.position.z, m.text = 0.05, 0.10, text
+                    m.color.r, m.color.g, m.color.b, m.color.a = *rgb, 1.0
+                arr.markers.append(m)
+        self.cands_pub.publish(arr)
 
     def bearing(self, x, y):
         """로봇 정면에서 map (x, y) 까지 각(rad, 왼쪽 +). 위치를 모르면 0."""
@@ -542,7 +614,7 @@ class MissionFSM(Node):
         if info is None:
             return
         state = self.history[-1] if self.history else 'INIT'
-        target = self.goal if state in TARGET_STATES else None
+        target = self.goal if state in TARGET_STATES and not self.target_obstacle else None
         r, res, n = self.robot(), info.resolution, int(math.ceil(OBJECT_R / info.resolution))
         ox, oy = info.origin.position.x, info.origin.position.y
         cells = set()
@@ -672,8 +744,9 @@ class MissionFSM(Node):
         t.twist.linear.x, t.twist.angular.z = float(v), float(w)
         self.cmd_vel.publish(t)
 
-    def front_range(self, half_angle=0.09):
-        """정면에서 ±half_angle 범위 안의 가장 가까운 LiDAR 측정 거리(m). 스캔이 없으면 inf."""
+    def front_range(self, half_angle=0.09, skip=None):
+        """정면에서 ±half_angle 범위 안의 가장 가까운 LiDAR 측정 거리(m). 스캔이 없으면 inf. skip = (x, y) base_footprint: 그
+        APPROACH_TARGET_R 안 점(대상 물체)은 뺌."""
         s = self.laser
         if s is None:
             return math.inf
@@ -681,6 +754,8 @@ class MissionFSM(Node):
         for i, r in enumerate(s.ranges):
             a = math.remainder(s.angle_min + i * s.angle_increment, 2 * math.pi)
             if abs(a) <= half_angle and s.range_min < r < s.range_max:
+                if skip and math.hypot(r * math.cos(a) - 0.021 - skip[0], r * math.sin(a) - skip[1]) < APPROACH_TARGET_R:
+                    continue
                 best = min(best, r)
         return best
 
@@ -709,9 +784,11 @@ class MissionFSM(Node):
             if o is None or math.hypot(o['x'] - x, o['y'] - y) >= VERIFY_R:
                 return '', ''
             h, tops, vlm = height_posture(o), sorted(o.get('tops', [])), o.get('posture', '')
+        if vlm:
+            return vlm, f'{vlm} (VLM)' + (f', h {tops[len(tops) // 2]:.3f} m' if tops else '')
         if h:
             return h, f'{h} (h {tops[len(tops) // 2]:.3f} m, {len(tops)} views)'
-        return (vlm, f'{vlm} (VLM)') if vlm else ('', '')
+        return '', ''
 
     def publish_memory(self):
         import json
@@ -1184,6 +1261,7 @@ class MissionFSM(Node):
 
     def on_map(self, msg):
         self.map_info = msg.info
+        self.walls = [v >= 65 for v in msg.data]  # 진입로 검사(path_clear)
         if self.explore != 'unseen' or self.explorer is not None:
             return
         import numpy as np
@@ -1235,7 +1313,7 @@ class MissionFSM(Node):
 
     def home_scan(self):
         """탐색 처음 한 번: 제자리에서 joint1 을 SCAN_J1 각들로 돌려 멈춰 보며(본 바닥 칠함) 후보를 모으고, LiDAR 로 지도에 없는
-        덩어리도 후보로(서 있는 PET · 장애물 상자). 후보는 정지 상태 3 번으로 기억 -> next_unseen 이 하나씩 INSPECT."""
+        덩어리도 후보로(서 있는 PET · 장애물 상자). 후보는 정지 상태 3 번으로 기억 -> next_any 가 가까운 것부터 INSPECT."""
         self.home_scanned = True
         pose = self.arm_poses.get('patrol') or self.arm_poses.get('observe')
         if not self.bins_read and self.bin_tags and pose:
@@ -1401,7 +1479,7 @@ class MissionFSM(Node):
         finally:
             for sub in subs:
                 self.destroy_subscription(sub)
-        out = {}
+        out, where = {}, {}
         for data in images[-frames:]:
             gray = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
             if gray is None:
@@ -1415,10 +1493,15 @@ class MissionFSM(Node):
                 else:
                     corners, ids, _ = cv2.aruco.detectMarkers(gray, d, parameters=cv2.aruco.DetectorParameters_create())
                 for c, i in zip(corners, ids.flatten() if ids is not None else []):
-                    if int(i) in self.bin_tags or int(i) not in out:
-                        corners = c[0] / 2
-                        u, v = corners.mean(axis=0)
-                        out[int(i)] = (int(i), float(u), float(v), corners)
+                    corners = c[0] / 2
+                    u, v = corners.mean(axis=0)
+                    where.setdefault(int(i), []).append((float(u), float(v)))
+                    out[int(i)] = (int(i), float(u), float(v), corners)
+        # 같은 번호가 화면의 두 자리에서 나오면(12-11 1211_14: 31 을 30 으로 잘못 읽어 30 이 둘) 그 번호는 믿지 않음
+        for i, uv in where.items():
+            if max(math.hypot(a[0] - b[0], a[1] - b[1]) for a in uv for b in uv) > 40.0:
+                self.get_logger().warning(f'bin tag {i} seen at two places {sorted(set((round(u), round(v)) for u, v in uv))}: ignored')
+                out.pop(i, None)
         self.get_logger().info(f'bin tags: {len(images)} images, ids {sorted(out)}')
         return list(out.values())
 
@@ -1484,7 +1567,7 @@ class MissionFSM(Node):
         if self.survey_complete():  # --objects 개 종류를 다 처리(넣음 · 건너뜀): 더 찾을 게 없음
             self.report('all kinds handled')
             return 'RETURN_HOME'
-        if self.next_unseen():  # 정지 상태에서 3 번 넘게 본 미확인 자리 중 가장 가까운 것(12-10 사용자: 여럿 보이면 가까운 것부터)
+        if self.next_any():  # 확정 물체 · 확인할 자리 중 가장 가까운 것(12-11 사용자)
             return 'GOTO_OBJECT'
         if self.explorer is not None:
             return self.explore_leg()
@@ -1502,14 +1585,28 @@ class MissionFSM(Node):
             self.fault('NAV_FAILED', f'patrol leg {k + 1} {result}: skipping it')
         return self.next_leg()
 
-    def next_unseen(self):
-        """탐색 중: INSPECT 안 한 자리(unhandled) 중 가장 가까운 것을 goal 로."""
-        left = self.unhandled()
-        if not left:
-            return False
+    def next_any(self):
+        """아직 INSPECT 안 한 물체(정지 3 번)와 확인할 자리(SIGHT_MIN 번) 중 로봇에서 가장 가까운 것을 goal 로. 없으면 False."""
         r = self.robot() or (0.0, 0.0, 0.0)
-        self.goal = min(left, key=lambda p: math.hypot(p[0] - r[0], p[1] - r[1]))
-        self.event(f'not inspected yet: ({self.goal[0]:.2f}, {self.goal[1]:.2f}) -> go and look')
+        d = lambda p: math.hypot(p[0] - r[0], p[1] - r[1])
+        objs = self.unhandled()
+        with self.obj_lock:
+            seen = [(o['x'], o['y']) for o in self.seen_objects if o['hits'] >= SEEN_HITS]
+            spots = [o for o in self.sightings if o['n'] >= SIGHT_MIN and not o['tried'] and not self.known(o['x'], o['y'])
+                     and all(math.hypot(o['x'] - x, o['y'] - y) >= SIGHT_R for x, y in seen)]
+        best_o = min(objs, key=d, default=None)
+        best_s = min(spots, key=lambda o: d((o['x'], o['y'])), default=None)
+        if best_o is None and best_s is None:
+            return False
+        if best_s is not None and (best_o is None or d((best_s['x'], best_s['y'])) < d(best_o)):
+            with self.obj_lock:
+                best_s['tried'] = True
+            self.goal = (best_s['x'], best_s['y'])
+            self.event(f"seen {best_s['n']} times at ({best_s['x']:.2f}, {best_s['y']:.2f}) (far, moving or cut at the "
+                       f"image edge): go and look")
+            return True
+        self.goal = best_o
+        self.event(f'not inspected yet: ({best_o[0]:.2f}, {best_o[1]:.2f}) -> go and look')
         return True
 
     def verify_candidate(self):
@@ -1625,10 +1722,11 @@ class MissionFSM(Node):
             return None
         return o['axis'] if object_posture(o) == 'lying' else None
 
-    def standoff(self, gx, gy, heading, far=False):
+    def standoff(self, gx, gy, heading, far=False, side=False):
         """물체 앞 STANDOFF 자리와 방향. 누운 물체는 긴 축을 따라(시연: 누운 캔 · 병 · 종이팩은 늘 로봇 쪽으로 세로,
         손목 회전이 없어 가로로 누운 물체는 손가락이 양 끝에 걸림), 축의 가까운 쪽 끝에서. 다른 본 물체
-        (Nav2 objects_layer) 가까이면 방향을 돌려 비어 있는 쪽."""
+        (Nav2 objects_layer) 가까이면 방향을 돌려 비어 있는 쪽. 자리에서 물체까지 APPROACH 진입로가 벽에 막히면(path_clear) 다음 자리,
+        축 방향이 다 막히면 2순위(옆). side = 축 방향은 건너뜀(APPROACH 가 실제로 막힘)."""
         with self.obj_lock:
             others = [(o['x'], o['y']) for o in self.seen_objects
                       if o['hits'] >= SEEN_HITS and math.hypot(o['x'] - gx, o['y'] - gy) >= OBJECT_MERGE]
@@ -1642,14 +1740,18 @@ class MissionFSM(Node):
                      [(t, STANDOFF) for t in (45, -45, 90, -90, 135, -135)]]
             if far:  # reorient 뒤 realign: 축 방향만, 멀리서(가까우면 MPPI 가 물체 캡슐 옆에서 움찔, bag 1211_5), 없으면 None
                 tiers = [[(t, d) for d in REALIGN_STANDOFF for t in (0, 180, 20, -20, 160, -160)]]
+            elif side:
+                tiers = tiers[1:]
+        ends = [LYING_CENTER_X if axis is not None and k == 0 and not side else PICK_X for k in range(len(tiers))]
         # 한 단계 안에서는 전역 costmap 값이 확실히 낮은 자리(12-10 bag 1210_5: 처음 찾은 빈 자리가 I1 벽 끝과 PET 사이 높은 cost
         # 틈이라 MPPI 가 마지막 10 cm 를 10 s 기어감). 최저 + STANDOFF_COST_TOL 안이면 앞 순서(지금 방향에 가까운 쪽 · STANDOFF 거리)
-        for tier in tiers:
+        for tier, end in zip(tiers, ends):
             ok = []  # (cost, 자리) 원래 순서대로
             for turn, dist in tier:
                 h = heading + math.radians(turn)
                 sx, sy = gx - dist * math.cos(h), gy - dist * math.sin(h)
-                if all(math.hypot(sx - x, sy - y) >= STANDOFF_CLEAR for x, y in others) and self.free(sx, sy):
+                if (all(math.hypot(sx - x, sy - y) >= STANDOFF_CLEAR for x, y in others) and self.free(sx, sy)
+                        and self.path_clear(gx, gy, h, dist, end)):
                     ok.append((self.cost(sx, sy), (sx, sy, h)))
             if ok:  # 최저 + STANDOFF_COST_TOL 안의 첫 자리(확실히 나은 곳이 아니면 정면 쪽)
                 low = min(c for c, _ in ok)
@@ -1657,6 +1759,28 @@ class MissionFSM(Node):
         if far:
             return None
         return gx - STANDOFF * math.cos(heading), gy - STANDOFF * math.sin(heading), heading
+
+    def path_clear(self, gx, gy, h, start, end):
+        """물체 (gx, gy) 를 h 방향으로 보며 거리 start 에서 end 까지 다가가는 동안(PATH_STEP 마다) footprint + PATH_MARGIN 이 지도 벽
+        칸에 안 닿으면 True. 지도가 없으면 True."""
+        info, walls = self.map_info, self.walls
+        if info is None or walls is None:
+            return True
+        res, ox, oy = info.resolution, info.origin.position.x, info.origin.position.y
+        c, s = math.cos(h), math.sin(h)
+        xs = [FOOT[0] - PATH_MARGIN + k * 0.02 for k in range(int((FOOT[1] - FOOT[0] + 2 * PATH_MARGIN) / 0.02) + 1)]
+        ys = [-FOOT[2] - PATH_MARGIN + k * 0.02 for k in range(int((2 * FOOT[2] + 2 * PATH_MARGIN) / 0.02) + 1)]
+        d = start
+        while True:
+            rx, ry = gx - d * c, gy - d * s
+            for fx in xs:
+                for fy in ys:
+                    i, j = int((rx + c * fx - s * fy - ox) / res), int((ry + s * fx + c * fy - oy) / res)
+                    if 0 <= i < info.width and 0 <= j < info.height and walls[j * info.width + i]:
+                        return False
+            if d <= end:
+                return True
+            d = max(end, d - PATH_STEP)
 
     def free(self, x, y):
         """Nav2 전역 costmap 에서 (x, y) 가 갈 수 있는 곳(내접 반경 밖). costmap 이 없으면(가짜 환경) True."""
@@ -1780,7 +1904,7 @@ class MissionFSM(Node):
         return 'CONFIRM'
 
     def set_posture(self, category, posture):
-        """goal 의 본 물체에 v8 종류 · 자세(자세는 높이가 모자랄 때만 씀)를 붙이고, 높이 자세와 다르면 알림(VLM 학습 데이터용)."""
+        """goal 의 본 물체에 VLM 종류 · 자세(v9: 자세도 VLM 이 먼저)를 붙이고, 높이 자세와 다르면 알림(VLM 학습 데이터용)."""
         if not posture:
             return
         with self.obj_lock:
@@ -1790,11 +1914,11 @@ class MissionFSM(Node):
             o['category'], o['posture'] = category, posture
             h, tops = height_posture(o), o.get('tops', [])
         if h and h != posture:
-            self.event(f'posture: localizer {h} (h {sorted(tops)[len(tops) // 2]:.3f} m, {len(tops)} views) vs VLM {posture} -> {h}')
+            self.event(f'posture: localizer {h} (h {sorted(tops)[len(tops) // 2]:.3f} m, {len(tops)} views) vs VLM {posture} -> {posture}')
 
     def recheck_posture(self):
         """PICK 실패 뒤 다시 잡기 전(12-11 사용자, bag 1211_4: 누운 PET 를 선 병으로 알고 두 번 다 선 병 지시): 그 물체의 높이 기록을
-        지우고 PICK_BACK 물러나 멈춰 다시 잼(쓰러졌거나 밀렸을 수 있음). 높이가 모자라면 VLM 에 다시 물음 -> align_lying(누웠으면
+        지우고 PICK_BACK 물러나 멈춰 다시 잼(쓰러졌거나 밀렸을 수 있음). VLM 에 다시 물음(v9 자세 먼저, 못 받으면 높이) -> align_lying(누웠으면
         지금 긴 축 방향으로 다시 섬). CONFIRM 은 안 거침(사용자에게 다시 묻지 않게)."""
         with self.obj_lock:
             for o in self.seen_objects:
@@ -1806,14 +1930,15 @@ class MissionFSM(Node):
         with self.obj_lock:
             o = min(self.seen_objects, key=lambda o: math.hypot(o['x'] - self.goal[0], o['y'] - self.goal[1]), default=None)
             h = height_posture(o) if o and math.hypot(o['x'] - self.goal[0], o['y'] - self.goal[1]) < VERIFY_R else ''
-        if h:
-            self.event(f'pick failed, looked again: height says {h}')
+        reply = self.ask_vlm()  # v9: VLM 자세가 먼저, 못 받으면 높이
+        if reply and reply.category == self.category and posture_of(reply):
+            self.set_posture(self.category, posture_of(reply))
         else:
-            reply = self.ask_vlm()
-            if reply and reply.category == self.category and posture_of(reply):
-                self.set_posture(self.category, posture_of(reply))
-            self.event(f'pick failed, no clear height: VLM {reply.detail if reply else "no answer"} -> '
-                       f'{(self.labeled(*self.goal) or ("", "?"))[1] or "?"} (was {lab[1] if lab else "?"})')
+            with self.obj_lock:
+                if o and math.hypot(o['x'] - self.goal[0], o['y'] - self.goal[1]) < VERIFY_R:
+                    o['posture'] = ''  # 예전 VLM 자세 대신 새 높이
+        self.event(f'pick failed, looked again: VLM {reply.detail if reply else "no answer"}, height {h or "?"} -> '
+                   f'{(self.labeled(*self.goal) or ("", "?"))[1] or "?"} (was {lab[1] if lab else "?"})')
         self.align_lying()
 
     def inspect(self):
@@ -1995,27 +2120,40 @@ class MissionFSM(Node):
     def align_lying(self, force=False):
         """CONFIRM -> APPROACH 직전: 누운 물체인데 로봇이 긴 축을 따라 보고 있지 않으면 축 방향 STANDOFF 자리로 다시 감(12-10 사용자:
         VLA 는 로봇 쪽으로 세로로 누운 물체만 배움. 1210_3: GOTO 때는 높이를 몰라(화면 끝에 잘림) 아무 방향으로 왔고, INSPECT 에서
-        4 cm = 누움을 알았지만 그대로 비스듬히 접근 -> 손가락이 빗나감). 물체가 아직 장애물 지도에 있는 CONFIRM 에서 주행.
+        4 cm = 누움을 알았지만 그대로 비스듬히 접근 -> 손가락이 빗나감). 대상은 장애물 지도에 둔 채 주행(drive_around).
+        축 방향으로 서 있어도 거기서 물체까지 진입로가 벽에 막히면(path_clear, bag 1211_16 I2 주머니) 2순위(옆) 자리로.
         못 가면 그 자리에서 접근."""
         gx, gy = self.goal
         axis, r = self.lying_axis(gx, gy), self.robot()
         if axis is None or r is None:
             return
-        if self.reorient and self.category == 'carton' and not force:  # 종이팩은 PICK 앞 reorient 가 물체를 먼저 돌려 봄
-            return
         heading = math.atan2(gy - r[1], gx - r[0])
+        side = False
         if abs(math.remainder(heading - axis, math.pi)) < math.radians(LYING_TOL):
-            return
-        spot = self.standoff(gx, gy, heading, far=force)
+            if force or self.path_clear(gx, gy, heading, math.hypot(gx - r[0], gy - r[1]), LYING_CENTER_X):
+                return
+            side = True
+            self.event('along the axis but the way in is blocked by a wall: side entry')
+        spot = self.standoff(gx, gy, heading, far=force, side=side)
         if spot is None:
             self.fault('REALIGN_FAILED', f'no free spot along the axis {math.degrees(axis):.0f} deg: approach from here')
             return
         sx, sy, h = spot
         self.event(f'lying object axis {math.degrees(axis):.0f} deg, robot looks along {math.degrees(heading):.0f} deg: '
                    f'realign to ({sx:.2f}, {sy:.2f}, {math.degrees(h):.0f} deg)')
-        result = self.drive(self.pose(sx, sy, h), progress=True)
+        result = self.drive_around(self.pose(sx, sy, h))
         if result != 'SUCCEEDED':
             self.fault('REALIGN_FAILED', f'{result}: approach from here')
+
+    def drive_around(self, pose):
+        """대상 물체를 장애물 지도에 둔 채 Nav2 주행(APPROACH · PICK 중에는 대상이 빠져 있어 그 위로 지나갈 수 있음)."""
+        self.target_obstacle = True
+        self.publish_objects()
+        try:
+            return self.drive(pose, progress=True)
+        finally:
+            self.target_obstacle = False
+            self.publish_objects()
 
     def confirm(self):
         if self.auto_confirm:
@@ -2048,8 +2186,11 @@ class MissionFSM(Node):
             self.remember(*self.goal, self.category, 'blacklisted')
             return 'PATROL'
         end = self.t() + self.approach_timeout
+        lab = self.labeled(*self.goal)
+        lying = bool(lab and lab[1] == 'lying')
         ref = None  # 밀기 감지 기준: (odom xy, 그때 목표 거리, 그때 측정 수)
         meas, last_meas = 0, None  # localizer 새 측정 수(recycling_pose · 후보 시각이 바뀔 때마다)
+        blocked = slip = None  # 몸통 진로에 점이 보인 시각, 헛돎 기준(odom xy, 정면 거리)
         try:
             while rclpy.ok():
                 if self.stale():
@@ -2068,9 +2209,28 @@ class MissionFSM(Node):
                     self.drive_twist(0, 0)  # 확인한 물체를 놓쳤으면 localizer의 갱신을 기다림
                     time.sleep(0.05)
                     continue
-                x, y = t
+                x, y, near = t
                 bearing = math.atan2(y, x)
-                if PICK_TOL[0] < x - PICK_X < PICK_TOL[1] and abs(bearing) < 0.05:
+                # 거리 오차: 누운 물체는 앞 끝(모르면 중심을 더 멀리), 서 있으면 중심
+                err = (near - LYING_NEAR_X if near is not None else x - LYING_CENTER_X) if lying else x - PICK_X
+                hit = self.body_hit(max(err, 0.0), x, y)
+                if hit is None:
+                    blocked = None
+                elif blocked is None:
+                    blocked = self.t()
+                    self.drive_twist(0, 0)
+                    self.event(f'approach: LiDAR point ({hit[0]:.2f}, {hit[1]:+.2f}) in the robot path: wait '
+                               f'{APPROACH_SIDE_WAIT:.0f} s')
+                if blocked is not None:
+                    if self.t() - blocked > APPROACH_SIDE_WAIT:
+                        return self.approach_stuck(f'LiDAR point ({hit[0]:.2f}, {hit[1]:+.2f}) in the robot path '
+                                                   f'{err:.2f} m before the pick spot')
+                    self.drive_twist(0, 0)
+                    time.sleep(0.05)
+                    continue
+                if PICK_TOL[0] < err < PICK_TOL[1] and abs(bearing) < 0.05:
+                    if lying:
+                        self.event(f'approach lying: center {x:.3f} m, front end {f"{near:.3f} m" if near is not None else "unknown"}')
                     return 'PICK'
                 # 밀기 감지는 직선 거리로, 앞으로 나갈 때만(12-11 bag 1211_9: x 로 재니 물체 쪽으로 도는 동안 x 가 커져 0.37 m 에서
                 # '밀고 있음' 오판 -> VLA 가 빈 카펫을 잡음)
@@ -2085,16 +2245,58 @@ class MissionFSM(Node):
                       and math.hypot(self.odom_xy[0] - ref[0][0], self.odom_xy[1] - ref[0][1]) >= PUSH_ODOM):
                     self.event(f'object stays {dist:.3f} m away while driving {PUSH_ODOM:.2f} m: pushing it, pick from here')
                     return 'PICK'
+                fr = self.front_range(0.35, (x, y))
+                if abs(bearing) >= 0.2 or err <= 0 or fr > 1.5 or not self.odom_xy:  # 제자리 회전 · 후진 · 앞이 멂: 못 잼
+                    slip = None
+                elif slip is None or slip[1] - fr >= SLIP_GAIN:
+                    slip = (self.odom_xy, fr)
+                elif math.hypot(self.odom_xy[0] - slip[0][0], self.odom_xy[1] - slip[0][1]) >= SLIP_ODOM:
+                    return self.approach_stuck(f'wheels drove {SLIP_ODOM:.2f} m but the front range stays {fr:.2f} m')
                 w = max(-0.3, min(0.3, 1.5 * bearing))
-                v = max(-0.03, min(0.05, 0.6 * (x - PICK_X))) if abs(bearing) < 0.2 else 0.0
+                v = max(-0.03, min(0.05, 0.6 * err)) if abs(bearing) < 0.2 else 0.0
                 self.drive_twist(v, w)
                 time.sleep(0.05)
         finally:
             self.drive_twist(0, 0)
         return 'INIT'
 
+    def body_hit(self, ahead, tx, ty):
+        """앞으로 ahead m 더 갈 footprint(+ APPROACH_SIDE_M) 안의 LiDAR 점 (x, y)(base_footprint), 없으면 None. 몸체 반사(0.12 m 안)와
+        대상 물체(tx, ty 에서 APPROACH_TARGET_R 안, 서 있으면 LiDAR 에 보임)는 뺌."""
+        s = self.laser
+        if s is None:
+            return None
+        for i, rng in enumerate(s.ranges):
+            if not max(s.range_min, 0.12) < rng < s.range_max:
+                continue
+            a = s.angle_min + i * s.angle_increment
+            x, y = rng * math.cos(a) - 0.021, rng * math.sin(a)  # base_scan 은 2.1 cm 뒤
+            if math.hypot(x - tx, y - ty) < APPROACH_TARGET_R:
+                continue
+            if FOOT[0] < x < FOOT[1] + ahead + APPROACH_SIDE_M and abs(y) < FOOT[2] + APPROACH_SIDE_M:
+                return x, y
+        return None
+
+    def approach_stuck(self, why):
+        """APPROACH 를 몸통 충돌 · 헛돎으로 멈춤: 조금 뒤로 빠짐. 누운 물체면 한 번 2순위(옆) 자리로 다시 가서 APPROACH(종이팩은
+        PICK 앞 reorient 가 돌림), 아니면 이 물체는 blacklist, PATROL."""
+        self.drive_twist(0, 0)
+        self.fault('APPROACH_STUCK', why)
+        self.back_off(0.05)
+        gx, gy = self.goal
+        r = self.robot()
+        if self.side_tried != self.goal and r is not None and self.lying_axis(gx, gy) is not None:
+            self.side_tried = self.goal
+            sx, sy, h = self.standoff(gx, gy, math.atan2(gy - r[1], gx - r[0]), side=True)
+            self.event(f'approach blocked along the axis: side entry ({sx:.2f}, {sy:.2f}, {math.degrees(h):.0f} deg)')
+            if self.drive_around(self.pose(sx, sy, h)) == 'SUCCEEDED':
+                return 'APPROACH'
+            self.fault('REALIGN_FAILED', 'side entry not reached')
+        self.remember(*self.goal, self.category, 'blacklisted')
+        return 'PATROL'
+
     def target(self):
-        """APPROACH 대상 = CONFIRM 한 물체(self.goal)의 base_footprint (x, y), 못 찾으면 None.
+        """APPROACH 대상 = CONFIRM 한 물체(self.goal)의 base_footprint (x, y, 앞 끝 x 또는 None), 못 찾으면 None.
         localizer 의 recycling_pose 는 '가장 가까운' 물체라 다른 물체일 수 있음(시뮬 fuzz 12-06: 캔을 확인하고 carton 을 집음):
         goal 에서 SAME 안일 때만 쓰고, 아니면 후보 목록(map)에서 goal 에 가장 가까운 것을 로봇 좌표로 바꿔 씀."""
         r, now = self.robot(), self.t()
@@ -2106,13 +2308,14 @@ class MissionFSM(Node):
         if o is not None and now - self.object_t <= 1.0:
             x, y = o.pose.position.x, o.pose.position.y
             if math.hypot(r[0] + c * x - s * y - gx, r[1] + s * x + c * y - gy) < SAME:
-                return x, y
+                near = o.pose.position.z
+                return x, y, (near if near > 0.0 else None)
         cand = self.candidates
         if cand and cand.header.frame_id == self.frame and now - self.candidates_t <= 1.0 and cand.poses:
             p = min(cand.poses, key=lambda p: math.hypot(p.position.x - gx, p.position.y - gy)).position
             if math.hypot(p.x - gx, p.y - gy) < SAME:
                 dx, dy = p.x - r[0], p.y - r[1]
-                return c * dx + s * dy, -s * dx + c * dy
+                return c * dx + s * dy, -s * dx + c * dy, None
         return None
 
     def pick(self):
@@ -2121,7 +2324,9 @@ class MissionFSM(Node):
             self.remember(*self.goal, self.category, 'blacklisted')
             return 'PATROL'
         lab = self.labeled(*self.goal)
-        if self.reorient and self.category == 'carton' and lab and lab[1] == 'lying' and self.reoriented != self.goal:
+        # 12-11 사용자: 축 방향 진입이 먼저, 축 방향으로 못 들어와(2순위 옆 자리) 축과 어긋나 있을 때만 reorient
+        if (self.reorient and self.category == 'carton' and lab and lab[1] == 'lying' and self.reoriented != self.goal
+                and not self.along_axis()):
             self.reoriented = self.goal
             if not self.run_reorient():
                 self.realign_after_reorient()
@@ -2159,6 +2364,14 @@ class MissionFSM(Node):
         self.fault('PICK_FAILED', msg)
         self.remember(*self.goal, self.category, 'blacklisted')
         return 'PATROL'
+
+    def along_axis(self):
+        """로봇이 goal 쪽을 보는 방향이 누운 물체의 긴 축과 LYING_TOL 안이면 True(축 · 위치를 모르면 True)."""
+        gx, gy = self.goal
+        axis, r = self.lying_axis(gx, gy), self.robot()
+        if axis is None or r is None:
+            return True
+        return abs(math.remainder(math.atan2(gy - r[1], gx - r[0]) - axis, math.pi)) < math.radians(LYING_TOL)
 
     def run_reorient(self):
         """가로 누운 종이팩을 VLA 가 잡을 방향으로 밀어 돌림(REORIENT_SCRIPT). 실패해도 그대로 PICK(평가 v3 도 reorient 결과와
@@ -2628,8 +2841,8 @@ def height_posture(o):
 
 
 def object_posture(o):
-    """자세: localizer 높이, 모자라면 v8 VLM 자세(12-11 사용자)."""
-    return height_posture(o) or o.get('posture', '')
+    """자세: VLM v9 자세, 없으면 localizer 높이(12-11 사용자)."""
+    return o.get('posture', '') or height_posture(o)
 
 
 def rotate(q, v):
