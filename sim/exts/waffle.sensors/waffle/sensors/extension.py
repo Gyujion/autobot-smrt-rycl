@@ -11,8 +11,12 @@ Prim attributes:
   string[] ros:topics     one per output; camera_info goes next to each image topic
   token[]  ros:encodings  cameras only: rgb8 (rgb), mono8 (IR), 16UC1 (depth mm), 32FC1 (depth m), one per topic
   int2     ros:resolution cameras only
-  float    ros:rate       cameras only, Hz (the LiDAR follows omni:sensor:tickRate)
-  float    ros:latency_s  cameras only, optional: each frame is published this long after its stamp (USB delivery)
+  float    ros:rate       cameras only, Hz: set as the prim's omni:sensor:tickRate, so it renders at that rate and not on
+                          every app update (the LiDAR has its own omni:sensor:tickRate). 15 Hz: 0.64 -> 1.15 x real
+                          time (headless --fast, wrist camera on, 2026-12-10). run_virtual.py's motion blur is matched
+                          at 15 Hz: another rate needs its exposureFraction matched again
+  float    ros:latency_s  cameras only, optional: each frame is published this long after its stamp, the time it was
+                          rendered (USB delivery)
   string[] ros:frame_ids  cameras only, optional: frame_id per topic (default: the parent Xform name)
   float    ros:baseline_m cameras only, optional: right stereo camera, camera_info P Tx = -fx * baseline
   float    noise:depth_k_per_m  optional depth noise, sigma(z) = k * z^2
@@ -39,7 +43,7 @@ import omni.kit.app
 import omni.physx
 import omni.timeline
 import omni.usd
-from pxr import Usd, UsdGeom
+from pxr import Sdf, Usd, UsdGeom
 
 from .look import look as camera_look, meter as look_meter, params_of as look_params
 
@@ -78,9 +82,13 @@ class Camera:
         self.path = str(prim.GetPath())
         w, h = prim.GetAttribute('ros:resolution').Get()
         self.size, self.period = (int(w), int(h)), 1.0 / prim.GetAttribute('ros:rate').Get()
-        self.last, self.last_sub = 0.0, 0.0
+        stage = prim.GetStage()
+        with Usd.EditContext(stage, stage.GetSessionLayer()):  # native multi-tick rendering; not saved with the scene
+            prim.AddAppliedSchema('OmniSensorAPI')
+            prim.CreateAttribute('omni:sensor:tickRate', Sdf.ValueTypeNames.Float).Set(1.0 / self.period)
+        self.last_sub = 0.0
         self.latency = float(prim.GetAttribute('ros:latency_s').Get() or 0.0) if prim.HasAttribute('ros:latency_s') else 0.0
-        self.held = deque()  # (publish time, frames, stamp)
+        self.held = deque()  # (publish time, job that makes the messages)
         cam = UsdGeom.Camera(prim)
         f = cam.GetFocalLengthAttr().Get()
         aw, ah = cam.GetHorizontalApertureAttr().Get(), cam.GetVerticalApertureAttr().Get()
@@ -97,6 +105,7 @@ class Camera:
         self.depth_k = float(prim.GetAttribute('noise:depth_k_per_m').Get() or 0.0) if prim.HasAttribute('noise:depth_k_per_m') else 0.0
         self.rng = np.random.default_rng()
         self.product, self.annotators, self.outputs = None, {}, []
+        self.dispatch, self.last_ref = None, None  # render time of the frame the annotators hold, and of the last one read
         self.worker, self.job = ThreadPoolExecutor(max_workers=1, thread_name_prefix='camera'), None
         topics, encodings = prim.GetAttribute('ros:topics').Get(), prim.GetAttribute('ros:encodings').Get()
         frames = prim.GetAttribute('ros:frame_ids').Get() if prim.HasAttribute('ros:frame_ids') else None
@@ -113,32 +122,49 @@ class Camera:
         import omni.replicator.core as rep
         if on and self.product is None:
             self.product = rep.create.render_product(self.path, self.size)
+            self.dispatch = rep.AnnotatorRegistry.get_annotator('PostProcessDispatcher')
+            self.dispatch.attach(self.product)
             for kind in {o[0] for o in self.outputs}:
                 self.annotators[kind] = rep.AnnotatorRegistry.get_annotator(kind)
                 self.annotators[kind].attach(self.product)
         elif not on and self.product is not None:
-            for a in self.annotators.values():
+            for a in [self.dispatch, *self.annotators.values()]:
                 a.detach()
             self.product.destroy()
-            self.product, self.annotators = None, {}
+            self.product, self.annotators, self.dispatch, self.last_ref = None, {}, None, None
 
-    def publish(self, now, stamp):
-        while self.held and self.held[0][0] <= now + 1e-6:  # the physics time sums 10 ms steps: 0.05 may be 0.0499...
-            _, frames, held_stamp = self.held.popleft()
-            self.job = self.worker.submit(self.convert, frames, held_stamp)
-        if now < self.last + self.period - 1e-6:
-            return
-        # next frame one period after this one's slot, not after now: updates come every 10 ms, so 30 Hz is 30/40 ms
-        self.last = now if now - self.last > 2 * self.period else self.last + self.period
+    def publish(self, now, stamp, t):
+        # due and made (the physics time sums 10 ms steps: 0.05 may be 0.0499...); a slow one goes out when it is ready
+        while self.held and self.held[0][0] <= now + 1e-6 and self.held[0][1].done():
+            for pub, msg in self.held.popleft()[1].result():
+                pub.publish(msg)
         if any(i.get_subscription_count() or p.get_subscription_count()
                or any(c.get_subscription_count() for _, c in packed) for _, _, _, i, p, packed in self.outputs):
             self.last_sub = now
         self.render(now - self.last_sub < 2.0)
-        if self.product is None or (self.held and self.job is not None and not self.job.done()):
-            return  # a frame waits and the worker is still busy: drop this one, as a USB driver would
+        if self.product is None:
+            return
+        # The render comes 1-3 updates late: read a frame when its render time moves on and stamp it with that time.
+        # That time is on the timeline, which Stop -> Play resets; `now` is not reset, so go through the frame's age.
+        d = self.dispatch.get_data() or {}
+        if not d.get('referenceTimeDenominator'):
+            return
+        ref = d['referenceTimeNumerator'] / d['referenceTimeDenominator']
+        if ref == self.last_ref:
+            return
+        self.last_ref = ref
+        taken = now - (t - ref)
+        if not 0.0 <= taken <= now + 1e-6:
+            return  # a frame from before Stop -> Play
+        if self.job is not None and not self.job.done():
+            return  # the worker is still on the last frame: drop this one, as a USB driver would
         frames = {k: a.get_data() for k, a in self.annotators.items()}
         frames = {k: np.array(d) for k, d in frames.items() if d is not None and d.size}  # own copy for the worker
-        self.held.append((now + self.latency, frames, stamp))
+        ns_taken = int(round(taken * 1e9))
+        taken_stamp = type(stamp)(sec=ns_taken // 10**9, nanosec=ns_taken % 10**9)
+        # made right away, while the latency runs: the delivery time does not depend on how long that takes
+        self.job = self.worker.submit(self.convert, frames, taken_stamp)
+        self.held.append((taken + self.latency, self.job))
 
     def expose(self, pixels):
         """Auto exposure on one rgb8 frame: white balance, then a brightness factor that moves toward
@@ -153,7 +179,8 @@ class Camera:
         return np.clip(base * self.ae_k, 0, 255).astype(np.uint8)
 
     def convert(self, frames, stamp):
-        """Worker thread: numpy and rclpy release the GIL, so this overlaps the next render."""
+        """Worker thread (numpy and OpenCV release the GIL, so this overlaps the next render): [(publisher, message)]"""
+        out = []
         for kind, encoding, frame, image_pub, info_pub, packed in self.outputs:
             data = frames.get(kind)
             if data is None:
@@ -179,12 +206,13 @@ class Camera:
             h, w = pixels.shape[:2]
             msg = self.Image(height=h, width=w, encoding=encoding, step=pixels.strides[0], data=pixels.tobytes())
             msg.header.stamp, msg.header.frame_id = stamp, frame
-            image_pub.publish(msg)
-            info_pub.publish(self.CameraInfo(header=msg.header, width=w, height=h, distortion_model='plumb_bob',
-                                             d=[0.0] * 5, k=self.k, r=[1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0], p=self.p))
+            out.append((image_pub, msg))
+            out.append((info_pub, self.CameraInfo(header=msg.header, width=w, height=h, distortion_model='plumb_bob',
+                                             d=[0.0] * 5, k=self.k, r=[1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0], p=self.p)))
             for mode, pub in packed:
                 if pub.get_subscription_count():
-                    pub.publish(self.pack(mode, encoding, pixels, msg.header))
+                    out.append((pub, self.pack(mode, encoding, pixels, msg.header)))
+        return out
 
     def pack(self, mode, encoding, pixels, header):
         """CompressedImage as compressed_image_transport / compressed_depth_image_transport write it."""
@@ -234,7 +262,7 @@ class Lidar:
             self.sensor._invalidate_sensor()  # ponytail: Isaac 6.2 has no public release; drops the render product
             self.sensor = None
 
-    def publish(self, now, stamp):
+    def publish(self, now, stamp, t):
         if any(p.get_subscription_count() for p in self.pubs):
             self.last_sub = now
         self.render(now - self.last_sub < 2.0)
@@ -321,7 +349,7 @@ class SensorDriversExtension(omni.ext.IExt):
             self.stamp(now)  # /clock first: no stamp is ever ahead of it
             self.clock_pub.publish(self.clock)
             for d in self.drivers:
-                d.publish(now, stamp)
+                d.publish(now, stamp, t)
             for d in self.drivers:  # surface worker-thread errors here, where they are logged and detach
                 job = getattr(d, 'job', None)
                 if job is not None and job.done() and job.exception() is not None:

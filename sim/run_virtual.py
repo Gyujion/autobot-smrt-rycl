@@ -76,24 +76,24 @@ try:
         RenderingManager.set_dt(1.0 / 60)
     else:
         RenderingManager.set_dt(0.01)
-    # DLAA (native resolution) instead of the Kit default DLSS, which renders lower and upscales: the far carpet speckle
-    # came out smeared (sharpness 431 vs real 1410-1790, team teleop frames 2026-12-08)
-    settings.set_int('/rtx/post/aa/op', 4)
+    # FXAA (native resolution) instead of the Kit default DLSS, which renders lower and upscales: the far carpet speckle
+    # came out smeared (sharpness 431 vs real 1410-1790, team teleop frames 2026-12-08). Not DLAA (4): with it the motion
+    # blur below came out the same ~8 px at any speed over 60 px/s (2026-12-10)
+    settings.set_int('/rtx/post/aa/op', 2)
     # Motion blur: the real D435 colour blurs by speed x exposure, 24.9 ms x px/s over 17k frames (teleop_twin bags
     # 2026-12-02) and 19-25 ms on the joint1 sine (capture_delay 2026-12-03); the render has none. RTX real-time blur
     # uses per-pixel motion vectors, so the gripper riding with the wrist camera stays sharp as on the robot.
-    # exposureFraction counts render frames (one app update), but the RTX blur comes out well short of a box shutter
-    # that long. Matched on the real capture_delay run (joint1 sine over carpet, the same pose in the sim, the same
-    # Gx/Gy estimator on both, 2026-12-06): box-equivalent blur at 100-200 / 200-350 / 350-600 px/s is real 6.3 / 9.7 /
-    # 13.2 px, sim 4.7 / 9.0 / 12.1 px at fraction 13 (0.025 s / 0.01 s x 5.2); 7 gave 3.2 / 5.2 / 7.8, 18 saturates
-    # (5.9 / 9.8 / 10.8). A board edge-width check had put 7 at 25 ms: the RTX kernel is not a box.
+    # exposureFraction counts render frames, one camera period (ros:rate 15 Hz, waffle.sensors), and the RTX kernel is
+    # not a box shutter that long. Matched on the real capture_delay runs (joint1 sine over carpet, the same pose and
+    # Gx/Gy estimator in the sim, 2026-12-10): box-equivalent blur at 100-150 / 150-200 / 200-250 px/s is real 6.2-8.4 /
+    # 7.9-10.2 / 9.1-11.9 px, sim 6.7 / 7.4 / 7.7 at fraction 3.0 (0.025 s x 15 Hz x 8). It stops at ~7.8 px whatever the
+    # fraction (2.0-3.5 tried), so blur over 250 px/s stays weaker than real.
     # 16 samples: 8 leaves a visible grain in fast blur.
     if args.exposure > 0:
-        dt = 1.0 / 60 if args.shadow else 0.01
         settings.set_bool('/omni/replicator/captureMotionBlur', True)
         settings.set_bool('/rtx/post/motionblur/enabled', True)
-        settings.set_float('/rtx/post/motionblur/exposureFraction', args.exposure / dt * 5.2)
-        settings.set_float('/rtx/post/motionblur/maxBlurDiameterFraction', 0.05)  # 32 px at 640, real peak ~15 px
+        settings.set_float('/rtx/post/motionblur/exposureFraction', args.exposure * 15 * 8)
+        settings.set_float('/rtx/post/motionblur/maxBlurDiameterFraction', 0.2)  # a cap, never reached
         settings.set_int('/rtx/post/motionblur/numSamples', 16)
         if not args.headless:  # the camera render products keep the blur; the viewport (people watching) does not
             from omni.kit.viewport.utility import get_active_viewport

@@ -31,32 +31,44 @@ def defocus(pixels, depth_m, k, focus_m, base=0.0):
     import cv2
     if k <= 0 and base <= 0:
         return pixels
+    h, w = pixels.shape[:2]
     if depth_m is None:
-        depth_m = np.full(pixels.shape[:2], 1e3, np.float32)
-    z = np.where(np.isfinite(depth_m) & (depth_m > 0), depth_m, 1e3).astype(np.float32)
-    sigma = np.clip(base + k * np.maximum(0.0, 1.0 / z - 1.0 / focus_m), 0.0, SIGMAS[-1])
+        depth_m = np.full((h, w), 1e3, np.float32)
+    z = np.where(np.isfinite(depth_m) & (depth_m > 0), depth_m, np.float32(1e3)).astype(np.float32, copy=False)
+    sigma = np.clip(np.float32(base) + np.float32(k) * np.maximum(np.float32(0), 1 / z - np.float32(1 / focus_m)),
+                    0, np.float32(SIGMAS[-1]))
     if sigma.max() < 0.3:
         return pixels
     # the sigma map itself is smoothed a little so a sharp depth edge does not cut a hard seam into the blur
     sigma = cv2.GaussianBlur(sigma, (0, 0), 2.0)
-    # only the rows that need it (the near gripper at the bottom), padded by the widest kernel: 3-4x faster
     rows = np.flatnonzero(sigma.max(1) >= 0.3)
     if rows.size == 0:
         return pixels
     pad = int(3 * SIGMAS[-1]) + 1
-    r0, r1 = max(0, rows[0] - pad), min(pixels.shape[0], rows[-1] + 1 + pad)
-    src, sg = pixels[r0:r1].astype(np.float32), sigma[r0:r1]
-    levels = [src] + [cv2.GaussianBlur(src, (0, 0), s) for s in SIGMAS[1:] if s <= sg.max() + 1.5]
-    n = len(levels)
-    idx = np.clip(np.searchsorted(SIGMAS, sg, side='right') - 1, 0, max(0, n - 2))
-    lo, hi = np.asarray(SIGMAS)[idx], np.asarray(SIGMAS)[np.minimum(idx + 1, n - 1)]
-    w = np.clip((sg - lo) / np.maximum(hi - lo, 1e-6), 0, 1)[..., None]
-    out = np.zeros_like(src)
-    for i in range(max(1, n - 1)):
-        m = (idx == i)[..., None]
-        out += m * ((1 - w) * levels[i] + w * levels[min(i + 1, n - 1)])
+    r0, r1 = max(0, rows[0] - pad), min(h, rows[-1] + 1 + pad)
+    # levels more than 1.5 px above the widest blur in the frame are not used: cap there
+    sigma = np.minimum(sigma, np.float32(max(s for s in SIGMAS if s <= sigma.max() + 1.5)))
+    band = sigma[r0:r1]
     res = pixels.copy()
-    res[r0:r1] = np.clip(out, 0, 255).astype(np.uint8)
+    for s0, s1 in zip(SIGMAS, SIGMAS[1:]):
+        # each pair of levels blends the pixels between them, inside their bounding box only (the near gripper)
+        mask = cv2.inRange(band, s0, float(np.nextafter(np.float32(s1), np.float32(0))) if s1 < SIGMAS[-1] else np.inf)
+        x, y, bw, bh = cv2.boundingRect(mask)
+        if not bw:
+            continue
+        y += r0
+        reach = int(4 * s1) + 2  # OpenCV's float kernel spans 4 sigma
+        a, b, c, d = max(r0, y - reach), min(r1, y + bh + reach), max(0, x - reach), min(w, x + bw + reach)
+        src = pixels[a:b, c:d].astype(np.float32)
+        inner = (slice(y - a, y - a + bh), slice(x - c, x - c + bw))
+        lo = cv2.GaussianBlur(src, (0, 0), s0)[inner] if s0 else src[inner]
+        hi = cv2.GaussianBlur(src, (0, 0), s1)[inner]
+        box = (slice(y, y + bh), slice(x, x + bw))
+        t = (sigma[box] - np.float32(s0)) / np.float32(s1 - s0)
+        out = cv2.blendLinear(lo, hi, 1 - t, t)
+        # cv2 rounds, so take off almost a half to truncate; the 0.003 keeps whole values whole (blendLinear's 1e-5 loss)
+        out = cv2.subtract(out, (0.497, 0.497, 0.497, 0.0), dtype=cv2.CV_8U)
+        cv2.copyTo(out, mask[y - r0:y - r0 + bh, x:x + bw], res[box])
     return res
 
 

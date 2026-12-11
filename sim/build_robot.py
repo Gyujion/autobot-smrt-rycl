@@ -146,7 +146,7 @@ D435_AE_TARGET = 118.0
 # boxes, the near gripper), not the camera. The real carpet's finer texture (high-pass 11.4 vs 4.1) is the floor
 # asset's texture, not the camera, and is not faked here.
 # 2026-12-09 (team grid + combo frames, floor-only metrics, sim_vla_stats / vla sim dataset): k 0.40 blurred a can at
-# the end pose by 3 px where the real one reads its print -> k 0.15. Base 0.35 px: with DLAA (run_virtual) the far
+# the end pose by 3 px where the real one reads its print -> k 0.15. Base 0.35 px: with DLAA (run_virtual until 2026-12-10, FXAA since) the far
 # carpet speckle was 1 px wide at 1.5 x the real contrast; 0.35 + the Bayer demosaic gives 2 px and 8.0 (real 2 px, 8.4).
 # noise:bayer: the noise goes on the RGGB mosaic and is demosaiced (look.py), so its colour blobs survive the JPEG
 # (floor colour speckle real 0.75, per-pixel noise 0.57, Bayer 0.89). noise:chroma_nr 0.7: the ISP's chroma noise
