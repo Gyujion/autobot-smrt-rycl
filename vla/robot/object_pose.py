@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-POSE_VER = 'v0.10'  # v0.10: 합칠 덩어리는 높이 중앙값 ±1.5 cm만. v0.9: v0.9: 범퍼 앞 점만, 손가락 가림으로 갈라진 낮은 덩어리 합침, 누움 = 높이만(partial = 길이 8 cm 미만). v0.8: v0.8: 기본은 압축 토픽만 구독(원본 구독이 Wi‑Fi를 막음), --raw로 원본. v0.7: 카메라 기울기 30° → 27.9°(develop URDF). v0.6: 깊이를 compressedDepth(PNG 16UC1)로도 받음 — develop 브링업은 raw 깊이 6 fps를 Wi‑Fi로 보내면 best effort에서 다 잃음(12/11 auto_1211_110046 깊이 0장), 컬러도 JPEG로 받음. v0.5: 인식 자세 = VLA 시작 자세, 덩어리 격자 2 cm(가림 틈 메움). v0.4: v0.4: 컬러 영상도 저장(확인용), 종료 시 executor 정리(segfault 수정). v0.3: v0.3: 인식 자세 이동 시간을 거리에 맞춤(0.4 rad/s, stow에서 약 5.5 s). v0.2: v0.2: D435 토픽 /camera/wrist/...(develop 브링업)와 /camera/...(예전) 둘 다 받음
+POSE_VER = 'v0.11'  # v0.11: 벽 빼기 — 높이 10 cm 넘는 점이 길게(≥ 20 cm) 늘어선 덩어리 = 벽, 직선 맞춰 벽면에서 1 cm 앞까지와 그 너머 점 제거(12/11 auto_1211_161922: 벽에 붙은 캔이 벽과 한 덩어리 → 길이 42·높이 24 cm '세움'), 결과에 wall(선분·법선). v0.10: 합칠 덩어리는 높이 중앙값 ±1.5 cm만. v0.9: v0.9: 범퍼 앞 점만, 손가락 가림으로 갈라진 낮은 덩어리 합침, 누움 = 높이만(partial = 길이 8 cm 미만). v0.8: v0.8: 기본은 압축 토픽만 구독(원본 구독이 Wi‑Fi를 막음), --raw로 원본. v0.7: 카메라 기울기 30° → 27.9°(develop URDF). v0.6: 깊이를 compressedDepth(PNG 16UC1)로도 받음 — develop 브링업은 raw 깊이 6 fps를 Wi‑Fi로 보내면 best effort에서 다 잃음(12/11 auto_1211_110046 깊이 0장), 컬러도 JPEG로 받음. v0.5: 인식 자세 = VLA 시작 자세, 덩어리 격자 2 cm(가림 틈 메움). v0.4: v0.4: 컬러 영상도 저장(확인용), 종료 시 executor 정리(segfault 수정). v0.3: v0.3: 인식 자세 이동 시간을 거리에 맞춤(0.4 rad/s, stow에서 약 5.5 s). v0.2: v0.2: D435 토픽 /camera/wrist/...(develop 브링업)와 /camera/...(예전) 둘 다 받음
 ARM = ['joint1', 'joint2', 'joint3', 'joint4']
 # 인식 자세 v0.5: VLA 학습 시작 자세(v3 0 -0.446 -1.072 1.985 → 실제 각도)와 같게. develop 한계(j3 ≥ -1.83, j4 ≤ 2.18) 안.
 # 카메라 높이 약 0.46 m, 광축이 바닥 x≈0.22 m. 이전 [0, 0, -0.9, 1.7]은 그리퍼가 x 0.13~0.18 바닥을 가려 물체가 둘로 갈라짐(pose_1208_073603)
@@ -134,6 +134,41 @@ def components(xy, cell=0.01):
     return lab
 
 
+WALL_H = 0.10       # m: 이보다 높은 점이
+WALL_LEN = 0.20     # m: 이만큼 길게 늘어서면 벽(선 물체는 폭 10 cm 안팎)
+WALL_MARGIN = 0.010  # m: 벽면에서 이만큼 앞까지 벽으로 봄(깊이 잡음)
+
+
+def find_wall(O, Oh):
+    """바닥 위 점 O(x, y, z)·높이 Oh 에서 벽: 높은 점(> WALL_H)의 2 cm 격자 덩어리 중 긴 축 길이 ≥ WALL_LEN 인 것에 직선.
+    반환 dict(m 선 위 점, n 로봇 반대쪽 법선, ends 양 끝(xy), dist 로봇 원점~벽면) 또는 None"""
+    T = O[Oh > WALL_H, :2]
+    if len(T) < 200:
+        return None
+    lab = components(T, cell=0.02)
+    best = None
+    for i in np.unique(lab):
+        S = T[lab == i]
+        if len(S) < 200:
+            continue
+        m = S.mean(0)
+        w, V = np.linalg.eigh(np.cov((S - m).T))
+        u = V[:, 1]
+        a = (S - m) @ u
+        lo, hi = np.percentile(a, [1, 99])
+        if hi - lo < WALL_LEN or w[0] > 0.02 ** 2:          # 길고 얇아야(두께 표준편차 2 cm 미만)
+            continue
+        n = np.array([-u[1], u[0]])
+        if (np.zeros(2) - m) @ n > 0:
+            n = -n                                            # 로봇 반대쪽
+        face = float(np.percentile((S - m) @ n, 5))           # 로봇 쪽 벽면
+        m2 = m + n * face
+        if best is None or hi - lo > best[0]:
+            best = (hi - lo, dict(m=np.round(m2, 4).tolist(), n=np.round(n, 4).tolist(),
+                                  ends=np.round([m2 + u * lo, m2 + u * hi], 4).tolist(), dist=round(float(-(np.zeros(2) - m2) @ n), 4)))
+    return best[1] if best else None
+
+
 def estimate(depth_mm, K, q, near=None, min_h=0.012, max_h=0.25, min_pts=60, seed=0):
     """반환 dict: ok, reason, center[x,y], yaw, length, width, height, lying, delta_deg, n_points, floor..."""
     rng = np.random.default_rng(seed)
@@ -151,6 +186,12 @@ def estimate(depth_mm, K, q, near=None, min_h=0.012, max_h=0.25, min_pts=60, see
     keep = (h > min_h) & (h < max_h) & (r > 0.12) & (r < 0.45) & (np.linalg.norm(P - ee, axis=1) > 0.08) \
         & (P[:, 0] > X_MIN)                      # v0.9: 범퍼 앞만(로봇 몸체·늘어진 파이캠 선 제외, 12/11 auto_1211_120010 x 0.046 높이 22.5 cm)
     O, Oh = P[keep], h[keep]
+    wall = find_wall(O, Oh)
+    if wall is not None:                                # v0.11: 벽면과 그 너머(반사 포함) 제거
+        s_ = (O[:, :2] - np.array(wall['m'])) @ np.array(wall['n'])
+        cut = s_ > -WALL_MARGIN
+        out['wall'] = dict(wall, removed=int(cut.sum()))
+        O, Oh = O[~cut], Oh[~cut]
     out['n_above'] = int(len(O))
     if len(O) < min_pts:
         out['reason'] = f'바닥 위 점 {len(O)}개 < {min_pts}(물체 없음·작업 영역 밖)'
