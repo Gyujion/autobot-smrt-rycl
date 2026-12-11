@@ -150,7 +150,9 @@ def main():
 
     # 7. 장애물 상자: VLM 이 box -> obstacle(안 집음), 캔만 수거
     fake.reset_world([('can', 0.95, 0.60), ('box', 0.90, 1.30)])
-    fake.picks, fsm.history, fsm.n_objects = [], [], 1  # 재활용품은 캔 하나(box 는 안 셈)
+    # 12-11(4407e22): 종류를 다 처리하면 미확인 자리(상자)를 안 보고 집으로 -> n_objects 1 이면 상자를 INSPECT 안 함.
+    # 상자 판정을 보려고 2 로: 캔을 넣어도 끝이 아니므로 상자를 보러 감, 그 뒤 탐색 끝(11 번처럼 묻지 않음)
+    fake.picks, fsm.history, fsm.n_objects = [], [], 2  # 재활용품은 캔 하나(box 는 안 셈)
     t = run_episode(fsm)
     call(fsm, orders, 'clean all')
     t.join(300.0)
@@ -160,7 +162,7 @@ def main():
 
     # 9. 가짜 후보(VLM nothing): ignored 로 기억하고 장애물에서 지움, 캔만 수거
     fake.reset_world([('can', 0.95, 0.60), ('nothing', 0.90, 1.30)])
-    fake.picks, fsm.history, fsm.n_objects = [], [], 1
+    fake.picks, fsm.history, fsm.n_objects = [], [], 2  # 7 번과 같은 이유(12-11)
     t = run_episode(fsm)
     call(fsm, orders, 'clean all')
     t.join(300.0)
