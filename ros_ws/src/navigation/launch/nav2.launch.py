@@ -100,6 +100,10 @@ def start(context):
         # mission_fsm: which category sits in which bin slot (AprilTag read from home, or the default order)
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission bins', 'Enabled': True,
          'Topic': dict(latched, Value='/mission/bins')},
+        # mission_fsm: spots seen while moving / cut at the image edge (grey < 3, orange = will visit, blue = visited)
+        # and the candidate the drive watch is following (yellow, consecutive hits)
+        {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission candidates', 'Enabled': True,
+         'Topic': dict(latched, Value='/mission/candidates')},
         # mission_fsm explore: floor the wrist camera has seen (0) and not yet (50)
         {'Class': 'rviz_default_plugins/Map', 'Name': 'Seen floor', 'Enabled': True, 'Alpha': 0.35,
          'Color Scheme': 'map', 'Topic': dict(latched, Value='/mission/seen_floor')},
