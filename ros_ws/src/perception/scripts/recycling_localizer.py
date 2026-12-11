@@ -7,11 +7,12 @@
 기하 처리는 localize.py에서 수행(RANSAC 바닥 추정, 1 cm 높이 절단, 군집화, PCA yaw, 최고 높이).
 발행 QoS: RELIABLE, keep last 1, volatile(docs/qos.md).
   /perception/recycling_candidates  geometry_msgs/PoseArray, map 좌표계. 지도 벽 · 수거함 · 로봇 몸체가 아닌 모든 물체
-                                    (SCAN, PATROL용). position = x, y(z 는 화면 끝에 잘린 덩어리면 -1, 아니면 0), orientation = yaw
+                                    (SCAN, PATROL용). position = x, y, z(바닥 위 최고 높이, 화면 끝에 잘린 덩어리면 -1), orientation = yaw
   /perception/recycling_pose        geometry_msgs/PoseStamped, base_footprint 좌표계. 위 조건의 최근접 물체
                                     (APPROACH용). position = x, y(z 0), orientation = yaw
-  12-11 사용자: localizer 는 위치와 yaw 만. 종류와 자세(서 있음 · 누움)는 v8 VLM(vlm_node --list)이 정함, 높이는 안 내보냄
-  (덩어리 top · size 는 디버그(/perception/candidates_debug)와 상자 판정에만)
+  12-11 사용자: 종류는 v8 VLM(vlm_node --list), 자세는 이 높이(FSM 이 안 잘린 높이 중앙값으로 정함, 모자라면 VLM 자세).
+  bag 1211_3~5: 안 잘린 높이 중앙값 선 캔 0.133 · 선 carton 0.121, 누운 PET 0.053~0.056 · 캔 0.052 · carton 0.036,
+  VLM 은 누운 투명 PET 자세를 6/6 틀림. 잘린 덩어리 높이는 못 믿음(선 carton 0.047)
 파라미터: depth_topic, info_topic, rate(Hz), gripper_mask(정규화한 손가락 영역 x0 y0 x1 y1 ...),
 wall_clearance(지도 점유 셀에서 떨어질 거리, m), bin_zone_x(이 x 넘는 후보 = 수거함 칸 안, 버림, m).
 역할(12-09 사용자): "바닥 위 어디에 뭔가 있다"만. 무엇인지 · 진짜 물체인지는 VLM(INSPECT, LoRA)이 정함.
@@ -294,8 +295,8 @@ class Localizer(Node):
             if verdict != 'candidate':
                 continue
             pose = Pose()
-            # z = 화면 끝에 잘린 덩어리 표시(-1) 뿐(12-11: 높이 대신 v8 자세). FSM 은 잘린 목표면 다가가 다시 봄
-            pose.position.x, pose.position.y, pose.position.z = float(mx), float(my), -1.0 if o['edge'] else 0.0
+            # z = 최고 높이, 화면 끝에 잘린 덩어리는 -1(높이를 못 믿음: FSM 은 자세 판정에서 빼고, 목표면 다가가 다시 봄)
+            pose.position.x, pose.position.y, pose.position.z = float(mx), float(my), -1.0 if o['edge'] else float(o['top'])
             pose.orientation = yaw_quat(o['yaw'] + base_yaw)
             arr.poses.append(pose)
             keep.append(o)

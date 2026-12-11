@@ -16,7 +16,9 @@ waypoints:
   # map_6 distance transform; in-place turn needs 0.264 m), then the FSM dock drives straight until the LiDAR sees the
   # bin back wall at DOCK_RANGE (~x 1.88). E1 is staged at y 0.70, not its centre 0.50: below y 0.70 I1's tip and the
   # bin wall leave < 0.30 m anywhere; from y 0.70 the arm reaches in at joint1 -30 deg.
-  - {name: bin_can, x: 1.65, y: 0.70, yaw: 0.0}     # E1 (bin centre y 0.50)
+  # E1 (bin centre y 0.50): 12-11 side dock, staged in front of the PET bin facing -Y; mission_fsm side_dock() drives
+  # down to x 1.79 (left side 5 cm from the divider tips) and drops sideways, then backs up to here (in-place turn OK at x 1.65)
+  - {name: bin_can, x: 1.65, y: 0.95, yaw: -1.5708}
   - {name: bin_pet, x: 1.68, y: 0.96, yaw: 0.0}     # E2
   - {name: bin_carton, x: 1.68, y: 1.42, yaw: 0.0}  # E3
   - {name: home, x: 0.55, y: 0.55, yaw: 0.0}        # back on the start mark
