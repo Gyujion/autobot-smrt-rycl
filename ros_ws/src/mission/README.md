@@ -38,10 +38,14 @@ INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ R
 - **(12-11) 목표까지 직선이 비어 있으면 Nav2 대신 FSM 직진.** 전역 costmap 에서 직선(2 m 안)이 비어 있으면 목표 쪽으로 한 번
   돌고 0.22 m/s 로 쭉 간 뒤 목표 방향으로 돈다(`drive_straight`). 차체 폭 앞 0.35 m 에 LiDAR 점이 보이거나 0.5 s 마다 다시 본
   costmap 에서 막히면 그 자리에서 Nav2 로 넘긴다. `/mission/event` 에 `straight to (...): <결과>` 로 남는다.
-- **(12-11) DOCK 뒷벽 거리 = 칸 AprilTag → LiDAR → 바퀴.** DOCK 동안만 파이카메라(`/camera/front/image_raw/compressed`)를 받아
-  그 칸 tag36h11(can 30 · pet 31 · carton 32, 검은 사각 4.88 cm)까지 거리로 들어가고(좌우는 PLACE 의 joint1 조준), 태그가 안 보이면 정면 LiDAR,
-  둘 다 없으면(Isaac LiDAR 0.4 m 안 `inf`) 마지막으로 잰 거리에서 odom 으로 간 거리를 뺀다. 실물은 bringup `picam:=true` 가
-  있어야 태그를 쓰고, 실물 수거함 태그 id · 크기는 아직 확인 안 함(없으면 예전처럼 LiDAR).
+- **(12-11, develop 에서 가져옴) DOCK = 칸 정면 줄 + 범퍼 3.5 cm.** 캔처럼 준비 위치가 칸 가운데에서 5 cm 넘게 벗어나면 FSM 이 먼저
+  칸 정면 줄(x 1.75, 칸 가운데 y)로 들어가고(돌 자리는 LiDAR · 기억한 물체로 확인), 칸 쪽으로 돌아 범퍼 앞 로봇 폭 안 가장 가까운 것까지
+  3.5 cm(LiDAR-뒷벽 0.30 m)에서 멈춘다. 남은 거리는 LiDAR 와 칸 AprilTag(파이카메라 `/camera/front/image_raw/compressed`,
+  tag36h11 can 30 · pet 31 · carton 32, 검은 사각 4.88 cm, 거리만) 중 작은 값, 둘 다 없으면(Isaac LiDAR 0.4 m 안 `inf`) 마지막 값에서
+  odom 으로 간 거리를 뺀다. 실물은 bringup `picam:=true` 가 있어야 태그를 쓰고, 실물 수거함 태그 id · 크기는 아직 확인 안 함.
+- **(12-11, develop) PLACE = IK 로 벽 위에서 넣기.** joint1 을 칸 안 점(가운데 x 2.10 부터 닿는 데까지)으로 돌리고 손가락을 벽(0.16 m) 위
+  0.31 m 높이 수평으로 뻗은 뒤 10 cm 내려 그리퍼를 연다 → 위 → carry. 안 닿으면 한 번 0.15 m 빠져 칸 가운데를 보고 다시 DOCK,
+  그래도 안 닿으면 PUT_DOWN(`drop` 자세로 바닥에 놓고 다시 집으러 옴).
 - **INSPECT(VLM)**: 물체 둘레를 잘라 "What is this object?" 에 "The object is a …" 로 답한다고 보고 그 뒤 종류(can · bottle · carton)
   점수를 비교(`vlm_worker.py`). 1·2 등 차이 0.2 미만이면 모름 → REINSPECT. 물체 유무는 깊이로만(VLM 으로 '없음' 판정 안 함).
   실물 시연 첫 프레임 150 장: 정확 0.80 · 모름 0.19 · 틀림 0.01(학습 없이). `VLM_ASK=1` 은 기록용 자유 답, `VLM_MARGIN` 으로 차이 기준.
@@ -60,9 +64,10 @@ INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ R
 - 워치독: INIT 밖에서 `/scan` · `/odom` · `/joint_states` 가 2 s 끊기면 SENSOR_STALE → INIT (주행 중 즉시, 그 밖은 상태가 끝나는 즉시).
 - 팔 프리셋(`model/waffle.srdf`): observe(순찰 · 탐색) = ready(PICK 시작) = **팀 VLA 시연 시작 자세 (0, −0.446, −1.072, 1.985)** (`docs/data/teleop_v3.md`)
   (12-08, VLA 시연 시작 자세와 같게. 손목 D435 가 범퍼 앞 0~0.54 m 바닥을 봄, 예전 G 는 0.11~1.11 m) · look(REINSPECT, 그리퍼 완전히 엶) ·
-  carry(운반) · place / place_can · stow(끝).
+  carry(운반, 12-11 develop: VLA 시작 자세와 같음) · drop(PUT_DOWN) · stow(끝). place 는 IK(프리셋 안 씀).
 - **PICK = VLA 접근 + FSM 잡기.** `vla_node` 는 joint1..4 만 움직여 손가락이 물체 양옆에 오는 잡기 직전 자세까지 가고
-  (지시문 `approach the {standing|lying} {can|bottle|carton}`: 변환기가 시연 원문 `pick up the {standing|lying} …` 을 이 형식으로 바꿔 학습, 정책이 멈추면 성공), FSM 이 그리퍼 닫기 → 잡기 판정(완전히 닫히기 3 mm 전에 멈춤 + 전류 ≥ 0.1 A) → carry 로 들기 → 다시 판정.
+  (지시문 `approach the {standing|lying} {can|bottle|carton}`: 변환기가 시연 원문 `pick up the {standing|lying} …` 을 이 형식으로 바꿔 학습, 정책이 멈추면 성공), FSM 이 그리퍼 닫기(−0.010) → 잡기 판정(전류 ≥ 0.1 A, 선 페트병은
+  팔을 앞으로 뻗어 joint4 전류 ≤ −0.100 A = 무게) → carry 로 들고 2 s 뒤 다시 판정(전류 ≥ 0.025 A) (12-11 develop 판정).
   실패하면 그리퍼를 열고 APPROACH 재시도, 두 번이면 blacklisted.
 
 | 파일 | 내용 |
@@ -226,7 +231,7 @@ PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.30 m) → INS
 
 - `/mission/fault` 가 비어 있다.
 - APPROACH 동안 로봇이 덜덜거리지 않는다 (Nav2 와 FSM 이 `/cmd_vel` 을 번갈아 내면 떨린다).
-- 수거함 앞에서 DOCK 이 뒷벽 거리(태그 → `/scan` 앞 거리 → odom)로 멈춘다 (시뮬 씬에 수거함이 없으면 DOCK_FAILED → PUT_DOWN).
+- 수거함 앞에서 DOCK 이 범퍼 3.5 cm(`/scan` 앞 거리 · 태그 → odom)로 멈춘다 (시뮬 씬에 수거함이 없으면 DOCK_FAILED → PUT_DOWN).
 
 **12-04 domain 79 headless 시험 결과** (`fake:=ai fake_objects:=isaac objects:=5 auto_confirm:=true`)
 

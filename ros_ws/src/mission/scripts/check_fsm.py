@@ -53,7 +53,8 @@ def main():
     frame, patrol, bins, initial = load(WAYPOINTS)
     fake = FakeServers(speed=1.0, unsure_first=True)
     arm = {n: srdf_pose(n) for n in ARM_PRESETS}
-    fsm = MissionFSM(frame, patrol, bins, initial, objects=3, laps=1, scan_time=1.0, auto_confirm=True, arm_poses=arm)
+    fsm = MissionFSM(frame, patrol, bins, initial, objects=3, laps=1, scan_time=1.0, auto_confirm=True, arm_poses=arm,
+                     give_up=1)  # 예전 시나리오(blacklisted · place_failed 로 끝) 그대로: 포기 없음은 실물 기본
     chat = rclpy.create_node('chat')
     orders = chat.create_client(Command, '/mission/command')
     answers = chat.create_client(Command, '/mission/answer')
@@ -83,10 +84,9 @@ def main():
     assert 'CHECK_BINS' not in h and 'SCAN' not in h and h[-4:] == ['UNDOCK', 'PATROL', 'RETURN_HOME', 'DONE'], h
     assert sorted(fake.picks) == ['can', 'carton', 'pet'], fake.picks
     assert fake.cmd_vel_while_nav == 0 and fake.cmd_vel_count > 0, (fake.cmd_vel_while_nav, fake.cmd_vel_count)
-    # place · place_can 은 joint1 을 칸 쪽으로 조준해 보냄(12-10 PLACE): joint2~4 만 비교
-    used = {name for name, j in arm.items() if any(g[1:] == [round(v, 4) for v in j.values()][1:] if name.startswith('place')
-                                                     else g == [round(v, 4) for v in j.values()] for g in fake.arm_goals)}
-    assert used >= set(ARM_PRESETS) - {'look'}, used  # look 은 PUT_DOWN 에서만(4 번), REINSPECT 는 observe 로 돌아 봄
+    # 12-11 PLACE 는 IK(프리셋 아님): 프리셋은 그대로 비교
+    used = {name for name, j in arm.items() if [round(v, 4) for v in j.values()] in fake.arm_goals}
+    assert used >= set(ARM_PRESETS) - {'look', 'drop'}, used  # drop 은 PUT_DOWN 에서만(4 번), look 은 이제 안 씀(REINSPECT 는 observe)
     assert {bins[c][:2] for c in bins} <= set(fake.nav_goals), fake.nav_goals
     first = f'mission: {len(h)} states in {time.monotonic() - t0:.0f} s, 3 picked'
 

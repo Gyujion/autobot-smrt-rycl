@@ -1,5 +1,5 @@
 """Nav2 on a saved map: ros2 launch waffle_navigation nav2.launch.py map:=<map.yaml> [controller:=mppi|mppi_shim|rpp]
-[rviz:=true] [use_sim_time:=...]
+[rviz:=true] [use_sim_time:=...] [ekf:=true]
 Goes to autobot-smrt-rycl: ros_ws/src/navigation/launch/nav2.launch.py
 
 Starts only the nodes this robot drives with, all with config/nav2_params.yaml: map_server + AMCL, then the planner,
@@ -24,6 +24,7 @@ controller: FollowPath in nav2_params.yaml holds both the RPP and the MPPI param
 of the file (the yaml itself is left as it is), so RPP and MPPI runs use the same everything else."""
 import copy
 import tempfile
+from pathlib import Path
 
 import yaml
 from launch import LaunchDescription
@@ -79,6 +80,9 @@ def start(context):
     bt['bt_search_directories'] = [d.replace('$(find-pkg-share nav2_bt_navigator)',
                                              get_package_share_directory('nav2_bt_navigator'))
                                    for d in bt['bt_search_directories']]
+    # NavigateToPose without the Spin recovery (config/navigate_to_pose_no_spin.xml says why)
+    bt['default_nav_to_pose_bt_xml'] = str(Path(get_package_share_directory('waffle_navigation')) / 'config'
+                                           / 'navigate_to_pose_no_spin.xml')
     params_yaml = tempfile.NamedTemporaryFile('w', prefix=f'nav2_{controller}_', suffix='.yaml', delete=False)
     yaml.safe_dump(params, params_yaml, sort_keys=False)
     params_yaml.close()
@@ -93,6 +97,9 @@ def start(context):
          'Color Scheme': 'costmap', 'Topic': dict(latched, Value='/mission/object_map')},
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission objects', 'Enabled': True,
          'Topic': dict(latched, Value='/mission/objects')},
+        # mission_fsm explore: floor the wrist camera has seen (0) and not yet (50)
+        {'Class': 'rviz_default_plugins/Map', 'Name': 'Seen floor', 'Enabled': True, 'Alpha': 0.35,
+         'Color Scheme': 'map', 'Topic': dict(latched, Value='/mission/seen_floor')},
         # recycling_localizer: this frame's clusters (green = candidate, red = dropped + reason) and remembered boxes
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Localizer clusters', 'Enabled': True,
          'Topic': {'Depth': 10, 'Durability Policy': 'Volatile', 'History Policy': 'Keep Last',
@@ -117,6 +124,11 @@ def start(context):
                                 # themselves (local_costmap/local_costmap ...), which per-component files never reach
                                 arguments=['--ros-args', '--params-file', params_yaml.name],
                                 composable_node_descriptions=nodes),
+        # ekf:=true: odom -> base_footprint from wheel speed + gyro (config/ekf.yaml); the Pi runs odom_tf:=false. Its own
+        # process (robot_localization has no component): one more copy of /odom and /imu over Wi-Fi (~2 x 47 Hz, small)
+        Node(package='robot_localization', executable='ekf_node', name='ekf_filter_node', output='screen',
+             parameters=[PathJoinSubstitution([FindPackageShare('waffle_navigation'), 'config', 'ekf.yaml']), sim],
+             condition=IfCondition(LaunchConfiguration('ekf'))),
         Node(package='rviz2', executable='rviz2', output='screen', parameters=[sim],
              arguments=['-d', rviz_file.name],
              condition=IfCondition(LaunchConfiguration('rviz'))),
@@ -131,5 +143,7 @@ def generate_launch_description():
         DeclareLaunchArgument('controller', default_value='mppi', description='mppi, mppi_shim (rotation shim + MPPI) or rpp'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='false'),
+        DeclareLaunchArgument('ekf', default_value='false',
+                              description='true: robot_localization EKF publishes odom (start the Pi with odom_tf:=false)'),
         OpaqueFunction(function=start),
     ])
