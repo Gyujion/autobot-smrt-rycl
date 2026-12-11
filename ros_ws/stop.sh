@@ -26,14 +26,27 @@ wait_gone() {  # wait up to $1 s for the ROS processes to exit
   return 1
 }
 
-launches=$(ros_pids 'ros2 launch')
-[ -n "$launches" ] && kill -INT $launches 2>/dev/null
-if ! wait_gone 10; then
-  left=$(ros_pids)
-  [ -n "$left" ] && kill -TERM $left 2>/dev/null
-  if ! wait_gone 3; then
+count() { echo $#; }
+names() { [ -n "$1" ] && ps -o comm= -p "$(echo $1 | tr ' ' ,)" | sort | uniq -c | awk '{printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1}'; }
+
+found=$(ros_pids)
+n_found=$(count $found)
+if [ "$n_found" = 0 ]; then
+  echo "autobot: nothing running on domain $STOP_DOMAIN"
+else
+  echo "autobot: $n_found ROS processes on domain $STOP_DOMAIN: $(names "$found")"
+  launches=$(ros_pids 'ros2 launch')
+  [ -n "$launches" ] && kill -INT $launches 2>/dev/null
+  n_term=0 n_kill=0
+  if ! wait_gone 10; then
     left=$(ros_pids)
-    [ -n "$left" ] && echo "SIGKILL: $(ps -o comm= -p $(echo $left | tr ' ' ,) | tr '\n' ' ')" && kill -KILL $left 2>/dev/null
+    n_term=$(count $left)
+    [ -n "$left" ] && echo "SIGTERM: $(names "$left")" && kill -TERM $left 2>/dev/null
+    if ! wait_gone 3; then
+      left=$(ros_pids)
+      n_kill=$(count $left)
+      [ -n "$left" ] && echo "SIGKILL: $(names "$left")" && kill -KILL $left 2>/dev/null
+    fi
   fi
 fi
 
@@ -46,4 +59,5 @@ if [ -n "$left" ]; then
   echo "still running on domain $STOP_DOMAIN: $(ps -o pid=,comm= -p $(echo $left | tr ' ' ,) | tr '\n' ' ')"
   exit 1
 fi
-echo "autobot: ROS stack on domain $STOP_DOMAIN stopped, Fast DDS shared memory cleaned"
+[ "$n_found" = 0 ] || echo "autobot: stopped $n_found ($(( n_found - n_term )) by SIGINT, $(( n_term - n_kill )) by SIGTERM, $n_kill by SIGKILL)"
+echo "autobot: domain $STOP_DOMAIN clean, Fast DDS shared memory cleaned"

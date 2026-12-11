@@ -16,7 +16,7 @@ if pgrep -f "sim/run_virtual.py" > /dev/null; then
     echo "a virtual robot already runs (run_virtual.py): stop it first"; exit 1
 fi
 rm -f /tmp/vopencr
-source /opt/ros/lyrical/setup.bash   # rclpy for the sensor extension
+set +u; source /opt/ros/lyrical/setup.bash; set -u   # rclpy for the sensor extension; setup.bash reads unset variables
 
 cd "$REPO"
 "$ISAAC_SIM_PYTHON" sim/run_virtual.py "$@" > "$LOG" 2>&1 &

@@ -82,6 +82,8 @@ def start(context):
         'mock': str(mode == 'mock').lower(),
         'opencr_port': arg('opencr_port') or {'virtual': '/tmp/vopencr'}.get(mode, '/dev/ttyACM0'),
         'arm_sag': '0.0548 0.0513' if arg('sag_fit') == 'true' and mode != 'mock' else '0 0',
+        # the virtual board calibrates on sim time: polling it (read_table_patiently) beats a fixed wall-clock 3 s
+        'imu_calibration_wait': '0.0' if mode == 'virtual' else '3.0',
     })
     if mode == 'hardware':
         drop_driver_frames(model)

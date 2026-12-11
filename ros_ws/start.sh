@@ -13,4 +13,13 @@ export FASTDDS_DEFAULT_PROFILES_FILE="$WS/fastdds.xml"
 { ros2 daemon stop; ros2 daemon start; } > /dev/null 2>&1 &
 
 echo "autobot: domain ${ROS_DOMAIN_ID:-0} · Fast DDS profile $FASTDDS_DEFAULT_PROFILES_FILE"
+# A second bringup on the same domain doubles every node name (two controller_managers, two /odom): say so up front
+others=$(for p in $(pgrep -u "$(id -u)" -f 'ros2 launch waffle_bringup robot.launch.py'); do
+  tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}" && echo "$p"
+done)
+if [ -n "$others" ]; then
+  echo "autobot: WARNING $(echo $others | wc -w) bringup already running on domain ${ROS_DOMAIN_ID:-0} (pid $(echo $others)): ros_ws/stop.sh first"
+else
+  echo "autobot: no other bringup on domain ${ROS_DOMAIN_ID:-0}"
+fi
 exec ros2 launch waffle_bringup robot.launch.py "$@"

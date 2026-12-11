@@ -22,6 +22,7 @@ int master_fd = -1, slave_fd = -1;
 std::string link_path;
 std::thread fw;
 std::atomic<bool> running{false};
+std::atomic<bool> booted{false};  // setup() returned: the board answers on the port
 // ponytail: the real loop() runs as fast as the STM32 allows; the host loop sleeps this long between passes
 // (measure the board's request -> response time and set VOPENCR_LOOP_US to match).
 const int loop_us = getenv("VOPENCR_LOOP_US") ? atoi(getenv("VOPENCR_LOOP_US")) : 200;
@@ -63,6 +64,7 @@ VO_API int vo_start(const char *port, const double *start_joints, int kinematic)
   running = true;
   fw = std::thread([] {
     setup();
+    booted = true;
     // setup() returned: the board answers on the port from now on, so the SBC-side bringup can start
     fprintf(stderr, "[vopencr] \033[1;32mSIM READY\033[0m: firmware booted on %s, start the bringup now\n",
             link_path.c_str());
@@ -121,6 +123,9 @@ VO_API void vo_set_state(const double *wheel_pos, const double *wheel_vel, const
     sim::imu.acc[i] = acc[i];
   }
 }
+
+// 1 once the firmware has booted (setup() returned, "SIM READY"): the SBC-side bringup can start
+VO_API int vo_ready(void) { return booted ? 1 : 0; }
 
 // Physics time [s] of the state just set: from here on the board's clock (millis, the servo profiles) follows it.
 VO_API void vo_set_time(double t) { sim::set_clock_us((int64_t)std::llround(t * 1e6)); }

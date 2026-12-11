@@ -127,6 +127,7 @@ def arm_sag(q, gain):
     return np.array([0.0, gain[0] * t2, gain[1] * t3, 0.0, 0.0])
 
 
+BOARD_READY = '/waffle/board_ready'  # carb setting: the firmware has booted (SIM READY), read by run_virtual.py
 SIM_TIME = '/waffle/sim_time'  # carb setting: physics time after the step in progress, read by waffle.sensors
 
 
@@ -333,6 +334,8 @@ class VirtualOpenCRExtension(omni.ext.IExt):
         self.delay = float(carb.settings.get_settings().get(COMMAND_DELAY) or 0.0)
         self.pending = deque()  # (physics time, setpoints) not yet due
         carb.settings.get_settings().set_float(SIM_TIME, 0.0)
+        self.ready = False
+        carb.settings.get_settings().set_bool(BOARD_READY, False)
         self.timeline = omni.timeline.get_timeline_interface()
         self.sub = omni.physx.get_physx_interface().subscribe_physics_step_events(self.on_step)
         carb.log_info(f'[waffle.vopencr] waiting for Play, then powering the board on {self.port}')
@@ -356,6 +359,9 @@ class VirtualOpenCRExtension(omni.ext.IExt):
             self.plant.apply(wheels, servos, torque, dt)
             self.board.set_state(**self.plant.measure(dt))
             self.board.set_time(t)
+            if not self.ready and self.board.ready():
+                self.ready = True
+                carb.settings.get_settings().set_bool(BOARD_READY, True)
         except Exception as e:  # never break the physics loop
             carb.log_error(f'[waffle.vopencr] {e}')
             self.plant = None

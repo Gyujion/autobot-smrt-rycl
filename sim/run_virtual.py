@@ -110,6 +110,38 @@ try:
     # less for the awake robot (USD prims keep their authored poses while playing)
     from isaacsim.core.simulation_manager import SimulationManager
     SimulationManager.enable_fabric(True)
+    if not args.headless:
+        # Viewport resolution: the window's size (Kit's default is a fixed 1280 x 720); looking through a robot camera
+        # (a prim with ros:resolution: the D435, the Pi camera) it renders at that camera's resolution instead.
+        # Render mode: a free camera (people watching) gets the cheaper RTX Real-Time instead of the scene's Real-Time
+        # 2.0; a robot camera keeps the global mode, the one its ROS render products use, so the view matches the topic.
+        from omni.kit.viewport.utility import get_active_viewport_window
+        from pxr import Sdf, Usd
+        window = get_active_viewport_window()
+        viewed = [None]
+
+        def fit_viewport(api, *_):
+            if api.camera_path == viewed[0]:
+                return  # a view change of the same camera (orbit, zoom)
+            viewed[0] = api.camera_path
+            stage = omni.usd.get_context().get_stage()
+            res = stage.GetPrimAtPath(api.camera_path).GetAttribute('ros:resolution')
+            robot_camera = bool(res and res.Get())
+            window.viewport_widget.set_resolution(tuple(int(v) for v in res.Get()) if robot_camera else (0, 0))
+            product = stage.GetPrimAtPath(api.render_product_path)
+            if product.IsValid():
+                mode = (settings.get('/rtx/rendermode') or 'RealTimePathTracing') if robot_camera else 'RaytracedLighting'
+                with Usd.EditContext(stage, stage.GetSessionLayer()):  # the product's own setting beats the carb one
+                    product.CreateAttribute('omni:rtx:rendermode', Sdf.ValueTypeNames.Token).Set(mode)
+
+        # runs once now, then on every view change; keep the handle: dropping it unsubscribes
+        viewport_sub = window.viewport_api.subscribe_to_view_change(fit_viewport)
+        # Until the virtual board has booted (SIM READY) nobody watches: no viewport render, so the 8 s of firmware
+        # boot (sim time) is not slowed down by it. The sensors render only for subscribers, none before the bringup.
+        booting = not args.shadow
+        window.viewport_api.updates_enabled = not booting
+    else:
+        booting = False
     carton = None
     if args.carton:
         from pxr import Gf, UsdGeom
@@ -133,6 +165,10 @@ try:
     t_log = (0.0, 0.0)
     while app.is_running():
         app.update()
+        if booting and settings.get('/waffle/board_ready'):
+            booting = False
+            window.viewport_api.updates_enabled = True
+            print(f'[run_virtual] board booted in {time.monotonic() - t_wall:.1f} s after Play, viewport on', flush=True)
         # the board clock (waffle.vopencr): unlike the timeline's time it does not go back on Stop -> Play
         sim_t = settings.get('/waffle/sim_time')  # the shadow has no board: the timeline's time
         sim_t, wall_t = float(sim_t if sim_t is not None else timeline.get_current_time()), time.monotonic() - t_wall

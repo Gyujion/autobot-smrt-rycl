@@ -118,6 +118,9 @@ public:
       std::istringstream(p["arm_sag_rad_per_nm"]) >> sag_[0] >> sag_[1];
     }
     RCLCPP_INFO(LOG, "arm sag compensation: joint2 %.4f, joint3 %.4f rad per N m", sag_[0], sag_[1]);
+    if (p.count("imu_calibration_wait_s")) {
+      imu_calibration_wait_s_ = std::stod(p["imu_calibration_wait_s"]);
+    }
     port_.reset(dynamixel::PortHandler::getPortHandler(p["port"].c_str()));
     packet_ = dynamixel::PacketHandler::getPacketHandler(2.0);
     if (!port_->openPort() || !port_->setBaudRate(BAUD)) {
@@ -141,8 +144,8 @@ public:
     heartbeat();
     // The firmware calibrates before it answers: send without waiting for the status packet.
     packet_->write1ByteTxOnly(port_.get(), ID, IMU_RECALIBRATION, 1);
-    RCLCPP_INFO(LOG, "IMU re-calibration (3 s, keep the robot still)");
-    std::this_thread::sleep_for(std::chrono::seconds(3));
+    RCLCPP_INFO(LOG, "IMU re-calibration (%.1f s wait, keep the robot still)", imu_calibration_wait_s_);
+    std::this_thread::sleep_for(std::chrono::duration<double>(imu_calibration_wait_s_));
     if (!read_table_patiently()) {
       return CallbackReturn::ERROR;
     }
@@ -325,12 +328,23 @@ private:
   }
   // The firmware answers once it has booted or calibrated, and the virtual board does both on sim time, which can run
   // several times slower than the wall clock (Isaac GUI): ask for up to 15 s. A real board answers at once.
+  // The misses while it is busy are expected: one line for them all, not a warning per try.
   bool read_table_patiently()
   {
+    const auto start = std::chrono::steady_clock::now();
+    quiet_ = true;
     bool ok = read_table();
-    for (int i = 0; !ok && i < 30; ++i) {
+    int tries = 1;
+    for (; !ok && tries <= 30; ++tries) {
       std::this_thread::sleep_for(std::chrono::milliseconds(500));
       ok = read_table();
+    }
+    quiet_ = false;
+    const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    if (ok) {
+      RCLCPP_INFO(LOG, "board answered after %.1f s (%d tries)", waited, tries);
+    } else {
+      RCLCPP_ERROR(LOG, "board did not answer in %.1f s (%d tries)", waited, tries);
     }
     return ok;
   }
@@ -382,6 +396,9 @@ private:
   }
   bool fail(uint8_t instruction, uint16_t address, int result)
   {
+    if (quiet_) {
+      return false;  // read_table_patiently counts them
+    }
     RCLCPP_WARN(LOG, "%s @%u: %s", instruction == INST_READ ? "read" : "write", address,
       packet_->getTxRxResult(result));
     return false;
@@ -451,6 +468,8 @@ private:
   std::array<int32_t, 6> sent_twist_{};
   std::array<int, 2> arm_profile_{};  // on the board: acceleration, velocity of joint1-4
   std::array<double, 2> sag_{};  // hidden sag of joint2, joint3: rad per N m of gravity torque
+  double imu_calibration_wait_s_ = 3.0;  // wall s after the IMU re-calibration command before polling the board
+  bool quiet_ = false;  // read_table_patiently: the board is busy (booting, calibrating), misses are expected
 };
 
 }  // namespace waffle_hardware

@@ -4,6 +4,7 @@
   <xacro:arg name="mock" default="false"/>
   <xacro:arg name="opencr_port" default="/dev/ttyACM0"/>
   <xacro:arg name="arm_sag" default="0 0"/>
+  <xacro:arg name="imu_calibration_wait" default="3.0"/>
   <xacro:include filename="$(find waffle_description)/urdf/waffle.urdf"/>
 
   <xacro:macro name="joint" params="name command">
@@ -31,6 +32,8 @@
         <param name="gripper_profile_velocity">200</param>
         <!-- hidden sag of joint2, joint3 behind their encoders, rad per N m of gravity torque (robot.launch.py) -->
         <param name="arm_sag_rad_per_nm">$(arg arm_sag)</param>
+        <!-- s to wait after the IMU re-calibration command before polling the board (robot.launch.py: 0 for the virtual board) -->
+        <param name="imu_calibration_wait_s">$(arg imu_calibration_wait)</param>
       </xacro:unless>
     </hardware>
     <xacro:joint name="wheel_left_joint" command="velocity"/>

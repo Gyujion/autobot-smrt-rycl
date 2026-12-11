@@ -39,6 +39,12 @@ class Board:
         """Physics time [s]: the board's clock from now on (sim time; monotonic across runs)."""
         self.lib.vo_set_time(ctypes.c_double(t))
 
+    def ready(self):
+        """The firmware has booted (setup() returned): the board answers on the port, the bringup can start."""
+        if not hasattr(self.lib, 'vo_ready'):  # a libvopencr.so built before 2026-12-09: say booted, never hold the viewport
+            return True
+        return bool(self.lib.vo_ready())
+
     def resync(self):
         """The plant was reset under the board (Stop -> Play): call after set_state, servos hold the new pose."""
         self.lib.vo_resync()

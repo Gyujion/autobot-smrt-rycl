@@ -68,17 +68,33 @@ class Status:
     def run(self):
         print(f'[bringup] checking ({self.mode})', flush=True)
         # (what, type, topic, sensor QoS), counted together: one RATE_S window for all of them, not one each
-        checks = []
+        checks, cameras = [], []
         if self.mode == 'virtual':
             checks.append(('Isaac clock', Clock, '/clock', False))
         checks.append((None, JointState, '/joint_states', False))  # the board line, below
         if self.mode != 'mock':
-            checks += [('IMU', Imu, '/imu', True), ('LiDAR', LaserScan, '/scan', True),
-                       ('camera color', CameraInfo, '/camera/wrist/color/camera_info', True),
+            checks += [('IMU', Imu, '/imu', True), ('LiDAR', LaserScan, '/scan', True)]
+            cameras = [('camera color', CameraInfo, '/camera/wrist/color/camera_info', True),
                        ('camera depth', CameraInfo, '/camera/wrist/aligned_depth_to_color/camera_info', True)]
             if self.mode == 'hardware' and self.picam:  # Isaac has no Pi camera sensor (only its model)
-                checks.append(('Pi camera', CameraInfo, '/camera/front/camera_info', True))
+                cameras.append(('Pi camera', CameraInfo, '/camera/front/camera_info', True))
         checks.append(('odometry', Odometry, '/odom', False))
+        self.check_topics(checks)
+        # The cameras after the board is up (/joint_states above): Isaac renders a camera only while someone
+        # subscribes, and rendering it during the board's IMU calibration (sim time) slowed that from ~6 to ~9 s.
+        self.check_topics(cameras)
+        self.check_controllers()
+        if self.stow:
+            self.to_stow()
+        if self.failed:
+            print(f'[bringup] {YELLOW}{BOLD}==== BRINGUP UP WITH PROBLEMS: {", ".join(self.failed)} ===={RESET}',
+                  flush=True)
+        else:
+            print(f'[bringup] {GREEN}{BOLD}==== BRINGUP READY ===={RESET}', flush=True)
+
+    def check_topics(self, checks):
+        if not checks:
+            return
         result = self.rates([(msg_type, topic, qos) for _, msg_type, topic, qos in checks])
         for what, _, topic, _ in checks:
             hz, m = result[topic]
@@ -92,14 +108,6 @@ class Status:
                           + (f', missing {missing}' if missing else ''))
             else:
                 self.topic_line(what, topic, hz)
-        self.check_controllers()
-        if self.stow:
-            self.to_stow()
-        if self.failed:
-            print(f'[bringup] {YELLOW}{BOLD}==== BRINGUP UP WITH PROBLEMS: {", ".join(self.failed)} ===={RESET}',
-                  flush=True)
-        else:
-            print(f'[bringup] {GREEN}{BOLD}==== BRINGUP READY ===={RESET}', flush=True)
 
     def check_controllers(self):
         client = self.node.create_client(ListControllers, '/controller_manager/list_controllers')
