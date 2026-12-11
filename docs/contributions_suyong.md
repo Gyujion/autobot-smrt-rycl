@@ -9,7 +9,7 @@
 - VLA = 팔 **접근** 동작(발제 "접근·집기·놓기 중 한 동작 이상 VLA"), `/manipulation/pick` 액션 서버로 팀 FSM에 연결
 - 실물 잡기 판정·놓기 자세·그리퍼 닫기 값 측정과 팀 FSM 반영
 
-## Pull Request (모두 develop 대상, 병합 완료)
+## Pull Request (모두 develop 대상, #58까지 병합 완료)
 | PR | 날짜 | 브랜치 | 커밋 | 내용 |
 |---|---|---|---|---|
 | [#2](https://github.com/Gyujion/autobot-smrt-rycl/pull/2) | 12/2~12/3 | feat/vla-finetune | 11 | 학습·VLM 환경, 시범 수집 도구(demo_pick), bag→LeRobot v3 변환기(품질 검사), 그리퍼 위치 쥠 판정 |
@@ -24,9 +24,12 @@
 | [#55](https://github.com/Gyujion/autobot-smrt-rycl/pull/55) | 12/10 | feat/held-effort | 1 | 팀 FSM: 그리퍼 닫기 목표 −0.0063 → −0.010(선 병 매달림·낙하 해결) |
 | [#56](https://github.com/Gyujion/autobot-smrt-rycl/pull/56) | 12/10 | feat/vla-finetune | 2 | `--close-pos`, −0.010 실측(선 병·캔·팩 3/3), 빈손 거부 확인 |
 | [#58](https://github.com/Gyujion/autobot-smrt-rycl/pull/58) | 12/11 | feat/reorient-push | 3 | 가로 누운 물체 reorient: 깊이 인식(object_pose v0.9)·바깥 밀기·몸체 다가가기(reorient_auto v1.0), 팩 90° 첫 연결 성공, 평가 단위 v1·v2 중단 분석, **평가 단위 v3 5/5** |
+| [#59](https://github.com/Gyujion/autobot-smrt-rycl/pull/59) | 12/11 | feat/reorient-can | 4 | 캔 reorient: 벽 덩어리 빼기(object_pose v0.11), 몸체 ㄱ자 정렬·벽 앞 캔 당겨 지지하며 후진(reorient_auto v1.8), footprint·손목 카메라 충돌 검사, 연습 R-C1~C6d 기록, 벽에 붙은 캔 제외 결정 (병합 대기) |
+| [#61](https://github.com/Gyujion/autobot-smrt-rycl/pull/61) | 12/11 | fix/#60-fake-side-dock-drop | 2 | develop 5a50454 check_fsm 실패 2건 수정: 가상 환경이 캔 옆 도킹 놓기를 바닥 놓기로 처리, 7·9번 기대값을 "종류 다 처리하면 집으로"(4407e22)에 맞춤. Closes #60 (병합 대기) |
 
 - develop에 병합된 내 커밋(병합 커밋 제외): 56개(12/10 기준)
 - Issue: 12/10 팀 결정(사용자)으로 Issue·검토자 지정 생략, PR 본문에 목적·파일·환경·결과·정상/거부 입력 확인을 적음
+- [#60](https://github.com/Gyujion/autobot-smrt-rycl/issues/60)(12/11): develop 5a50454 check_fsm 1번 실패(캔 2회 picked) — 재현 조건·기대·실제·원인 기록, PR #61로 수정
 
 ## 리뷰
 - (기록 없음 — 앞으로 팀원 PR 리뷰 시 PR 링크·파일:줄·확인 결과를 여기에 추가)
@@ -45,6 +48,8 @@
 | 12/11 | 평가 단위 v2(중단)·**v3 5/5** | `auto_1211_142756`·`143509`~`144644`, `g_1211_142850`·`143607`~`144805` | reorient v1.1 + VLA 잡기·놓기: 90° 가운데·좌우 3 cm, 70°, 뒤집기 5/5 |
 | 12/11 | 평가 단위 v1(중단) | `auto_1211_114916`·`115142`·`120010`, `g_1211_115210`·`120143` | 0/3 중단: 손가락 가림 오인식·파이캠 선 → object_pose v0.9·reorient_auto v1.0 |
 | 12/11 | 연습 | `auto_1211_154248`~`164320`, `g_1211_154457`~`164530` | 캔 reorient: 밀면 구름(R-C1·C2 실패) → 몸체 ㄱ자 정렬 v1.2(R-C3 성공), 벽 앞 캔 당겨 지지하며 후진 v1.8 + ㄱ자 + VLA 잡기·놓기 2/2 성공(R-C6c·R-C6d `auto_1211_165046`·`g_1211_165213`) |
+| 12/11 | 가상 시험 | check_fsm(도메인 79) | develop 5a50454: 수정 전 1번·7번 실패 → #61 수정 뒤 **11/11 OK**(노트북 `~/autobot_data/check_fsm_1211_1740.log`) |
+| 12/11 | 설치 확인 | VLM v9_epoch1 | 노트북 `runs/v9_epoch1` 설치, `vlm_list.py --check` **8/8 OK**(누운 투명 PET 포함, `~/autobot_data/vlm_v9_check_1211.log`) |
 
 ## 팀 공유·문서
 - 12/10 팀 공유 메시지: 명령문 v1.2, 잡기 판정, carry·place 자세, 캔 놓기, 물체 존재 확인 후 VLA 호출
