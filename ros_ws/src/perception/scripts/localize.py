@@ -21,18 +21,23 @@ import numpy as np
 
 CUT = 0.01          # 바닥 평면 위 높이(m)(빈 바닥에서도 점이 남으면 0.015~0.02로 높임)
 CELL = 0.02         # 단위 m, 군집화 격자 크기
-MIN_POINTS = 30     # 군집별 기준
-STANDING = 0.10     # 단위 m: 최고점이 이 높이보다 높으면 서 있는 물체로 판단
+MIN_POINTS = 50     # 군집별 기준. 12-10 사용자: 30 -> 50(bag 1n1210_test: 가짜 후보 둘이 30~48 점, 진짜 물체는 150~600 점;
+                    # 먼 물체는 다가가면 점이 늘어남)
 ROI_R = 1.10        # 단위 m: base_footprint 원점에서 이 거리 안의 바닥만
 Z_RANGE = (-0.05, 0.35)  # base_footprint 기준 z 범위(m)
 # 로봇 몸체(Nav2 footprint x -0.21~0.08, |y| 0.16) + 2 cm: 몸체 · 바퀴 · 팔(joint1 어느 각이든 그리퍼는 이 안)을 물체로 안 봄.
 # 앞 경계 0.10 = 예전 ROI 의 x 하한
-BODY = (-0.23, 0.10, 0.18)  # x 하한, x 상한, |y| 상한(m)
+BODY = (-0.23, 0.13, 0.18)  # x 하한, x 상한, |y| 상한(m). 12-10 사용자: 0.10 -> 0.13(bag 1210_7 3차: 로봇 앞판 끝 점이
+                            # x 0.10~0.11, 높이 9 cm 로 1 cm 삐져나와 가짜 후보 -> 수거함 앞에서 로봇을 가둠)
 
 
-def points_from_depth(depth_m, k, step=4, mask=None):
+EDGE_PX = 8          # 영상 가장자리에서 이 픽셀 안의 점: 물체가 화면 밖으로 잘렸을 수 있음(크기를 믿지 않음)
+
+
+def points_from_depth(depth_m, k, step=4, mask=None, edges=False):
     """깊이 영상(단위 m, 0은 측정값 없음)을 카메라 광학 좌표계의 (N, 3) 점으로 변환.
-    step 간격으로 픽셀을 추출. mask는 bool 영상이며 True인 픽셀(그리퍼 손가락)은 제외."""
+    step 간격으로 픽셀을 추출. mask는 bool 영상이며 True인 픽셀(그리퍼 손가락)은 제외.
+    edges=True 면 (점, 가장자리 EDGE_PX 안의 점인지 bool 배열)."""
     h, w = depth_m.shape
     v, u = np.mgrid[0:h:step, 0:w:step]
     z = depth_m[::step, ::step]
@@ -41,7 +46,10 @@ def points_from_depth(depth_m, k, step=4, mask=None):
         ok &= ~mask[::step, ::step]
     fx, fy, cx, cy = k[0], k[4], k[2], k[5]
     z, u, v = z[ok], u[ok], v[ok]
-    return np.column_stack(((u - cx) * z / fx, (v - cy) * z / fy, z))
+    p = np.column_stack(((u - cx) * z / fx, (v - cy) * z / fy, z))
+    if not edges:
+        return p
+    return p, (u < EDGE_PX) | (u >= w - EDGE_PX) | (v < EDGE_PX) | (v >= h - EDGE_PX)
 
 
 def transform(points, rotation, translation):
@@ -99,17 +107,20 @@ def clusters(p, height):
     return out
 
 
-def objects(p_base):
-    """base_footprint의 점에서 물체 추출: x, y, yaw, top, standing, size(m), points를 담은 딕셔너리."""
+def objects(p_base, edge=None):
+    """base_footprint의 점에서 물체 추출: x, y, yaw, top, size(긴 변) · width(짧은 변)(m), points, edge(영상
+    가장자리에 걸림 = 잘렸을 수 있어 크기를 못 믿음)를 담은 딕셔너리. edge 는 points_from_depth(edges=True)의 두 번째 값."""
     x, y, z = p_base.T
     body = (x > BODY[0]) & (x < BODY[1]) & (np.abs(y) < BODY[2])
-    p = p_base[(np.hypot(x, y) < ROI_R) & ~body & (z > Z_RANGE[0]) & (z < Z_RANGE[1])]
+    keep = (np.hypot(x, y) < ROI_R) & ~body & (z > Z_RANGE[0]) & (z < Z_RANGE[1])
+    p = p_base[keep]
+    edge = np.zeros(len(p), bool) if edge is None else np.asarray(edge)[keep]
     floor = ransac_floor(p)
     if floor is None:
         return []
     n, d = floor
     above = p @ n + d
-    obj, h = p[above > CUT], above[above > CUT]
+    obj, h, obj_edge = p[above > CUT], above[above > CUT], edge[above > CUT]
     out = []
     for idx in clusters(obj, h):
         q, top = obj[idx], float(h[idx].max())
@@ -120,14 +131,11 @@ def objects(p_base):
         yaw = (yaw + math.pi / 2) % math.pi - math.pi / 2  # 그리퍼가 대칭이므로 -90~90도로 표현
         extent = xy @ v
         size = float(max(np.ptp(extent[:, 0]), np.ptp(extent[:, 1])))
+        width = float(min(np.ptp(extent[:, 0]), np.ptp(extent[:, 1])))
         out.append(dict(x=float(q[:, 0].mean()), y=float(q[:, 1].mean()), yaw=yaw, top=top,
-                        standing=top > STANDING, size=size, points=len(q)))
+                        size=size, width=width, points=len(q), edge=bool(obj_edge[idx].any()),
+                        xy=q[:, :2]))  # 덩어리 점(base_footprint x, y): localizer 의 wall 판정
     return out
-
-
-def is_obstacle(o):
-    """동적 장애물 상자(205 × 205 × 70 mm, 세우면 높이 205 mm)와 벽: 높고 넓어 재활용품에서 제외."""
-    return o['top'] > 0.15 and o['size'] > 0.12
 
 
 if __name__ == '__main__':
@@ -141,9 +149,14 @@ if __name__ == '__main__':
     found = sorted(objects(np.vstack((floor, can, bottle, box))), key=lambda o: o['x'])
     assert len(found) == 3, found
     c, b, x = found
-    assert abs(c['x'] - 0.40) < 0.02 and abs(c['y'] - 0.10) < 0.02 and c['standing'] and not is_obstacle(c), c
-    assert abs(b['x'] - 0.60) < 0.02 and not b['standing'] and abs(math.degrees(b['yaw']) - 45) < 8, b
-    assert is_obstacle(x), x
+    assert abs(c['x'] - 0.40) < 0.02 and abs(c['y'] - 0.10) < 0.02, c
+    assert abs(b['x'] - 0.60) < 0.02 and abs(math.degrees(b['yaw']) - 45) < 8, b
+    # 가장자리 표시: 가장자리 점이 하나라도 있는 군집만 edge
+    pts = np.vstack((floor, can, bottle))
+    e = np.zeros(len(pts), bool)
+    e[len(floor):len(floor) + 5] = True  # 캔의 점 몇 개
+    o = sorted(objects(pts, e), key=lambda o: o['x'])
+    assert o[0]['edge'] and not o[1]['edge'], o
     # 로봇 옆 · 뒤 바닥(joint1 을 돌린 SCAN)의 물체는 찾고, 몸체 안(그리퍼 · 팔 받침)의 점은 무시
     side = np.column_stack((rng.uniform(-1.0, 1.0, 30000), rng.uniform(-1.0, 1.0, 30000), rng.normal(0, 0.002, 30000)))
     back = np.column_stack((rng.normal(-0.50, 0.015, 800), rng.normal(0.30, 0.015, 800), rng.uniform(0.0, 0.12, 800)))
@@ -155,5 +168,6 @@ if __name__ == '__main__':
     dm = np.full((480, 640), 1.0)
     pts = points_from_depth(dm, k, step=80)
     assert np.allclose(pts[np.argmin(np.abs(pts[:, 0]) + np.abs(pts[:, 1]))], [0, 0, 1])
-    print(f"localize: OK (can at ({c['x']:.2f}, {c['y']:.2f}) standing, bottle yaw {math.degrees(b['yaw']):.0f} deg, "
-          f"box flagged as the obstacle)")
+    pts, e = points_from_depth(dm, k, step=80, edges=True)
+    assert len(e) == len(pts) and e[0] and not e.all()  # 첫 픽셀 (0, 0) 은 가장자리
+    print(f"localize: OK (can at ({c['x']:.2f}, {c['y']:.2f}), bottle yaw {math.degrees(b['yaw']):.0f} deg)")

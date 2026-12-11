@@ -21,6 +21,7 @@ flowchart LR
 | `config/nav2_params.yaml` | Nav2 설정 (아래 표) |
 | `maps/` | 저장한 지도. `map_4` = 실험실 실측 |
 | `scripts/nav_check.py` | Nav2 진단: lifecycle, 입력 토픽 주기 · 끊김 · 지연(Pi–PC 시계 차), TF 나이, 코스트맵. `--goal X Y YAW` 로 짧게 주행하며 경로 시간 · 속도 체인(cmd_vel_nav → smoothed → cmd_vel) · collision_monitor 개입 |
+| `scripts/make_sim_map.py` | Isaac 씬(`sim/scene.usda`)을 LiDAR 높이(0.138 m)에서 잘라 `maps/sim_scene` 생성. `maps/arena`와 같은 격자 · frame, 시작 (0.55, 0.55) +X. Isaac Python으로 실행 |
 | `scripts/clean_map.py` | Cartographer 지도를 얇고 닫힌 벽으로 정리 (`--align`: 벽을 x · y축에 맞춤) |
 | `scripts/record_nav.sh` | 주행 디버그 bag 녹화 (센서 · AMCL · 경로 · 속도 체인 · `/rosout`, `costmap` · `camera` · `robot`(`/imu`, `/joint_states`) 선택). `~/nav_<시각>/`에 저장 |
 

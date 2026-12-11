@@ -23,8 +23,8 @@ sag_fit: joint2 and joint3 bend under gravity behind their encoders, so the real
 the servos report. A tape from the floor to the fingertip at 12 poses (2026-12-04) put it 10-31 mm low, and a sag of
 3.14 and 2.94 deg per N m of gravity torque (joint2, joint3) left 1.4 mm rms. waffle_hardware reports the real pose and
 aims the servos above the commanded one by that much when sag_fit:=true. The default sag_fit:=false leaves it off:
-the joint values are the encoder angles, as in the VLA teleop data (leader-follower arm without compensation). mock
-never sags."""
+the joint values are the encoder angles, as in the VLA teleop data (leader-follower arm without compensation). The
+Isaac virtual OpenCR bends its arm the same way (run_virtual.py --sag, default true). mock never sags."""
 import tempfile
 from pathlib import Path
 from xml.dom import minidom
@@ -93,7 +93,9 @@ def start(context):
     # spawner: a later --param-file overrides the same controller's values from an earlier one
     floor_yaml = tempfile.NamedTemporaryFile('w', prefix='waffle_floor_', suffix='.yaml', delete=False)
     floor_yaml.write(f'diff_drive_controller:\n  ros__parameters:\n    wheel_separation_multiplier: {separation}\n'
-                     f'    left_wheel_radius_multiplier: {radius}\n    right_wheel_radius_multiplier: {radius}\n')
+                     f'    left_wheel_radius_multiplier: {radius}\n    right_wheel_radius_multiplier: {radius}\n'
+                     # odom_tf:=false: the PC's EKF (nav2.launch.py ekf:=true) publishes odom -> base_footprint instead
+                     f"    enable_odom_tf: {arg('odom_tf').lower()}\n")
     floor_yaml.close()
     controllers = ['joint_state_broadcaster', 'diff_drive_controller', 'arm_controller', 'gripper_controller',
                    'profile_controller']
@@ -194,6 +196,8 @@ def generate_launch_description():
                               description='empty: 1.06 for mode:=hardware (lab floor), 1.0 otherwise'),
         DeclareLaunchArgument('sag_fit', default_value='false', choices=['true', 'false'],
                               description='arm sag compensation (joint2 0.0548, joint3 0.0513 rad per N m)'),
+        DeclareLaunchArgument('odom_tf', default_value='true', choices=['true', 'false'],
+                              description='false: no odom TF from diff_drive_controller (the PC EKF publishes it)'),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               description="mode:=virtual only: Isaac's /clock; false for the board without Isaac"),
         OpaqueFunction(function=start),

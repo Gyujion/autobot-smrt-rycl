@@ -39,9 +39,8 @@ FAULTS = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 ACTIVE = (GoalStatus.STATUS_ACCEPTED, GoalStatus.STATUS_EXECUTING, GoalStatus.STATUS_CANCELING)
 # 플로우차트 순서: 상태 코드, 한국어 이름, 수행 내용, 바퀴 제어 주체
 FLOW = [('INIT', '명령 대기', '시작 위치를 AMCL 에 보내고 영어 명령을 기다린다 (chat.py "clean all")', ''),
-        ('PATROL', '순찰', 'Nav2 로 다음 순찰 지점까지 (가는 동안 후보가 보이면 멈춘다)', 'nav'),
-        ('SCAN', '탐색', '제자리 한 바퀴 (Nav2 spin), 후보(/perception/recycling_candidates)를 모은다', 'nav'),
-        ('CHECK_BINS', '수거함 확인', '탐색 뒤 한 번: 수거함 앞마다 AprilTag 로 어느 자리가 어느 종류인지', 'nav'),
+        ('PATROL', '순찰', 'Nav2 로 다음 순찰 지점까지 (탐색 중 후보가 보이면 멈춰 다시 확인 -> INSPECT)', 'nav'),
+        ('SCAN', '둘러보기', '수거 끝에 한 번: 팔 joint1 을 돌려 멈춰 가며 새 후보를 찾는다', ''),
         ('GOTO_OBJECT', '물체로 이동', 'Nav2 로 후보 앞 0.45 m 까지', 'nav'),
         ('INSPECT', '확인', 'VLM 에 무엇인지 묻는다 (/perception/inspect)', ''),
         ('CONFIRM', '물어보기', '/mission/ask 로 묻고 chat.py 답을 기다린다', ''),

@@ -5,14 +5,19 @@
         python3 ros_ws/src/mission/scripts/check_fsm.py
 
 저장 위치: autobot-smrt-rycl/ros_ws/src/mission/scripts/check_fsm.py. 실제 waypoints.yaml과 SRDF 프리셋 사용.
-1. "clean all", 자동 확인: 순찰 또는 SCAN으로 세 물체(can, pet, carton)를 발견하고 판별한다.
-   첫 물체는 확신 부족으로 REINSPECT를 거친 뒤 접근·집기·운반·도킹·놓기·후진한다.
+1. "clean all", 자동 확인: 본 물체(can, pet, carton)마다 가서 INSPECT 하고 바로(12-10) 접근·집기·운반·도킹·놓기·후진한다(첫 INSPECT 는 확신 부족으로 REINSPECT). CHECK_BINS 없음,
+   셋을 다 넣었으면 SCAN 없이 바로 RETURN_HOME.
    RETURN_HOME, DONE까지 진행하며 Nav2 주행 중 /cmd_vel 발행이 없고 모든 팔 프리셋이 사용되어야 한다.
 2. "pick up the cans", /mission/answer로 응답: 캔은 "yes"로 확인하여 수거하고 나머지는 건너뛴다.
 3. 잡담과 "stop"(도중 정지 명령 없음)을 거절하고 INIT에서 계속 대기한다.
 4. 수거함 도달 불가: 한 번 재시도 후 PUT_DOWN, PATROL(k) 재개.
 5. 집기 실패: 재시도 1회 뒤 blacklisted, 3개에 안 세므로 순찰을 끝까지 돈 뒤 RETURN_HOME.
 6. 접근은 되고 그리퍼가 헛잡음(FSM 잡기 판정): 그리퍼 열고 재시도, 두 번이면 blacklisted, 수거함으로 안 감.
+7. 장애물 상자(VLM box): obstacle 로 기억하고 안 집음, 캔은 집음.
+8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 기다리다 NAV_STUCK 으로 INIT.
+9. 가짜 후보를 VLM 이 nothing 이라 함: ignored 로 지우고 캔만 수거.
+10. 안 본 바닥 탐색: home 에서 먼 물체 셋을 다음 시점으로 가서 찾고 수거.
+11. 물체가 둘뿐: 끝까지 탐색한 뒤 '찾은 것만 집을까?'에 yes -> 둘 다 수거.
 독립 ROS domain에서 실행해야 한다. 같은 domain의 다른 노드는 검증에 영향을 준다.
 """
 import threading
@@ -73,10 +78,15 @@ def main():
     for state in ('INIT', 'PATROL', 'GOTO_OBJECT', 'INSPECT', 'REINSPECT', 'CONFIRM', 'APPROACH', 'PICK',
                   'NAV_TO_BIN', 'DOCK', 'PLACE', 'VERIFY_PLACE', 'UNDOCK', 'RETURN_HOME', 'DONE'):
         assert state in h, (state, h)
+    # 12-10: 보면 바로 집기 = INSPECT 3 번(+ REINSPECT), 첫 집기는 첫 INSPECT 바로 뒤(둘째 INSPECT 전), CHECK_BINS 없음,
+    # 셋 다 넣었으면 SCAN 없이 바로 집으로
+    ins = [i for i, x in enumerate(h) if x == 'INSPECT']
+    assert len(ins) == 3 and ins[0] < h.index('APPROACH') < ins[1], h
+    assert 'CHECK_BINS' not in h and 'SCAN' not in h and h[-4:] == ['UNDOCK', 'PATROL', 'RETURN_HOME', 'DONE'], h
     assert sorted(fake.picks) == ['can', 'carton', 'pet'], fake.picks
     assert fake.cmd_vel_while_nav == 0 and fake.cmd_vel_count > 0, (fake.cmd_vel_while_nav, fake.cmd_vel_count)
     used = {name for name, j in arm.items() if [round(v, 4) for v in j.values()] in fake.arm_goals}
-    assert used == set(ARM_PRESETS), used
+    assert used >= set(ARM_PRESETS) - {'look', 'drop'}, used  # drop 은 PUT_DOWN 에서만(4 번), look 은 이제 안 씀(REINSPECT 는 observe)
     assert {bins[c][:2] for c in bins} <= set(fake.nav_goals), fake.nav_goals
     first = f'mission: {len(h)} states in {time.monotonic() - t0:.0f} s, 3 picked'
 
@@ -128,7 +138,7 @@ def main():
 
     # 6. VLA 접근 성공, 그리퍼 닫았는데 빈손(FSM 잡기 판정)
     fake.reset_world([('can', 0.95, 0.60)])
-    fake.fail, fsm.history = {'grasp'}, []
+    fake.fail, fsm.history, fsm.n_objects = {'grasp'}, [], 1  # 물체 하나만: 하나 찾으면 탐색 끝
     t = run_episode(fsm)
     call(fsm, orders, 'pick up the cans')
     t.join(300.0)
@@ -138,8 +148,70 @@ def main():
         (fsm.summary, fake.grip_pos)
     fake.fail = set()
 
+    # 7. 장애물 상자: VLM 이 box -> obstacle(안 집음), 캔만 수거
+    fake.reset_world([('can', 0.95, 0.60), ('box', 0.90, 1.30)])
+    fake.picks, fsm.history, fsm.n_objects = [], [], 1  # 재활용품은 캔 하나(box 는 안 셈)
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    t.join(300.0)
+    status = sorted((o['category'], o['status']) for o in fsm.summary)
+    assert not t.is_alive() and status == [('box', 'obstacle'), ('can', 'picked')], fsm.summary
+    assert fake.picks == ['can'], fake.picks
+
+    # 9. 가짜 후보(VLM nothing): ignored 로 기억하고 장애물에서 지움, 캔만 수거
+    fake.reset_world([('can', 0.95, 0.60), ('nothing', 0.90, 1.30)])
+    fake.picks, fsm.history, fsm.n_objects = [], [], 1
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    t.join(300.0)
+    status = sorted((o['category'], o['status']) for o in fsm.summary)
+    assert not t.is_alive() and ('can', 'picked') in status and ('', 'ignored') in status, fsm.summary
+    assert fake.picks == ['can'], fake.picks
+
+    # 10. 안 본 바닥 탐색(12-10): home 에서 1 m 넘게 떨어진 물체 -> home 둘러보기로는 못 찾고 다음 시점으로 가서 찾음
+    fake.reset_world([('can', 1.60, 1.50), ('pet', 0.40, 1.65), ('carton', 1.55, 0.45)])
+    fake.picks, fsm.history, fsm.n_objects = [], [], 3
+    legs = fsm.explore_legs
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    t.join(300.0)
+    picked = {o['category'] for o in fsm.summary if o['status'] == 'picked'}
+    assert not t.is_alive() and picked == {'can', 'carton', 'pet'}, fsm.summary  # 가짜 잡기 재시도로 놓았다 다시 집으면 기록이 하나 더
+    assert fsm.explorer is not None and fsm.explore_legs > legs, (fsm.explore_legs, legs)
+    explored = fsm.explore_legs - legs
+
+    # 11. 물체가 둘뿐: 보이는 대로 둘 다 넣고 끝까지 탐색(본 바닥 95 % 또는 갈 자리 없음) -> 묻지 않고 끝 보고(못 찾은 carton)
+    fake.reset_world([('can', 0.95, 0.60), ('pet', 1.45, 0.95)])
+    fake.picks, fsm.history, fsm.n_objects, fsm.auto_confirm = [], [], 3, False
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    asked = []
+    while t.is_alive():
+        if fsm.question:
+            asked.append(fsm.question)
+            call(fsm, answers, 'yes')
+            while fsm.question:
+                time.sleep(0.05)
+        time.sleep(0.05)
+    picked = {o['category'] for o in fsm.summary if o['status'] == 'picked'}
+    assert 'partial' not in asked and picked == {'can', 'pet'}, (asked, fsm.summary)
+    fsm.auto_confirm = True
+
+    # 8. Nav2 가 매번 바로 실패(Start occupied): 빈 반복 없이 뒤로 빠지고 기다리다 STUCK_N 번이면 NAV_STUCK 으로 INIT
+    fake.reset_world()
+    fake.fail, fsm.history, fsm.n_objects = {'nav_now'}, [], 3
+    t0 = time.monotonic()
+    t = run_episode(fsm)
+    call(fsm, orders, 'clean all')
+    while time.monotonic() - t0 < 120 and not (fsm.waiting and fsm.history.count('INIT') >= 2):
+        time.sleep(0.1)
+    h, took = fsm.history, time.monotonic() - t0
+    assert fsm.waiting and h.count('INIT') >= 2 and h.count('PATROL') <= 8 and took > 5, (round(took, 1), h)
+    fake.fail = set()
+
     print(f'check_fsm: OK ({first}; cans only: 1 picked after "yes", 2 skipped; small talk and stop refused; '
-          f'bin unreachable: PUT_DOWN, patrol on; pick fails: blacklisted, not counted; empty grasp: opened, blacklisted)')
+          f'bin unreachable: PUT_DOWN, patrol on; pick fails: blacklisted, not counted; empty grasp: opened, blacklisted; '
+          f'box: obstacle, not picked; VLM nothing: ignored; far objects: {explored} explore views, 3 picked; only 2 objects: asked, 2 picked; Nav2 failing at once: NAV_STUCK after {h.count("PATROL")} tries in {took:.0f} s)')
     executor.shutdown()
     spin.join(2.0)
     rclpy.try_shutdown()

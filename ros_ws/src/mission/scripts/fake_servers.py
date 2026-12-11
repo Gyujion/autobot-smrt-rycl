@@ -27,12 +27,12 @@ import rclpy
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseArray, PoseStamped, PoseWithCovarianceStamped, TransformStamped, TwistStamped
 from nav2_msgs.action import NavigateToPose, Spin
-from nav_msgs.msg import Odometry
+from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionServer, CancelResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from recycling_interfaces.action import Pick
 from recycling_interfaces.srv import Inspect
 from sensor_msgs.msg import JointState, LaserScan
@@ -40,13 +40,14 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformBroadcaster, TransformListener
 
 OBJECTS = [('can', 0.95, 0.60), ('pet', 1.45, 0.95), ('carton', 0.90, 1.30)]  # 순찰 경로의 구간 위에 배치
-DOCKED = 1.80       # 단위 m: 이 x 를 넘은 로봇이 그리퍼를 열면 수거함 안(DOCK 이 뒷벽 0.371 m, x ~1.88 에서 멈춤)
+DOCKED = 1.80       # 단위 m: 이 x 를 넘은 로봇이 그리퍼를 열면 수거함 안(DOCK 이 map x 1.83 에서 멈추고 팔로 넣음)
 REACH = 0.35       # 단위 m: 접근 끝(잡기 직전 자세)에서 그리퍼가 닿는 로봇 앞 거리
-DROP = 0.25         # 단위 m: PUT_DOWN 에서 물체를 놓는 로봇 앞 거리(look 자세)
+DROP = 0.20         # 단위 m: PUT_DOWN 에서 물체를 놓는 로봇 앞 거리(drop 자세 손가락 가운데)
 TAIL = 0.5          # 목표 종료 후 /cmd_vel에 0 속도가 이어지는 시간(s)(Nav2: velocity_smoother)
 TAIL_FRAME = 'fake_nav'
 PLAN = 0.2          # 새 목표가 거리 0을 보고하는 시간(s)(Nav2 플래너가 첫 경로를 만들기 전)
 CMD_SPEEDUP = 4.0   # 이 가상 환경에서 FSM 직접 주행 속도에 곱하는 배율
+BIN_ZONE_X = 1.85  # recycling_localizer bin_zone_x
 VIEW = 1.0          # 단위 m: 손목 카메라가 물체를 볼 수 있는 거리
 BIN_X = 1.6         # 단위 m: 이 좌표를 넘는 Nav2 목표는 수거함 준비 위치로 판단(fail = {'bin'}); 준비 위치 x 1.65~1.68, 순찰점 x <= 1.55
 LIDAR = (-0.0212, 0.0)  # base_footprint 기준 base_scan 위치
@@ -114,8 +115,24 @@ class FakeServers(Node):
         self.create_service(Inspect, '/perception/inspect', self.inspect, callback_group=g)
         self.create_subscription(PoseWithCovarianceStamped, '/initialpose', self.on_initial_pose, 1)
         self.candidates_pub = self.create_publisher(PoseArray, '/perception/recycling_candidates', QoSProfile(depth=1))
+        if nav:  # 12-10: map_6 를 /map 으로(실제 map_server 처럼 latched) -> mission_fsm 의 안 본 바닥 탐색(explore.py)이 돎
+            self.map_pub = self.create_publisher(OccupancyGrid, '/map', QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.publish_map()
         self.object_pub = self.create_publisher(PoseStamped, '/perception/recycling_pose', QoSProfile(depth=1))
         self.create_timer(0.2, self.publish_objects, callback_group=g)
+
+    def publish_map(self):
+        from pathlib import Path
+        from explore import load_map
+        from ament_index_python.packages import get_package_share_directory
+        occ, free, res, origin = load_map(str(Path(get_package_share_directory('waffle_navigation')) / 'maps/map_6_arena.yaml'))
+        m = OccupancyGrid()
+        m.header.frame_id = 'map'
+        m.info.resolution, m.info.width, m.info.height = float(res), occ.shape[1], occ.shape[0]
+        m.info.origin.position.x, m.info.origin.position.y = float(origin[0]), float(origin[1])
+        m.info.origin.orientation.w = 1.0
+        m.data = [100 if o else (0 if f else -1) for o, f in zip(occ.reshape(-1), free.reshape(-1))]
+        self.map_pub.publish(m)
 
     def reset_world(self, objects=None):
         with self.lock:
@@ -185,6 +202,11 @@ class FakeServers(Node):
         self.nav_goals.append((round(target.position.x, 3), round(target.position.y, 3)))
         with self.lock:
             self.active_goals += 1
+        if 'nav_now' in self.fail:  # Nav2 이 바로 실패(12-09 실물: Start occupied 로 0.06 s 만에 ABORTED)
+            with self.lock:
+                self.active_goals -= 1
+            goal_handle.abort()
+            return NavigateToPose.Result(error_code=206, error_msg='GridBasedplugin failed to plan: "Start occupied"')
         try:
             fb, dt = NavigateToPose.Feedback(), 0.05
             fb.current_pose.header.frame_id = 'map'
@@ -254,7 +276,7 @@ class FakeServers(Node):
                     self.objects.remove(ahead[0])
                     self.held = ahead[0]['category']
                     self.picks.append(self.held)
-                self.grip_pos = 0.012 if self.held else -0.0063
+                self.grip_pos = 0.012 if self.held else -0.010  # 빈손이면 닫기 목표(mission_fsm GRIPPER_CLOSED)까지
         if log is self.gripper_goals and log[-1][0] > 0.02:  # 그리퍼 열기: 든 물체를 놓음
             with self.lock:
                 self.grip_pos = 0.0225
@@ -286,7 +308,8 @@ class FakeServers(Node):
             except Exception:
                 return
         with self.lock:
-            seen = [o for o in self.objects if math.hypot(o['x'] - self.x, o['y'] - self.y) < VIEW]
+            # 수거함 칸 안(x > BIN_ZONE_X)은 안 보냄: 실물 recycling_localizer 의 bin_zone_x 와 같게(넣은 물체를 다시 집지 않게)
+            seen = [o for o in self.objects if math.hypot(o['x'] - self.x, o['y'] - self.y) < VIEW and o['x'] <= BIN_ZONE_X]
             local = [(self.in_robot(o), o) for o in seen]
         arr = PoseArray()
         arr.header.frame_id, arr.header.stamp = 'map', self.get_clock().now().to_msg()
@@ -312,6 +335,9 @@ class FakeServers(Node):
             near = [o for o in self.objects if math.hypot(o['x'] - t.x, o['y'] - t.y) < 0.2]
         response.pose = request.target
         if not near or (self.absent_first and self.inspections == 1):
+            return response
+        if near[0]['category'] == 'nothing':  # 가짜 후보(기둥 받침 등): LoRA 가 nothing 이라 함 -> 물체 없음
+            response.detail = 'nothing 0.95; margin 0.90 -> nothing'
             return response
         response.present, response.category = True, near[0]['category']
         response.confidence = 0.5 if (self.unsure_first and self.inspections == 1) else 0.9

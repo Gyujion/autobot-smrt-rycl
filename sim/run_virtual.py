@@ -29,6 +29,10 @@ parser.add_argument('--fast', action='store_true',
 parser.add_argument('--shadow', action='store_true', help='follow the real robot (waffle.shadow), sensors under /twin')
 parser.add_argument('--command-delay', type=float, default=0.0, metavar='S',
                     help='servo setpoints applied this late (s): the Wi-Fi and Pi link of the real robot, ~0.025')
+parser.add_argument('--sag', choices=['true', 'false'], default='true',
+                    help='hidden arm sag like the real arm (joint2 0.0548, joint3 0.0513 rad per N m, pa09); '
+                         'the bringup cancels it with sag_fit:=true, its default sag_fit:=false reports encoder '
+                         'angles as on the robot')
 parser.add_argument('--carton', type=float, nargs=7, metavar=('X', 'Y', 'Z', 'QW', 'QX', 'QY', 'QZ'),
                     help='carton world pose before Play; its live pose goes out on /sim/carton_pose')
 parser.add_argument('--exposure', type=float, default=0.025, metavar='S',
@@ -49,6 +53,7 @@ settings = carb.settings.get_settings()
 manager = omni.kit.app.get_app().get_extension_manager()
 manager.add_path(str(HERE / 'exts'))
 settings.set_float('/exts/waffle.vopencr/command_delay_s', args.command_delay)
+settings.set_string('/exts/waffle.vopencr/arm_sag_rad_per_nm', '0.0548 0.0513' if args.sag == 'true' else '0 0')
 if args.shadow:  # beside the real drivers in the real robot's domain: /twin/scan, /twin/camera/..., /twin/clock
     settings.set_string('/exts/waffle.sensors/namespace', '/twin')
 for ext in ('waffle.shadow' if args.shadow else 'waffle.vopencr', 'waffle.sensors'):
@@ -71,6 +76,9 @@ try:
         RenderingManager.set_dt(1.0 / 60)
     else:
         RenderingManager.set_dt(0.01)
+    # DLAA (native resolution) instead of the Kit default DLSS, which renders lower and upscales: the far carpet speckle
+    # came out smeared (sharpness 431 vs real 1410-1790, team teleop frames 2026-12-08)
+    settings.set_int('/rtx/post/aa/op', 4)
     # Motion blur: the real D435 colour blurs by speed x exposure, 24.9 ms x px/s over 17k frames (teleop_twin bags
     # 2026-12-02) and 19-25 ms on the joint1 sine (capture_delay 2026-12-03); the render has none. RTX real-time blur
     # uses per-pixel motion vectors, so the gripper riding with the wrist camera stays sharp as on the robot.
@@ -87,6 +95,17 @@ try:
         settings.set_float('/rtx/post/motionblur/exposureFraction', args.exposure / dt * 5.2)
         settings.set_float('/rtx/post/motionblur/maxBlurDiameterFraction', 0.05)  # 32 px at 640, real peak ~15 px
         settings.set_int('/rtx/post/motionblur/numSamples', 16)
+        if not args.headless:  # the camera render products keep the blur; the viewport (people watching) does not
+            from omni.kit.viewport.utility import get_active_viewport
+            from pxr import Sdf, Usd
+            stage = omni.usd.get_context().get_stage()
+            product = stage.GetPrimAtPath(get_active_viewport().render_product_path)
+            if not product.IsValid():
+                print('[run_virtual] no viewport render product yet: the viewport keeps the motion blur', flush=True)
+            else:
+                with Usd.EditContext(stage, stage.GetSessionLayer()):  # a product's USD setting overrides the carb one
+                    product.AddAppliedSchema('OmniRtxPostMotionBlurAPI_1')
+                    product.CreateAttribute('omni:rtx:post:motionblur:enabled', Sdf.ValueTypeNames.Bool).Set(False)
     # Physics writes poses to Fabric, which the renderer and the sensors read, instead of to USD: ~0.7 ms an update
     # less for the awake robot (USD prims keep their authored poses while playing)
     from isaacsim.core.simulation_manager import SimulationManager

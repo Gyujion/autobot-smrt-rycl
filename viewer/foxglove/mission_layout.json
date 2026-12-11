@@ -1,0 +1,135 @@
+{
+ "configById": {
+  "3D!map": {
+   "followTf": "map",
+   "followMode": "follow-none",
+   "scene": {
+    "enableStats": false
+   },
+   "topics": {
+    "/map": {
+     "visible": true
+    },
+    "/global_costmap/costmap": {
+     "visible": false
+    },
+    "/local_costmap/costmap": {
+     "visible": true
+    },
+    "/scan": {
+     "visible": true,
+     "pointSize": 3
+    },
+    "/plan": {
+     "visible": true
+    },
+    "/local_plan": {
+     "visible": true
+    },
+    "/particle_cloud": {
+     "visible": false
+    },
+    "/perception/recycling_candidates": {
+     "visible": true
+    },
+    "/perception/recycling_pose": {
+     "visible": true
+    }
+   },
+   "layers": {
+    "grid": {
+     "layerId": "foxglove.Grid",
+     "visible": true,
+     "frameId": "map",
+     "size": 3,
+     "divisions": 30
+    },
+    "robot": {
+     "layerId": "foxglove.Urdf",
+     "visible": true,
+     "sourceType": "topic",
+     "topic": "/robot_description",
+     "framePrefix": "",
+     "displayMode": "auto",
+     "opacity": 1
+    }
+   },
+   "transforms": {
+    "showLabel": false,
+    "axisScale": 0.15
+   }
+  },
+  "Image!wrist": {
+   "imageMode": {
+    "imageTopic": "/camera/wrist/color/image_raw/compressed"
+   }
+  },
+  "RawMessages!state": {
+   "topicPath": "/mission/state",
+   "expansion": "all"
+  },
+  "RawMessages!fault": {
+   "topicPath": "/mission/fault",
+   "expansion": "all"
+  },
+  "Plot!cmd_vel": {
+   "title": "speed: command vs odom",
+   "paths": [
+    {
+     "value": "/cmd_vel.twist.linear.x",
+     "enabled": true,
+     "timestampMethod": "receiveTime",
+     "label": "cmd vx"
+    },
+    {
+     "value": "/odom.twist.twist.linear.x",
+     "enabled": true,
+     "timestampMethod": "receiveTime",
+     "label": "odom vx"
+    },
+    {
+     "value": "/cmd_vel.twist.angular.z",
+     "enabled": true,
+     "timestampMethod": "receiveTime",
+     "label": "cmd wz"
+    },
+    {
+     "value": "/odom.twist.twist.angular.z",
+     "enabled": true,
+     "timestampMethod": "receiveTime",
+     "label": "odom wz"
+    }
+   ],
+   "showLegend": true,
+   "legendDisplay": "floating",
+   "showXAxisLabels": true,
+   "showYAxisLabels": true,
+   "isSynced": true,
+   "xAxisVal": "timestamp",
+   "followingViewWidth": 30
+  }
+ },
+ "globalVariables": {},
+ "userNodes": {},
+ "playbackConfig": {
+  "speed": 1
+ },
+ "layout": {
+  "direction": "row",
+  "splitPercentage": 55,
+  "first": "3D!map",
+  "second": {
+   "direction": "column",
+   "first": "Image!wrist",
+   "second": {
+    "direction": "column",
+    "first": {
+     "direction": "row",
+     "first": "RawMessages!state",
+     "second": "RawMessages!fault"
+    },
+    "second": "Plot!cmd_vel"
+   }
+  }
+ }
+}
