@@ -35,6 +35,13 @@ INIT → PATROL(k) ─도착→ SCAN ─후보→ GOTO_OBJECT → INSPECT (→ R
   아니면 후보 목록에서 그 물체를 찾는다. PLACE 에서 팔이 못 가면(물체를 든 채) ARM_FAILED 로 멈춘다.
 - **바퀴를 모는 노드는 한 번에 하나.** APPROACH · DOCK · UNDOCK 은 FSM 이 `/cmd_vel` 을 직접 낸다(collision_monitor 안 거침).
   들어가기 전에 Nav2 목표를 취소하고 끝났다는 답, 그리고 Nav2 의 0 속도 꼬리가 그칠 때까지 기다린다.
+- **(12-11) 목표까지 직선이 비어 있으면 Nav2 대신 FSM 직진.** 전역 costmap 에서 직선(2 m 안)이 비어 있으면 목표 쪽으로 한 번
+  돌고 0.22 m/s 로 쭉 간 뒤 목표 방향으로 돈다(`drive_straight`). 차체 폭 앞 0.35 m 에 LiDAR 점이 보이거나 0.5 s 마다 다시 본
+  costmap 에서 막히면 그 자리에서 Nav2 로 넘긴다. `/mission/event` 에 `straight to (...): <결과>` 로 남는다.
+- **(12-11) DOCK 뒷벽 거리 = 칸 AprilTag → LiDAR → 바퀴.** DOCK 동안만 파이카메라(`/camera/front/image_raw/compressed`)를 받아
+  그 칸 tag36h11(can 30 · pet 31 · carton 32, 검은 사각 4.88 cm)까지 거리로 들어가고(좌우는 PLACE 의 joint1 조준), 태그가 안 보이면 정면 LiDAR,
+  둘 다 없으면(Isaac LiDAR 0.4 m 안 `inf`) 마지막으로 잰 거리에서 odom 으로 간 거리를 뺀다. 실물은 bringup `picam:=true` 가
+  있어야 태그를 쓰고, 실물 수거함 태그 id · 크기는 아직 확인 안 함(없으면 예전처럼 LiDAR).
 - **INSPECT(VLM)**: 물체 둘레를 잘라 "What is this object?" 에 "The object is a …" 로 답한다고 보고 그 뒤 종류(can · bottle · carton)
   점수를 비교(`vlm_worker.py`). 1·2 등 차이 0.2 미만이면 모름 → REINSPECT. 물체 유무는 깊이로만(VLM 으로 '없음' 판정 안 함).
   실물 시연 첫 프레임 150 장: 정확 0.80 · 모름 0.19 · 틀림 0.01(학습 없이). `VLM_ASK=1` 은 기록용 자유 답, `VLM_MARGIN` 으로 차이 기준.
@@ -219,7 +226,7 @@ PATROL → SCAN(제자리 한 바퀴) → GOTO_OBJECT(물체 앞 0.30 m) → INS
 
 - `/mission/fault` 가 비어 있다.
 - APPROACH 동안 로봇이 덜덜거리지 않는다 (Nav2 와 FSM 이 `/cmd_vel` 을 번갈아 내면 떨린다).
-- 수거함 앞에서 DOCK 이 `/scan` 앞 거리로 멈춘다 (시뮬 씬에 수거함이 없으면 DOCK_FAILED → PUT_DOWN).
+- 수거함 앞에서 DOCK 이 뒷벽 거리(태그 → `/scan` 앞 거리 → odom)로 멈춘다 (시뮬 씬에 수거함이 없으면 DOCK_FAILED → PUT_DOWN).
 
 **12-04 domain 79 headless 시험 결과** (`fake:=ai fake_objects:=isaac objects:=5 auto_confirm:=true`)
 

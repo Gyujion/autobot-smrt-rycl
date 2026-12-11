@@ -194,7 +194,7 @@ controller_server:
       vx_std: 0.1
       vy_std: 0.0
       wz_std: 0.6
-      vx_max: 0.18
+      vx_max: 0.22  # 0.18 -> 0.22 (12-11 user: too slow; Waffle max 0.26)
       vx_min: -0.08  # reversing allowed: vx_min 0 clipped half the samples at 0 and the validator rejected the rest (1028 soft resets, patrol legs all timed out, bag 12-09 mission_1209_6)
       vy_max: 0.0
       wz_max: 1.0
@@ -538,7 +538,7 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
-    max_velocity: [0.18, 0.0, 1.0]
+    max_velocity: [0.22, 0.0, 1.0]  # = MPPI vx_max
     min_velocity: [-0.08, 0.0, -1.0]
     max_accel: [1.0, 0.0, 2.0]
     max_decel: [-1.0, 0.0, -2.0]

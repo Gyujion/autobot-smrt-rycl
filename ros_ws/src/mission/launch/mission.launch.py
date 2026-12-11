@@ -43,6 +43,8 @@ ARGS = {'fake': ('all', 'all | ai | none'),
         'vla_python': ('', 'fake:=none: VLA venv python (or $VLA_PYTHON)'),
         'vla_policy': ('', 'fake:=none: SmolVLA pretrained_model dir (or $VLA_POLICY)'),
         'vla_chunks': ('8', 'fake:=none: VLA v4 chunks per approach (vla_node --max-chunks; 12-10 Isaac lying bottle still moving at 6)'),
+        'vla_speed': ('1.0', 'fake:=none: VLA v4 playback speed (vla_node --speed; 1.0 = recorded, was 0.5; 12-10 Isaac chunks '
+                             'peaked 0.57 rad/s at 0.5, adapter limit 1.5 rad/s: 1.0 rejects none, 2.0 would reject 19 of 48)'),
         'stop_before': ('', 'test: mission_fsm halts instead of entering this state, e.g. CONFIRM (INIT..INSPECT)'),
         'wrist': ('/camera/wrist', 'fake:=none: D435 topic prefix; /camera for a Pi on develop (no /camera/wrist remap)')}
 
@@ -78,7 +80,7 @@ def nodes(context):
             out.append(Node(package='recycling_manipulation', executable='vla_node.py', parameters=params,
                             output='screen', remappings=cam,
                             arguments=opt('--python', arg['vla_python']) + opt('--policy', arg['vla_policy'])
-                            + opt('--max-chunks', arg['vla_chunks'])))
+                            + opt('--max-chunks', arg['vla_chunks']) + opt('--speed', arg['vla_speed'])))
     return out
 
 
