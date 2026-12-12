@@ -15,6 +15,7 @@ FSM(mission_fsm.py)이 PICK에서 이 서버를 부르고, 성공이 오면 FSM�
   cd vla && source .venv/bin/activate && cd robot
   python vla_pick_server.py [--mode practice|eval_full] [--robot pa24] [--no-send]
 기록: ~/autobot_data/vla_runs/<회차 ID>/ (chunks.jsonl, c*.jpg) + runs.jsonl 한 줄. 회차 ID = 접두어 + MMDD_HHMMSS
+bag: /autobot/vla_log(std_msgs/String JSON) = chunk 기록(원출력 raw_chunk · 변환값 cmd_exec · 거부 사유 reasons · 전송 sent) + 회차 요약(kind=run_summary)
 """
 import argparse
 import datetime
@@ -131,6 +132,9 @@ def main():
             f.close()
             with open(os.path.join(a.out, 'runs.jsonl'), 'a') as r:
                 r.write(json.dumps(run, ensure_ascii=False) + '\n')
+            # 12/11: 회차 요약도 /autobot/vla_log 로 발행(kind=run_summary) -> bag 에 회차 결과 · 거부 사유 · 모델 버전이 남음
+            # (chunk 기록은 log() 로 이미 발행. 명령문 · 시작 자세 거부처럼 chunk 전에 끝난 회차는 이 줄만 남음)
+            node.pub_log.publish(String(data=json.dumps(dict(run, kind='run_summary'), ensure_ascii=False)))
             node.get_logger().info(f'[{trial}] {"성공" if ok else "실패"}: {msg}')
             return ok, msg
 
