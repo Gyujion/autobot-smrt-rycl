@@ -163,6 +163,9 @@ BIN_SIDE = (0.0, 0.04, -0.04, 0.07, -0.07)  # 수거함 칸 반폭 0.12: DOCK �
 STANDOFF_CLEAR = 0.25  # GOTO 자리와 다른 물체 사이 최소(m): Nav2 전역 robot_radius 0.17 + OBJECT_R 0.05 + 여유
 # 지금 다루는 물체를 장애물 지도에서 빼는 상태: 다가가 집을 때만(12-09 bag: GOTO 중 뺐더니 누운 PET 를 가로질러 밀고 감)
 TARGET_STATES = ('APPROACH', 'PICK')
+# 놓은 뒤 확인(12-12, 발제 '새 관측으로 배치 · 그리퍼 분리 확인'): 그리퍼를 연 직후 위치 · 전류(분리), 손이 칸 위(above)에 있는
+# 동안 손목 영상으로 VLM 에 투하점을 물음(vlm_node 는 요청 뒤 첫 영상을 씀: VERIFY_GRAB_S 뒤 carry 로). 판정은 place_verdict()
+VERIFY_GRAB_S = 1.0
 HELD_A = 0.1  # 단위 A. 닫은 직후 판정. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 실물 12-09·12-10: 물체 0.139~0.245, 빈손 −0.024~0.030
 HELD_LIFT_A = 0.025  # 단위 A. carry로 든 뒤 판정. 실물: 물체 0.046~0.234(찌그러진 팩은 들면 0.05~0.08로 떨어짐), 빈손 0.000
 # 선 페트병(12-10 3b 측정 w_1210_121908~122905): 목에 걸쳐 들어 그리퍼 전류 ≈ 0 → 팔을 앞으로 뻗은 WEIGH_POSE에서 joint4 전류로 무게 판정.
@@ -380,6 +383,8 @@ class MissionFSM(Node):
         self.marker_key = None
         self.memory_pub = self.create_publisher(String, '/mission/memory', LATCHED)  # 디버그: 기억 전체(JSON)
         self.event_pub = self.create_publisher(String, '/mission/event', FAULTS)  # 디버그: 판단 한 줄씩(bag 분석용)
+        self.verify_pub = self.create_publisher(String, '/mission/verify', FAULTS)  # 놓은 뒤 확인(JSON, bag 재현)
+        self.place_obs = None
         self.costmap = None  # Nav2 전역 costmap: GOTO 자리가 갈 수 있는 곳인지
         self.create_subscription(OccupancyGrid, '/global_costmap/costmap', lambda m: setattr(self, 'costmap', m), LATEST)
         self.create_subscription(PoseStamped, '/perception/recycling_pose', self.on_object, LATEST)
@@ -2728,7 +2733,18 @@ class MissionFSM(Node):
             time.sleep(PLACE_SETTLE_S)
         ok = ok and self.grip(GRIPPER_OPEN)
         time.sleep(0.5)
-        self.arm_path([above, carry], PLACE_ARM_S)  # 벽에 안 걸리게 위로 먼저, 그다음 바로 carry
+        # 놓은 뒤 확인 관측: 연 직후 그리퍼(분리), 위(above)에서 손목 영상으로 VLM(투하점) -> verify_place 가 판정
+        self.place_obs = dict(drop=(round(tx, 3), round(ty, 3)), grip_pos=self.grip_pos, grip_cur=self.grip_cur, vlm=None)
+        self.arm_path([above], PLACE_ARM_S)  # 벽에 안 걸리게 위로 먼저
+        future = None
+        if ok and self.inspector.service_is_ready():
+            goal, self.goal = self.goal, (tx, ty)
+            future = self.send_vlm()  # 목표 = 투하점(map)
+            self.goal = goal
+            time.sleep(VERIFY_GRAB_S)  # vlm_node 가 이 자세의 영상을 받을 때까지
+        self.arm_path([carry], PLACE_ARM_S)
+        if future is not None:
+            self.place_obs['vlm'] = self.vlm_reply(future)
         if not ok:  # 팔이 놓기 자세에 못 감 = 물체를 든 채: 다음 PICK 을 못 하므로 정지(플로우차트 HW 에러 → ESTOP)
             self.remember(*self.goal, self.category, 'place_failed')
             return self.halt('ARM_FAILED')
@@ -2752,8 +2768,24 @@ class MissionFSM(Node):
         return True
 
     def verify_place(self):
-        # 미구현(ponytail): look 자세에서 D435로 수거함을 확인하는 기능이 없어 놓기를 picked로 계산
-        self.remember(*self.goal, self.category, 'picked')
+        """PLACE 의 새 관측으로 판정(place_verdict): placed(그리퍼 분리 + VLM 이 칸 안에서 그 종류를 봄) / unverified(분리됐지만 영상으로
+        못 봄) / not_released(연 뒤에도 쥐고 있음). 결과를 /mission/verify(JSON)와 이벤트로 남김. 분리됐으면 미션은 그대로(picked,
+        기억에 verify 결과), 안 됐으면 place_failed."""
+        obs = self.place_obs or dict(drop=None, grip_pos=self.grip_pos, grip_cur=self.grip_cur, vlm=None)
+        reply = obs.get('vlm')
+        vlm_cat = reply.category if reply is not None and reply.present else ('nothing' if reply is not None else '')
+        verdict = place_verdict(obs['grip_pos'], obs['grip_cur'], vlm_cat, self.category)
+        rec = dict(goal=[round(v, 3) for v in self.goal], category=self.category, slot=self.slot(self.category),
+                   drop=obs['drop'], grip_pos=obs['grip_pos'], grip_cur=obs['grip_cur'], vlm_category=vlm_cat,
+                   vlm_detail=reply.detail if reply is not None else 'no answer', verdict=verdict)
+        self.verify_pub.publish(String(data=json.dumps(rec, ensure_ascii=False)))
+        self.event(f'verify place: {verdict} (gripper {obs["grip_pos"]} m, {obs["grip_cur"]} A; VLM {rec["vlm_detail"]})')
+        self.place_obs = None
+        self.remember(*self.goal, self.category, 'place_failed' if verdict == 'not_released' else 'picked')
+        o = self.known(*self.goal)
+        if o:
+            o['verify'] = verdict
+            self.publish_memory()
         self.last_place, self.confirm_wait = self.t(), 0.0
         return 'UNDOCK'
 
@@ -2874,6 +2906,16 @@ def ray_plane(pose, k, u, v, plane_x):
         return None
     s = (plane_x - pose[0][0]) / d[0]
     return pose[0][0] + s * d[0], pose[0][1] + s * d[1], pose[0][2] + s * d[2]
+
+
+def place_verdict(grip_pos, grip_cur, vlm_category, category):
+    """놓은 뒤 판정(verify_place, bag 재현 replay_check.py 가 같은 함수를 씀). 그리퍼가 열렸고(위치 GRIPPER_OPEN 근처) 전류가
+    HELD_A 미만이면 분리. 분리 + VLM 이 투하점에서 그 종류를 봄 = placed, 분리만 = unverified, 분리 안 됨 = not_released."""
+    opened = grip_pos is None or grip_pos > GRIPPER_OPEN - 0.004
+    released = opened and (grip_cur is None or grip_cur < HELD_A)
+    if not released:
+        return 'not_released'
+    return 'placed' if vlm_category == category else 'unverified'
 
 
 def posture_of(reply):
