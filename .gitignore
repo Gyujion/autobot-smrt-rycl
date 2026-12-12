@@ -17,3 +17,4 @@ __pycache__/
 /twin/logs/
 /teleop/bags/
 /teleop/.venv/
+sim/random_objects.usda
