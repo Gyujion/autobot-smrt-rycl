@@ -1,4 +1,4 @@
-"""Nav2 on a saved map: ros2 launch waffle_navigation nav2.launch.py map:=<map.yaml> [controller:=mppi|mppi_shim|rpp]
+"""Nav2 on a saved map: ros2 launch waffle_navigation nav2.launch.py map:=<map.yaml> [controller:=rpp_shim|mppi|mppi_shim|rpp]
 [rviz:=true] [use_sim_time:=...] [ekf:=true]
 Goes to autobot-smrt-rycl: ros_ws/src/navigation/launch/nav2.launch.py
 
@@ -57,9 +57,11 @@ UNUSED_PANELS = {'nav2_rviz_plugins/Selector', 'nav2_rviz_plugins/Docking'}  # t
 # The shim reads its primary's parameters under FollowPath.primary_controller, copied there from FollowPath here.
 SHIM = 'nav2_rotation_shim_controller::RotationShimController'
 MPPI = 'nav2_mppi_controller::MPPIController'
-CONTROLLERS = {'rpp': ('nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController', None),
+RPP = 'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController'
+CONTROLLERS = {'rpp': (RPP, None),
                'mppi': (MPPI, None),
-               'mppi_shim': (SHIM, MPPI)}
+               'mppi_shim': (SHIM, MPPI),
+               'rpp_shim': (SHIM, RPP)}
 
 
 def start(context):
@@ -80,6 +82,10 @@ def start(context):
     bt['bt_search_directories'] = [d.replace('$(find-pkg-share nav2_bt_navigator)',
                                              get_package_share_directory('nav2_bt_navigator'))
                                    for d in bt['bt_search_directories']]
+    share = get_package_share_directory('waffle_navigation')
+    for planner in params['planner_server']['ros__parameters'].values():
+        if isinstance(planner, dict) and 'lattice_filepath' in planner:
+            planner['lattice_filepath'] = planner['lattice_filepath'].replace('$(find-pkg-share waffle_navigation)', share)
     # NavigateToPose without the Spin recovery (config/navigate_to_pose_no_spin.xml says why)
     bt['default_nav_to_pose_bt_xml'] = str(Path(get_package_share_directory('waffle_navigation')) / 'config'
                                            / 'navigate_to_pose_no_spin.xml')
@@ -100,6 +106,10 @@ def start(context):
         # mission_fsm: which category sits in which bin slot (AprilTag read from home, or the default order)
         {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission bins', 'Enabled': True,
          'Topic': dict(latched, Value='/mission/bins')},
+        # mission_fsm: spots seen while moving / cut at the image edge (grey < 3, orange = will visit, blue = visited)
+        # and the candidate the drive watch is following (yellow, consecutive hits)
+        {'Class': 'rviz_default_plugins/MarkerArray', 'Name': 'Mission candidates', 'Enabled': True,
+         'Topic': dict(latched, Value='/mission/candidates')},
         # mission_fsm explore: floor the wrist camera has seen (0) and not yet (50)
         {'Class': 'rviz_default_plugins/Map', 'Name': 'Seen floor', 'Enabled': True, 'Alpha': 0.35,
          'Color Scheme': 'map', 'Topic': dict(latched, Value='/mission/seen_floor')},
@@ -143,7 +153,7 @@ def generate_launch_description():
         DeclareLaunchArgument('map', description='map yaml, e.g. .../maps/map_4_clean.yaml'),
         DeclareLaunchArgument('params', default_value=PathJoinSubstitution(
             [FindPackageShare('waffle_navigation'), 'config', 'nav2_params.yaml'])),
-        DeclareLaunchArgument('controller', default_value='mppi', description='mppi, mppi_shim (rotation shim + MPPI) or rpp'),
+        DeclareLaunchArgument('controller', default_value='rpp_shim', description='rpp_shim (rotation shim + RPP), mppi, mppi_shim or rpp'),
         DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('rviz', default_value='false'),
         DeclareLaunchArgument('ekf', default_value='false',

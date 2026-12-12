@@ -31,6 +31,7 @@ vla/
     ├── vla_run_v4.py          # VLA 실물 실행(단독·세션형, 평가 단위 시험에 사용)
     ├── vla_pick_server.py     # /manipulation/pick 액션 서버(FSM PICK이 부름, 평가 설정 v1과 같은 접근)
     ├── pick_grasp_check.py    # 팀 FSM 잡기 판정·놓기 순서를 그대로 재현하는 실물 확인
+    ├── vla_log_report.py      # bag의 /autobot/vla_log → VLA 회차별 결과·거부 사유 정리(1-2절)
     └── weigh_probe.py         # 선 페트병 무게 판정 측정(joint4 전류)
 ```
 
@@ -123,6 +124,62 @@ cd ~/git/team_project/autobot-smrt-rycl/vla && source .venv/bin/activate && cd r
 - 서버는 팔 접근만 합니다. 닫기·잡기 판정·carry 들기는 FSM `grasp()`가 합니다. 빈 바닥에서도 끝까지(약 25 s) 접근하므로 **물체가 있는지 확인한 뒤** 부릅니다.
 - 접근만 하는 단독 시험은 `--return-start`(끝나면 시작 자세로 복귀). 접근 자세에 오래 두면 joint2·3 부하가 커집니다.
 - 결과: 평가 단위 v1 집기 14/18, 선 병 판정 v2 3/3 → `docs/experiments.md`
+
+## 1-2. VLA 결과 재현 (bag·기록, 팀원용)
+
+다른 팀원이 VLA 접근을 다시 돌려 보고, 결과를 bag으로 확인하는 순서입니다. 1-1의 가중치·준비가 끝났다고 가정합니다.
+
+### 기록이 남는 곳
+| 어디 | 무엇 | 커밋 |
+|---|---|---|
+| `/autobot/vla_log` 토픽(std_msgs/String, JSON) → **bag** | chunk마다 원출력(`raw_chunk`), 변환값(`cmd_exec`), 거부 사유(`reasons`), 전송 여부(`sent`), 입력 출처, 모델·어댑터, 추론 ms + 회차 요약(`kind=run_summary`: 결과, 접근 종료 사유, 모델 경로, 데이터 버전, 시드, 환경) | bag은 커밋 안 함(링크만) |
+| `~/autobot_data/vla_runs/runs.jsonl` | 회차 요약 한 줄(서버 `fsm_…`) + 단독 시험 결과 한 줄(`g_…`: 잡기 전류, 사람 판정, 놓기) | 안 함 |
+| `~/autobot_data/vla_runs/<회차 ID>/` | `chunks.jsonl` + chunk마다 입력 영상 `c00.jpg`… | 안 함 |
+
+### 재현 순서 (노트북, 창 3개)
+**창 A — VLA 서버**(VLA venv, 계속 켜 둠):
+```bash
+source /opt/ros/lyrical/setup.bash && source ~/git/team_project/autobot-smrt-rycl/ros_ws/install/setup.bash
+cd ~/git/team_project/autobot-smrt-rycl/vla && source .venv/bin/activate && cd robot
+python vla_pick_server.py
+```
+`/manipulation/pick 대기: teleop_v4_0_s20k/… v1.2-4d on cuda` 가 나오면 준비 끝. 회차가 끝날 때마다 `[회차 ID] 성공/실패: …` 한 줄.
+
+**창 B — bag 녹화**(venv 끔, 시험 동안 켜 둠, 끝나면 Ctrl+C):
+```bash
+source /opt/ros/lyrical/setup.bash
+ros2 bag record -s mcap -o ~/autobot_data/bags/vla_repro_$(date +%m%d_%H%M%S) --topics /autobot/vla_log /camera/wrist/color/image_raw/compressed /joint_states /tf /tf_static
+```
+
+**창 C — 단독 시험 1회**(venv 끔): 물체를 로봇 정면 범퍼 앞에 두고, 캔 수거함은 로봇 오른쪽 20 cm(E1), 전원 케이블은 로봇 옆·뒤로 정리.
+```bash
+source /opt/ros/lyrical/setup.bash && source ~/git/team_project/autobot-smrt-rycl/ros_ws/install/setup.bash
+cd ~/git/team_project/autobot-smrt-rycl/vla/robot
+python3 pick_grasp_check.py --category can --z 0.12 --place --place-lower place_can_v4_low --place-settle 1.0 --cond "재현 1 선 캔 정면"
+```
+- `--z`는 **물체 꼭대기 높이(m)** 이고 명령문의 자세를 정합니다: **0.10 초과 = standing, 이하 = lying**(`vla_pick_server.py` `UPRIGHT_M`). 자세를 틀리게 주면 모델이 다른 잡기 동작을 합니다(12/11 P-LOG1: 선 캔에 0.07 → `lying can` → 꼭대기 대각선 잡기).
+
+| 물체 | `--z` | 명령문 | 비고 |
+|---|---|---|---|
+| 선 캔 | 0.12 | pick up the standing can | 위 예시, 내려 놓기 인자 포함 |
+| 선 페트병 | 0.20 | pick up the standing bottle | 접근 끝에서 2 cm 후퇴 |
+| 누운 캔 | 0.07 | pick up the lying can | 긴 축이 로봇 시선과 45° 안(넘으면 `reorient_auto.py`) |
+| 누운 종이팩 | 0.05 | pick up the lying carton | 위와 같음 |
+| 누운 페트병 | 0.07 | pick up the lying bottle | 위와 같음 |
+- 끝나면 창 C가 잡힘·놓기를 사람에게 묻습니다(y/n). 이 답까지 넣어야 `runs.jsonl`에 `g_…` 줄이 써집니다.
+
+### bag에서 결과 읽기 (venv 끔)
+```bash
+source /opt/ros/lyrical/setup.bash
+cd ~/git/team_project/autobot-smrt-rycl/vla/robot
+python3 vla_log_report.py ~/autobot_data/bags/vla_repro_1211_183000 --chunks
+```
+(폴더 이름은 창 B에서 만든 이름으로. `ls ~/autobot_data/bags`로 확인)
+- 회차마다 한 줄: 명령문 · 결과(`approach_done` / `fail`) · 접근 종료(`still` = 손끝이 멈춤, `max_chunks` = 6개 다 씀) · chunk 수 · 전송 수 · 거부 사유 · 모델.
+- 정상 예(12/11 P-LOG2 `fsm_1211_183038`): `"pick up the standing can" | 결과 approach_done (끝 still, 16.86 s) | chunk 4 · 전송 4`.
+- `회차 요약(run_summary) 없음` 경고: 서버가 PR #62 전 코드이거나 회차 도중 녹화를 끊은 것.
+- `토픽이 bag에 없음`: 창 B 녹화 토픽에 `/autobot/vla_log`가 빠진 것.
+- 전체 공정(FSM) bag에서도 같은 명령으로 VLA 회차만 뽑을 수 있습니다(녹화 토픽에 `/autobot/vla_log`가 있을 때).
 
 ## 2. 로봇(파이) 실행
 
@@ -237,4 +294,5 @@ python3 ~/demo_pick.py --pos 1 --item can --dry --speed 0.5              # 반 �
 - [x] bag → LeRobot 데이터셋 변환 스크립트 (`teleop2lerobot.py`)
 - [x] 로컬 짧은 학습 → Colab 본 학습 (`teleop_v4_0_s20k/020000`)
 - [x] 추론 + 어댑터(범위·속도 검사, 거부 사유 기록) (`vla_run_v4.py`, `adapter_v4.py`, `vla_pick_server.py`)
-- [ ] 전체 공정 평가(Nav2·VLM·FSM 통합)와 bag 재현 패키지
+- [x] VLA 회차 기록 bag 재현(`/autobot/vla_log` run_summary, `vla_log_report.py`, 1-2절)
+- [ ] 전체 공정 평가(Nav2·VLM·FSM 통합) bag 재현(팀장 통합)

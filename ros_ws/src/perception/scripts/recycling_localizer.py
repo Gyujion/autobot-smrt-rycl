@@ -9,7 +9,7 @@
   /perception/recycling_candidates  geometry_msgs/PoseArray, map 좌표계. 지도 벽 · 수거함 · 로봇 몸체가 아닌 모든 물체
                                     (SCAN, PATROL용). position = x, y, z(바닥 위 최고 높이, 화면 끝에 잘린 덩어리면 -1), orientation = yaw
   /perception/recycling_pose        geometry_msgs/PoseStamped, base_footprint 좌표계. 위 조건의 최근접 물체
-                                    (APPROACH용). position = x, y(z 0), orientation = yaw
+                                    (APPROACH용). position = x, y, z(덩어리 앞 끝 x, 잘렸으면 -1), orientation = yaw
   12-11 사용자: 종류는 v8 VLM(vlm_node --list), 자세는 이 높이(FSM 이 안 잘린 높이 중앙값으로 정함, 모자라면 VLM 자세).
   bag 1211_3~5: 안 잘린 높이 중앙값 선 캔 0.133 · 선 carton 0.121, 누운 PET 0.053~0.056 · 캔 0.052 · carton 0.036,
   VLM 은 누운 투명 PET 자세를 6/6 틀림. 잘린 덩어리 높이는 못 믿음(선 carton 0.047)
@@ -307,7 +307,9 @@ class Localizer(Node):
             o = min(keep, key=lambda o: math.hypot(o['x'], o['y']))
             msg = PoseStamped()
             msg.header.frame_id, msg.header.stamp = 'base_footprint', depth.header.stamp
-            msg.pose.position.x, msg.pose.position.y, msg.pose.position.z = o['x'], o['y'], 0.0
+            # z = 로봇에 가장 가까운 덩어리 점의 x(누운 긴 물체의 앞 끝, FSM APPROACH), 화면 끝에 잘렸으면 -1(앞 끝을 못 믿음)
+            near = -1.0 if o['edge'] else float(o['xy'][:, 0].min())
+            msg.pose.position.x, msg.pose.position.y, msg.pose.position.z = o['x'], o['y'], near
             msg.pose.orientation = yaw_quat(o['yaw'])
             self.nearest.publish(msg)
 
