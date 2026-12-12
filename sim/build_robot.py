@@ -95,6 +95,9 @@ LIDAR = {  # LDS-03: 360 deg, 10 Hz, 4 kHz sampling (0.9 deg, 400 points), 0.05-
     'omni:sensor:Core:numberOfChannels': ('UInt', 1), 'omni:sensor:Core:numberOfEmitters': ('UInt', 1),
     'omni:sensor:Core:maxReturns': ('UInt', 1), 'omni:sensor:Core:accumulateOutputs': ('Bool', True),
     'omni:sensor:Core:nearRangeM': ('Float', 0.10), 'omni:sensor:Core:farRangeM': ('Float', 12.0),
+    # default 0.4 hid everything within 0.40 m (DOCK stops 0.37 m from the bin back wall, costmaps and collision_monitor
+    # were blind there; docs/nav_handoff_rpp_lattice.md)
+    'omni:sensor:Core:minDistBetweenEchosM': ('Float', 0.10),
     'omni:sensor:Core:rangeCount': ('UInt', 1), 'omni:sensor:Core:rangesMinM': ('FloatArray', [0.10]),
     'omni:sensor:Core:rangesMaxM': ('FloatArray', [12.0]), 'omni:sensor:Core:rangeAccuracyM': ('Float', 0.003),
     'omni:sensor:Core:azimuthErrorStd': ('Float', 0.0),

@@ -50,7 +50,8 @@ HERE = Path(__file__).resolve().parent
 CATEGORY = {'can': 'can', 'bottle': 'pet', 'carton': 'carton', 'box': 'box'}  # vlm_worker 종류 -> FSM 분류(box = 장애물 상자)
 CROP = 160  # 대상 중심으로 자를 정사각형 영역의 반쪽 길이(px)
 OBJ_Z = 0.05  # m: 후보를 화면에 투영할 물체 중심 높이(12-11: localizer 가 높이를 안 줌. 누운 것 3 cm ~ 선 PET 10 cm 의 중간)
-LIST_NEAR = 60.0  # px: v8 답과 투영한 후보가 이만큼 안이면 같은 물체(README 시작값: test 위치 오차 95 % 33 px)
+LIST_NEAR = 100.0  # px: v8 답과 투영한 후보가 이만큼 안이면 같은 물체(README 시작값 60: test 위치 오차 95 % 33 px). 12-12 bag
+# 20261212_180203_real_nav: 누운 투명 PET 은 depth 가 뚜껑에만 잡혀 투영점이 뚜껑, VLM 은 몸통 가운데 -> 78 · 71 px 로 2 번 다 "모름". 물체끼리는 보통 150 px 넘게 떨어짐
 TIMEOUT = 30.0  # 응답 한 번의 제한 시간(s)(동의어 15 개 점수 약 1.2 s + --ask 면 자유 답)
 
 

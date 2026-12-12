@@ -62,6 +62,8 @@ def nodes(context):
     fsm_args += ['--auto-confirm'] * (arg['auto_confirm'] == 'true') + ['--use-sim-time'] * sim
     fsm_args += ['--stop-before', arg['stop_before']] if arg['stop_before'] else []
     fsm_args += ['--explore', arg['explore'], '--reorient', arg['reorient']]
+    fsm_args += ['--cmd-vel', '/cmd_vel'] * (arg['fake'] == 'all')  # Nav2(collision_monitor) 없음: 바퀴로 바로
+    fsm_args += ['--fake-grasp'] * (arg['fake'] == 'ai')  # 가짜 PICK + Isaac 그리퍼: 허공에서 닫혀 잡기 판정이 늘 실패
     opt = lambda flag, value: [flag, value] if value else []  # noqa: E731, 빈 값이면 노드 기본값 또는 환경 변수 사용
     out = [Node(package='waffle_mission', executable='mission_fsm.py', arguments=fsm_args, parameters=params,
                 output='screen')]

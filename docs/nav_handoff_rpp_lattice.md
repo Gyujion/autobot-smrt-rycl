@@ -70,6 +70,8 @@ develop `aff8af4` 대비 `fix/nav-stall` 에서 바뀐 주행 설정을 정리�
 
 - 경로 계획: `GridBased` 실패 시 전역 costmap 을 지우고 1 s 뒤 한 번 더, 그래도 실패하면 `AnyHeading`.
 - 목표 `goal_reached_tol`(0.15 m) 안에서는 다시 계획하지 않는다. 도착 직전 재계획이 `AnyHeading` 으로 넘어가 다른 방향(−45°)으로 돌아 끝난 적이 있다(bag `1212_1546`).
+- 위의 "다시 계획하지 않음" 은 경로가 있을 때만이다. 새 목표는 빈 `{path}` 로 시작해서, 로봇 0.15 m 안에 보낸 목표는 계획 없이 FollowPath 로 넘어가 "Requested path to follow is empty" -> "Goal was rejected by the action server" 로 끝났다(bag `20261212_163021_real_nav`, 8/8 회, FSM 이 물체를 blacklisted 로 버리고 NAV_STUCK). `GoalReached` 뒤에 `IsGoalNearby`(빈 경로면 실패)를 붙임.
+- 목표가 로봇에서 0.5 m 안이면(새로 계획할 때만, `NearGoalStraightThenTurn`) 방향 없이(`AnyHeading`) 목표 위치까지 계획하고, 도착 자세 -> 목표를 `GridBased` 로 한 번 더 계획해 이어 붙인다. 두 자세가 같은 칸이라 Smac 은 목표 자세 하나만 돌려주고, 결과는 "목표 위치까지 간 뒤 제자리 회전"이다. Lattice 의 distance heuristic 이 전진만 하는 Dubins 거리(반경 0.20 m)라 제자리 회전을 모르고, 가까운데 방향이 다른 목표를 멀게 봐서 고리를 그렸다: 옆 0.24 m 재정렬이 167° 회전 + 0.65 m 아래로 내려갔다 올라오는 경로가 되고, 경로 전체가 shim `forward_sampling_distance` 0.3 m 안이라 shim 과 RPP 가 30 s 동안 좌우로 돌리기만 했다(bag `20261212_164519_real_nav`, CONFIRM 재정렬). 끝의 제자리 회전 sweep 은 planner 가 아니라 shim 이 검사하므로, FollowPath 실패 뒤 재계획(`ReplanAfterFailure`)은 원래대로 `GridBased` 를 쓴다.
 - `FollowPath` 성공은 로봇이 현재 목표 0.15 m 안일 때만 인정한다. 새 목표의 계획이 실패하면 `{path}` 에 이전 경로가 남아, 그 끝에 닿자 0.75 m 떨어진 새 목표를 "성공" 으로 보고했다(bag `1212_1548`).
 - FollowPath 실패 뒤 바로 다시 계획한다(이전 경로가 유효로 남아 같은 자리로 다시 가던 문제).
 - Recovery: `RoundRobin wrap_around="true"`(Kilted 부터 기본 false 라 한 바퀴 뒤 포기), `NavigateRecovery` 12 회, BackUp 0.10 m 실패 시 DriveOnHeading 0.10 m, Wait 2 s.

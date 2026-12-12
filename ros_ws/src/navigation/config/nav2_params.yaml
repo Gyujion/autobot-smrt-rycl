@@ -128,7 +128,11 @@ controller_server:
       prune_distance: 1.0
       enforce_path_inversion: false  # no reverse legs since the lattice
       enforce_path_rotation: true  # the lattice plans turns in place: do them where planned, then go on
-      inversion_xy_tolerance: 0.025  # 0.05 skipped short legs and reversed into the wall
+      # 0.025 -> 0.10 (12-12 bag 20261212_164519_real_nav): enforce_path_rotation passes a rotation point only within this
+      # distance of it. The robot drifted 3-6 cm while turning in place at the path start, never passed it, and swung
+      # between the two ends of the turn for 30 s (v = 0, "Failed to make progress"). 0.025 was for reverse legs (0.05
+      # skipped short legs and reversed into the wall); enforce_path_inversion is off since the lattice
+      inversion_xy_tolerance: 0.10
       inversion_yaw_tolerance: 3.15  # any heading: RPP cannot turn in place at the change and stood there
       minimum_rotation_angle: 0.785
       reject_unit_path: false
@@ -148,7 +152,10 @@ controller_server:
       simulate_ahead_time: 1.0
       max_cost_threshold: 254.0
       rotate_to_goal_heading: true
-      rotate_to_heading_once: false
+      # true (12-12 bag 20261212_174217_real_nav): on a short looping lattice path (0.27 m hop, every point within 0.3 m)
+      # the shim aimed at its 0.3 m sample (path start, west) and RPP at its 0.2 m carrot (south): each turned the robot
+      # back for 46 s, 4x "Failed to make progress". Now the shim turns once per new path, then RPP drives
+      rotate_to_heading_once: true
 
       # --- RPP ---
       max_linear_vel: 0.15
@@ -425,7 +432,7 @@ planner_server:
   ros__parameters:
     allow_partial_planning: false
     expected_planner_frequency: 20.0
-    planner_plugins: ["GridBased", "AnyHeading"]
+    planner_plugins: ["GridBased", "AnyHeading", "TurnInPlace"]
     costmap_update_timeout: 1.0
     introspection_mode: "disabled"
     # Smac State Lattice (12-12): a diff drive turns in place, which Hybrid-A* (REEDS_SHEPP, 0.30 m radius) cannot plan:
@@ -500,6 +507,19 @@ planner_server:
         tolerance: 1.0e-10
         do_refinement: true
         refinement_num: 2
+
+    # navigate_to_pose_no_spin.xml NearGoalStraightThenTurn: the turn at the end of a close goal (12-12, bag
+    # 20261212_171537_real_nav). Arrival pose and goal in the same cell: Smac 2D returns the goal pose alone (goal heading),
+    # which the shim / RPP turn to in place; the sweep is checked by the shim only (Lattice checks it and failed there, which
+    # fell back to an AnyHeading path and a false success). Not for driving (no kinematics); tolerance = AnyHeading's
+    TurnInPlace:
+      plugin: "nav2_smac_planner::SmacPlanner2D"
+      tolerance: 0.1
+      downsample_costmap: false
+      allow_unknown: false
+      max_iterations: 100000
+      max_planning_time: 0.5
+      use_final_approach_orientation: false  # last pose = goal heading
 
 smoother_server:
   ros__parameters:
