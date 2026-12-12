@@ -147,7 +147,7 @@ ros2 run waffle_mission chat.py
 | 어디 | 명령 |
 |---|---|
 | Pi | `ros_ws/start.sh` (팔 stow 로 시작, `BRINGUP READY` 까지) |
-| PC 1 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/map_6_arena.yaml controller:=mppi rviz:=true` |
+| PC 1 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/map_6_arena.yaml controller:=rpp_shim rviz:=true` |
 | PC 2 | `ros2 run waffle_mission mission_fsm.py ~/git/autobot-smrt-rycl/ros_ws/src/navigation/config/waypoints.yaml --scan-time 2` |
 | PC 3 | `dash` (대시보드) |
 | PC 4 | `ros2 run waffle_mission chat.py` → `clean all` 로 시작 (정지: mission 터미널 Ctrl+C) |
@@ -195,7 +195,7 @@ export ROS_DOMAIN_ID=30 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST && unset ROS_STA
 |---|---|---|
 | 1 | `$ISAAC_SIM_PYTHON sim/run_virtual.py scene` | Isaac Sim, 바닥 + 경기장(미로) 씬 `sim/scene.usda`. 초록 `[vopencr] SIM READY` 까지 |
 | 2 | `ros_ws/start.sh mode:=virtual` | 팀 Fast DDS 설정(`ros_ws/fastdds.xml`)으로 실물과 같은 bringup 을 가상 보드에 붙인다. 초록 `BRINGUP READY` 까지 |
-| 3 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/arena.yaml controller:=mppi use_sim_time:=true rviz:=true` | map_server + AMCL + Nav2(RPP) + rviz. **Cartographer 는 띄우지 않는다** |
+| 3 | `ros2 launch waffle_navigation nav2.launch.py map:=$HOME/git/autobot-smrt-rycl/ros_ws/src/navigation/maps/arena.yaml controller:=rpp_shim use_sim_time:=true rviz:=true` | map_server + AMCL + Nav2(RPP) + rviz. **Cartographer 는 띄우지 않는다** |
 | 4 | `ros2 launch waffle_mission mission.launch.py fake:=ai use_sim_time:=true fake_objects:=isaac objects:=5` | FSM + 가짜 인지 · pick (Nav2 · 팔은 진짜). `fake_objects:=isaac` = 씬의 물체 5 개 위치(캔 2, 페트 2, 종이팩 1). 사람 없이 돌릴 때는 `auto_confirm:=true` |
 | 6 | `ros2 run waffle_mission dashboard.py --ros-args -p use_sim_time:=true` | 터미널 상태 대시보드 |
 | 7 | `ros2 run waffle_mission chat.py` | 명령 프롬프트. `clean all` 을 치면 PATROL 로 넘어간다. 정지는 mission 터미널 Ctrl+C |
