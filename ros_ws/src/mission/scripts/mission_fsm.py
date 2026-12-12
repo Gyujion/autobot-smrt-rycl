@@ -166,6 +166,10 @@ TARGET_STATES = ('APPROACH', 'PICK')
 # 놓은 뒤 확인(12-12, 발제 '새 관측으로 배치 · 그리퍼 분리 확인'): 그리퍼를 연 직후 위치 · 전류(분리), 손이 칸 위(above)에 있는
 # 동안 손목 영상으로 VLM 에 투하점을 물음(vlm_node 는 요청 뒤 첫 영상을 씀: VERIFY_GRAB_S 뒤 carry 로). 판정은 place_verdict()
 VERIFY_GRAB_S = 1.0
+# 12-12 bag 20261212_203658: 위(above) 자세는 손이 수평이라 카메라가 앞을 봐 투하점이 화면 밖(off-image) -> 3/3 unverified.
+# 확인할 때 joint4 를 숙여(joint1 도 미세) 투하점(칸 바닥 VERIFY_Z)을 카메라 가운데로(aim_camera). 손끝이 벽(0.16 m) 아래로 안 가게
+# above 에서 VERIFY_TILT rad 까지만 숙임(손끝 0.112 m: 1.0 rad 면 0.31 -> 약 0.22 m)
+VERIFY_Z, VERIFY_TILT = 0.03, 1.0
 HELD_A = 0.1  # 단위 A. 닫은 직후 판정. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 실물 12-09·12-10: 물체 0.139~0.245, 빈손 −0.024~0.030
 HELD_LIFT_A = 0.025  # 단위 A. carry로 든 뒤 판정. 실물: 물체 0.046~0.234(찌그러진 팩은 들면 0.05~0.08로 떨어짐), 빈손 0.000
 # 선 페트병(12-10 3b 측정 w_1210_121908~122905): 목에 걸쳐 들어 그리퍼 전류 ≈ 0 → 팔을 앞으로 뻗은 WEIGH_POSE에서 joint4 전류로 무게 판정.
@@ -1391,21 +1395,9 @@ class MissionFSM(Node):
         slots_y = {s: sum(BIN_INSIDE[s]) / 2 for s in BIN_INSIDE}
         aim = (BIN_FACE_X, sum(slots_y.values()) / len(slots_y), BIN_TAG_Z)
         joints = dict(pose, joint1=math.remainder(math.atan2(aim[1] - r[1], aim[0] - r[0]) - r[2], 2 * math.pi))
-        lo4, hi4 = LIMITS['joint4']
-        for _ in range(3):
-            if not self.arm_path([joints], ARM_TIME):
-                return
-            time.sleep(SETTLE)
-            cam = self.camera_pose()
-            if cam is None:
-                self.fault('BIN_TAGS', f'no TF {self.frame} -> {CAMERA_FRAME}')
-                return
-            x, y, z = to_frame(cam, aim)
-            h, v = math.atan2(x, z), math.atan2(y, z)  # 광학: x 오른쪽, y 아래, z 앞
-            if abs(h) < 0.05 and abs(v) < 0.05:
-                break
-            joints['joint1'] -= h                                           # joint1 + = 왼쪽
-            joints['joint4'] = min(max(joints['joint4'] + v, lo4 + 0.05), hi4 - 0.05)  # joint4 + = 아래로 숙임
+        if self.aim_camera(joints, aim, 3, ARM_TIME) is None:
+            self.fault('BIN_TAGS', f'no TF {self.frame} -> {CAMERA_FRAME} or arm failed')
+            return
         seen = self.find_tags()
         cam = self.camera_pose()
         found, notes = {}, []
@@ -1436,6 +1428,28 @@ class MissionFSM(Node):
             read = set()
             self.fault('BIN_TAGS', f'read {len(seen)} tags ({"; ".join(notes) or "none"}): keep the default bins')
         self.publish_bins(read)
+
+    def aim_camera(self, joints, aim, tries, seconds, tilt=None):
+        """팔을 joints 로 보내고 손목 카메라 가운데가 map 점 aim 을 보게 joint1(좌우) · joint4(위아래)를 TF 로 tries 번 맞춤.
+        tilt = joint4 를 처음 값에서 이만큼까지만 바꿈(None = 한계까지). 맞춘 자세(dict) 반환, 팔 · TF 실패면 None."""
+        joints = dict(joints)
+        lo4, hi4 = LIMITS['joint4']
+        if tilt is not None:
+            lo4, hi4 = max(lo4, joints['joint4'] - tilt), min(hi4, joints['joint4'] + tilt)
+        for _ in range(tries):
+            if not self.arm_path([joints], seconds):
+                return None
+            time.sleep(SETTLE)
+            cam = self.camera_pose()
+            if cam is None:
+                return None
+            x, y, z = to_frame(cam, aim)
+            h, v = math.atan2(x, z), math.atan2(y, z)  # 광학: x 오른쪽, y 아래, z 앞
+            if abs(h) < 0.05 and abs(v) < 0.05:
+                break
+            joints['joint1'] -= h                                           # joint1 + = 왼쪽
+            joints['joint4'] = min(max(joints['joint4'] + v, lo4 + 0.05), hi4 - 0.05)  # joint4 + = 아래로 숙임
+        return joints
 
     def tag_in_map(self, cam, corners):
         """태그 네 모서리(화소, aruco 순서) -> solvePnP 로 태그 중심 map (x, y, z), 실패면 None."""
@@ -2738,6 +2752,8 @@ class MissionFSM(Node):
         self.arm_path([above], PLACE_ARM_S)  # 벽에 안 걸리게 위로 먼저
         future = None
         if ok and self.inspector.service_is_ready():
+            # 카메라를 투하점 쪽으로 숙임(수평 above 는 화면 밖). 못 맞추면 above 그대로
+            self.aim_camera(above, (tx, ty, VERIFY_Z), 2, PLACE_ARM_S, tilt=VERIFY_TILT)
             goal, self.goal = self.goal, (tx, ty)
             future = self.send_vlm()  # 목표 = 투하점(map)
             self.goal = goal

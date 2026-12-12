@@ -72,7 +72,7 @@ def vla_rows(log_msgs, traj_msgs):
                               clip_ok=clipped == d['clipped'], sent=d['sent'], on_wire=on_wire, clipped=bool(clipped)))
         elif kind == 'run_summary':
             summaries.append(d)
-        else:
+        elif kind != 'run_start':  # vla_pick_server 단독 시험 형식(chunk)
             chunks += 1
     return steps, summaries, chunks
 
