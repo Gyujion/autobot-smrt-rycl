@@ -13,6 +13,11 @@
   12-12: wrap_around="true" (Kilted and later default to false: Nav2 gave up after one round, not after number_of_retries).
   A failed FollowPath plans again: the old path still counted as valid, so it was driven into the same spot. AnyHeading =
   planner fallback when no path ends with the goal heading.
+  12-12: NearGoalStraightThenTurn (goal within 0.5 m, new plan only): plan to the goal position with any heading, then turn
+  in place to the goal heading at the end. Lattice's distance heuristic is a forward-only Dubins distance (r 0.20 m) that
+  knows no turning in place, so a close goal with another heading looked far, and the search drew a loop: 0.24 m to the
+  side became a 167 deg turn, 0.65 m down and back up (bag 20261212_164519_real_nav, CONFIRM realign). The whole loop was
+  within the shim's 0.3 m forward_sampling_distance, so shim and RPP turned the robot back and forth for 30 s.
 -->
 
 <!--
@@ -32,7 +37,14 @@
         <RateController hz="1.0">
           <RecoveryNode number_of_retries="1" name="ComputePathToPose">
             <Fallback name="FallbackComputePathToPose">
-              <GoalReached goal="{goal}"/>  <!-- within goal_reached_tol: keep the path (replanning there fell back to AnyHeading, which turned the robot to another heading, bag 1212_1546) -->
+              <!-- within goal_reached_tol: keep the path (replanning there fell back to AnyHeading, which turned the robot to
+                   another heading, bag 1212_1546). Only when there is a path: a new goal starts with an empty {path}, and a goal
+                   sent within 0.15 m skipped planning, so FollowPath rejected the empty path and the goal aborted (bag
+                   20261212_163021_real_nav: 8 of 8 such goals, "Goal was rejected by the action server", FSM NAV_STUCK) -->
+              <Sequence name="KeepPathNearGoal">
+                <GoalReached goal="{goal}"/>
+                <IsGoalNearby path="{path}" proximity_threshold="4.0" max_robot_pose_search_dist="1.5"/>
+              </Sequence>
               <ReactiveSequence name="CheckIfNewPathNeeded">
                 <Inverter>
                   <GlobalUpdatedGoal/>
@@ -41,6 +53,26 @@
                 <TruncatePathLocal input_path="{path}" output_path="{remaining_path}" distance_forward="-1" distance_backward="0.0" />
                 <ValidatePath path="{remaining_path}"/>
               </ReactiveSequence>
+              <!-- close goal: any heading to the goal position (no Dubins loop), then a second plan from the arrival pose to the
+                   goal; both in the same cell, so Smac returns the goal pose alone = turn in place there (PathHandler
+                   enforce_path_rotation, shim rotate_to_goal_heading). The turn's sweep is checked by the shim, not the planner,
+                   so ReplanAfterFailure below plans the usual way. tolerance = calibration knob.
+                   12-12: the turn plan uses TurnInPlace (Smac 2D), not GridBased (bag 20261212_171537_real_nav, carton realign
+                   to -73 deg at (1.38, 0.92)). Lattice plans the turn with its rotation primitives and footprint-checks the sweep:
+                   there the rear corner reached a lethal cell at -120 deg and at 90-150 deg (global costmap 175.4 s), so the turn
+                   failed both ways, PlanWithGoalHeading failed too, and the AnyHeading fallback path ended at 180 deg; FollowPath
+                   met that path's heading and Nav2 reported success, the carton stayed out of the camera view and APPROACH timed
+                   out. Smac 2D in the same cell returns the goal pose alone (goal heading), so success now means the goal heading
+                   was reached. The sweep is checked only by the shim (local costmap, max_cost_threshold): a blocked turn now fails
+                   the goal instead of a false success. The FSM still has to choose a spot whose heading can be reached -->
+              <Sequence name="NearGoalStraightThenTurn">
+                <GetCurrentPose current_pose="{robot_pose}"/>
+                <ArePosesNear ref_pose="{robot_pose}" target_pose="{goal}" tolerance="0.5"/>
+                <ComputePathToPose goal="{goal}" path="{near_path}" planner_id="AnyHeading" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>
+                <GetPoseFromPath path="{near_path}" index="-1" pose="{arrival_pose}"/>
+                <ComputePathToPose start="{arrival_pose}" use_start="true" goal="{goal}" path="{turn_path}" planner_id="TurnInPlace" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>
+                <ConcatenatePaths input_path1="{near_path}" input_path2="{turn_path}" output_path="{path}"/>
+              </Sequence>
               <RecoveryNode number_of_retries="1" name="PlanWithGoalHeading">
                 <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>
                 <Sequence>
