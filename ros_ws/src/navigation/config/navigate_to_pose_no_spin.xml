@@ -9,7 +9,10 @@
   30 s before the round robin reached BackUp. A short back-off makes room to turn; 0.30 m was long for tight spots.
   BackUp sits in the first recovery step, right after clearing (bag 1210_5): the first progress failure (10 s) is
   handled inside FollowPath, the second (20 s) runs the round robin's first child, and the FSM gives up at 30 s, so a
-  BackUp as the second child never ran. If it cannot back up (something behind), the step fails and Wait comes next.
+  BackUp as the second child never ran. If it cannot back up (something behind), it drives forward instead.
+  12-12: wrap_around="true" (Kilted and later default to false: Nav2 gave up after one round, not after number_of_retries).
+  A failed FollowPath plans again: the old path still counted as valid, so it was driven into the same spot. AnyHeading =
+  planner fallback when no path ends with the goal heading.
 -->
 
 <!--
@@ -19,7 +22,7 @@
 -->
 <root BTCPP_format="4" main_tree_to_execute="NavigateToPoseWReplanningAndRecovery">
   <BehaviorTree ID="NavigateToPoseWReplanningAndRecovery">
-    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+    <RecoveryNode number_of_retries="12" name="NavigateRecovery">
       <PipelineSequence name="NavigateWithReplanning">
         <ProgressCheckerSelector selected_progress_checker="{selected_progress_checker}" default_progress_checker="progress_checker" topic_name="progress_checker_selector"/>
         <GoalCheckerSelector selected_goal_checker="{selected_goal_checker}" default_goal_checker="general_goal_checker" topic_name="goal_checker_selector"/>
@@ -29,6 +32,7 @@
         <RateController hz="1.0">
           <RecoveryNode number_of_retries="1" name="ComputePathToPose">
             <Fallback name="FallbackComputePathToPose">
+              <GoalReached goal="{goal}"/>  <!-- within goal_reached_tol: keep the path (replanning there fell back to AnyHeading, which turned the robot to another heading, bag 1212_1546) -->
               <ReactiveSequence name="CheckIfNewPathNeeded">
                 <Inverter>
                   <GlobalUpdatedGoal/>
@@ -37,7 +41,14 @@
                 <TruncatePathLocal input_path="{path}" output_path="{remaining_path}" distance_forward="-1" distance_backward="0.0" />
                 <ValidatePath path="{remaining_path}"/>
               </ReactiveSequence>
-              <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>
+              <RecoveryNode number_of_retries="1" name="PlanWithGoalHeading">
+                <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>
+                <Sequence>
+                  <ClearEntireCostmap name="ClearGlobalCostmap-Plan" service_name="global_costmap/clear_entirely_global_costmap"/>
+                  <Wait wait_duration="1.0" error_code_id="{wait_error_code}" error_msg="{wait_error_msg}"/>
+                </Sequence>
+              </RecoveryNode>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="AnyHeading" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>  <!-- the goal heading does not fit: any heading -->
             </Fallback>
             <Sequence>
               <WouldAPlannerRecoveryHelp error_code="{compute_path_error_code}"/>
@@ -46,10 +57,19 @@
           </RecoveryNode>
         </RateController>
         <RecoveryNode number_of_retries="1" name="FollowPath">
-          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}" error_msg="{follow_path_error_msg}" tracking_feedback="{tracking_feedback}"/>
+          <Sequence>
+            <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}" error_msg="{follow_path_error_msg}" tracking_feedback="{tracking_feedback}"/>
+            <!-- a new goal whose plan failed left the old path in {path}: FollowPath finished it and Nav2 reported the new goal
+                 reached 0.75 m away (bag 1212_1548). Success only near the current goal; otherwise recovery and replanning -->
+            <GoalReached goal="{goal}"/>
+          </Sequence>
           <Sequence>
             <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
             <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <Fallback name="ReplanAfterFailure">
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="AnyHeading" error_code_id="{compute_path_error_code}" error_msg="{compute_path_error_msg}"/>  <!-- the goal heading does not fit: any heading -->
+            </Fallback>
           </Sequence>
         </RecoveryNode>
       </PipelineSequence>
@@ -60,13 +80,16 @@
         </Fallback>
         <ReactiveFallback name="RecoveryFallback">
           <GoalUpdated/>
-          <RoundRobin name="RecoveryActions">
+          <RoundRobin name="RecoveryActions" wrap_around="true">
             <Sequence name="ClearingActions">
               <ClearEntireCostmap name="ClearLocalCostmap-Subtree" service_name="local_costmap/clear_entirely_local_costmap"/>
               <ClearEntireCostmap name="ClearGlobalCostmap-Subtree" service_name="global_costmap/clear_entirely_global_costmap"/>
-              <BackUp backup_dist="0.15" backup_speed="0.10" error_code_id="{backup_error_code}" error_msg="{backup_error_msg}"/>
+              <Fallback name="MoveOffTheObstacle">
+                <BackUp backup_dist="0.10" backup_speed="0.08" error_code_id="{backup_error_code}" error_msg="{backup_error_msg}"/>
+                <DriveOnHeading dist_to_travel="0.10" speed="0.08" time_allowance="5.0" error_code_id="{drive_on_heading_error_code}" error_msg="{drive_on_heading_error_msg}"/>
+              </Fallback>
             </Sequence>
-            <Wait wait_duration="5.0" error_code_id="{wait_error_code}" error_msg="{wait_error_msg}"/>
+            <Wait wait_duration="2.0" error_code_id="{wait_error_code}" error_msg="{wait_error_msg}"/>
           </RoundRobin>
         </ReactiveFallback>
       </Sequence>

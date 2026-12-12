@@ -55,6 +55,8 @@ amcl:
 
 bt_navigator:
   ros__parameters:
+    goal_reached_tol: 0.15  # GoalReached in navigate_to_pose_no_spin.xml: no replanning this close to the goal, and FollowPath
+    # success counts only this close to the current goal (AnyHeading may end its path up to its 0.10 tolerance away)
     global_frame: map
     robot_base_frame: base_link
     odom_topic: odom
@@ -118,29 +120,29 @@ controller_server:
     general_goal_checker:
       stateful: true
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.10
+      xy_goal_tolerance: 0.05  # 0.10 stopped 9 cm short of the path end (real bag 1212_1511)
       yaw_goal_tolerance: 0.20
       path_length_tolerance: 0.3
     PathHandler:
       plugin: "nav2_controller::FeasiblePathHandler"
       prune_distance: 1.0
-      enforce_path_inversion: false
-      enforce_path_rotation: false
-      inversion_xy_tolerance: 0.2
-      inversion_yaw_tolerance: 0.4
+      enforce_path_inversion: false  # no reverse legs since the lattice
+      enforce_path_rotation: true  # the lattice plans turns in place: do them where planned, then go on
+      inversion_xy_tolerance: 0.025  # 0.05 skipped short legs and reversed into the wall
+      inversion_yaw_tolerance: 3.15  # any heading: RPP cannot turn in place at the change and stood there
       minimum_rotation_angle: 0.785
       reject_unit_path: false
 
     FollowPath:
-      # nav2.launch.py controller:= sets the plugin: mppi -> MPPI, mppi_shim -> rotation shim wrapping MPPI, rpp -> RPP
+      # nav2.launch.py controller:= sets the plugin: rpp_shim -> rotation shim wrapping RPP, mppi -> MPPI, mppi_shim, rpp
       plugin: "nav2_mppi_controller::MPPIController"
 
-      # --- rotation shim (mppi_shim only) ---
-      # turn in place when the path 0.3 m ahead is more than 0.6 rad (34 deg) off, hand over to MPPI below 0.2 rad;
+      # --- rotation shim (rpp_shim, mppi_shim) ---
+      # mppi_shim before 12-12 (0.6): turn in place when the path 0.3 m ahead is 0.6 rad (34 deg) off, hand over below 0.2 rad;
       # checked on every replan, not once per goal, so a goal left to the side gets a turn too; the turn is
       # footprint-checked 1 s ahead in the local costmap; rotate_to_heading_angular_vel / max_angular_accel are shared
       # with RPP below
-      angular_dist_threshold: 0.6
+      angular_dist_threshold: 0.785  # path start 45 deg off: turn in place first (no reverse legs since the lattice)
       angular_disengage_threshold: 0.2
       forward_sampling_distance: 0.3
       simulate_ahead_time: 1.0
@@ -149,8 +151,9 @@ controller_server:
       rotate_to_heading_once: false
 
       # --- RPP ---
-      desired_linear_vel: 0.15
-      lookahead_dist: 0.25
+      max_linear_vel: 0.15
+      min_linear_vel: -0.08  # = velocity_smoother min_velocity; RPP reverse speed was clipped there anyway
+      lookahead_dist: 0.20  # 0.12 followed every small wiggle of the path (real bag 1212_1535)
       min_lookahead_dist: 0.15
       max_lookahead_dist: 0.45
       lookahead_time: 1.5
@@ -158,20 +161,21 @@ controller_server:
       rotate_to_heading_angular_vel: 0.8
       transform_tolerance: 1.0  # Wi-Fi: TF up to ~0.6 s late (nav_check 2026-12-04)
       min_approach_linear_velocity: 0.03
-      approach_velocity_scaling_dist: 0.3
+      approach_velocity_scaling_dist: 0.15
       use_collision_detection: true
       max_allowed_time_to_collision_up_to_carrot: 1.0
       use_regulated_linear_velocity_scaling: true
       use_cost_regulated_linear_velocity_scaling: false
-      regulated_linear_scaling_min_radius: 0.5
+      regulated_linear_scaling_min_radius: 0.20  # = lattice turning radius, so its arcs run at full speed. 12-12 was 0.25; 0.5 capped every arc at 0.15 / 0.5 = 0.30 rad/s (bag 1212_1432): slow turns, wide corners
       regulated_linear_scaling_min_speed: 0.05
       use_fixed_curvature_lookahead: false
       curvature_lookahead_dist: 0.25
-      use_rotate_to_heading: true
+      use_rotate_to_heading: true  # carrot behind or off to the side: turn in place, never back up
       rotate_to_heading_min_angle: 0.6
       max_angular_accel: 2.0
       max_robot_pose_search_dist: 2.0
-      allow_reversing: false
+      allow_reversing: false  # 12-12 lattice plans no reverse; with true RPP backed 7.7 s blind into a wall whenever the
+      # carrot fell behind (real bag 1212_1513: every plan forward-only, 100 % of cmd_vel reverse)
       stateful: true
 
       # --- MPPI ---
@@ -284,7 +288,9 @@ controller_server:
         cost_power: 1
         cost_weight: 6.0
         offset_from_furthest: 4
-        threshold_to_consider: 0.3
+        # 0.3 -> 0.15 (bags 12-11): GoalAngleCritic starts at 0.15 m, so between 0.15 and 0.3 m no critic set the heading and
+        # a goal to the side left the robot standing (13 stalls, 216 s). Replayed: 0/13 -> 11/13; 0.1 made normal legs worse
+        threshold_to_consider: 0.15
         max_angle_to_furthest: 0.5
         mode: 0
 
@@ -299,7 +305,8 @@ local_costmap:
       rolling_window: true
       width: 2
       height: 2
-      resolution: 0.025
+      resolution: 0.01  # 12-12: at 0.025 a wall 1 cm beside the footprint shared a cell with its edge and read as a
+      # collision; RPP and BackUp stood still in the can bin with 2-3 cm free on the side (real bag 1212_1516)
       footprint: "[[0.08, 0.16], [0.08, -0.16], [-0.21, -0.16], [-0.21, 0.16]]"
       footprint_padding: 0.0
       # objects_layer in the local costmap too (12-09 bag 1209_10): MPPI drives on this costmap and a can below the LiDAR was
@@ -308,6 +315,7 @@ local_costmap:
       plugins: ["objects_layer", "obstacle_layer", "inflation_layer"]
       objects_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
+        footprint_clearing_enabled: true  # a wall / object cell under the robot (map error) must not read "Start occupied"
         map_topic: /mission/object_map
         map_subscribe_transient_local: true
         subscribe_to_updates: false
@@ -335,8 +343,13 @@ local_costmap:
         # ROBOTIS-like (0.5 m, 5): with 0.27 m / 20 the cost was gone 10 cm past the robot edge, MPPI hugged the I1 tip and
         # stopped 0.20 m from it where turning in place needs 0.264 m (bag 12-09 mission_1209_10, 50 s stuck). 0.35 m covers
         # that turning radius; 5 makes the cost fall slowly (+5 cm 197, +10 cm 153, +20 cm 93 instead of 93 / 34 / 5)
+        # 5 -> 8, 0.35 -> 0.30 m (bag 12-11 mission_1211_19): standing in zero cost, MPPI would not enter the costed gap between
+        # an object and I1 (cost outweighed PathFollow) and dropped the can after 107 s. Replayed on the recorded costmaps with
+        # the real controller_server: that kind of stall 0/7 -> 5-6/7 passed, normal legs unchanged; 0.30 m still covers 0.264 m
+        # 12-12 (user, real bag 1212_1516): short and high instead of long and thin: 237 at 0.10 m from an obstacle, 204 at
+        # 0.15, 176 at 0.20, 0 past 0.20 (8.0 / 0.30 gave 215 / 144 / 96 and a tail to 0.30 m)
         cost_scaling_factor: 5.0
-        inflation_radius: 0.35
+        inflation_radius: 0.15
       always_send_full_costmap: true
       introspection_mode: "disabled"
 
@@ -348,11 +361,9 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_link
       transform_tolerance: 1.0  # Wi-Fi: TF up to ~0.6 s late (nav_check 2026-12-04)
-      # a circle of the half width + 1 cm, not the footprint: Smac 2D treats a cell as blocked only from the inscribed
-      # radius in, and the footprint's is 0.08 m (axle to the front edge), so plans ran 0.07-0.14 m from walls where the
-      # 0.32 m wide body cannot pass (bag 2026-12-04). Now cells closer than 0.17 m are blocked; turning room (0.264 m) is
-      # left to the inflation cost below and to MPPI, which checks the real footprint in the local costmap
-      robot_radius: 0.17
+      # the footprint, not a 0.17 m circle (12-12): Smac Hybrid-A* checks it at every heading. mission_fsm COST_FREE reads this
+      # costmap and depends on the inscribed radius (0.08 m now)
+      footprint: "[[0.08, 0.16], [0.08, -0.16], [-0.21, -0.16], [-0.21, 0.16]]"
       resolution: 0.025
       track_unknown_space: true
       plugins: ["static_layer", "objects_layer", "obstacle_layer", "inflation_layer"]
@@ -362,6 +373,7 @@ global_costmap:
       # SCAN spin ("Collision Ahead") whenever two objects were 0.25-0.3 m apart (Isaac 12-09 run3)
       objects_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
+        footprint_clearing_enabled: true  # a wall / object cell under the robot (map error) must not read "Start occupied"
         map_topic: /mission/object_map
         map_subscribe_transient_local: true
         subscribe_to_updates: false
@@ -382,6 +394,7 @@ global_costmap:
           obstacle_min_range: 0.15
       static_layer:
         plugin: "nav2_costmap_2d::StaticLayer"
+        footprint_clearing_enabled: true  # a wall / object cell under the robot (map error) must not read "Start occupied"
         map_subscribe_transient_local: true
       # wide, gentle slope so the planner keeps to the middle of open space: with 0.20 / 8 the cost was 0 past 0.20 m,
       # and the path ran 0.21 m past a box (inside the 0.264 m turning circle) though a 0.48 m gap was free beside it
@@ -390,8 +403,8 @@ global_costmap:
       # 116 at 0.43 m (was 89), so Smac pays more for passing 0.25-0.40 m from an object or wall (turning circle 0.264 m)
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0
-        inflation_radius: 0.45
+        cost_scaling_factor: 5.0  # 12-12 (user: global inflation too wide): 3.0 / 0.45 -> 5.0 / 0.35
+        inflation_radius: 0.28  # >= circumscribed radius 0.278 m (rear corner plus the default footprint_padding 0.01): Smac's optimized footprint check needs it
       always_send_full_costmap: true
       introspection_mode: "disabled"
 
@@ -412,25 +425,81 @@ planner_server:
   ros__parameters:
     allow_partial_planning: false
     expected_planner_frequency: 20.0
-    planner_plugins: ["GridBased"]
+    planner_plugins: ["GridBased", "AnyHeading"]
     costmap_update_timeout: 1.0
     introspection_mode: "disabled"
+    # Smac State Lattice (12-12): a diff drive turns in place, which Hybrid-A* (REEDS_SHEPP, 0.30 m radius) cannot plan:
+    # it looped 1.98 m for a goal 1.1 m behind and put 0.1 m reverse legs into every replan at corners (real bag
+    # 1212_1501). config/lattice_diff_r020_h32_g002.json = Nav2's lattice_primitives generator (lyrical branch), motion_model diff,
+    # turning_radius 0.20, grid_resolution 0.02 (= the global costmap resolution, which the static map sets: map_6 is 0.02, required), 32 headings, stopping_threshold
+    # 5, distinctness 0.90: 32 straight, 136 arc and 64 rotate-in-place primitives. Was 0.15 m / 16 headings: 0.15 m arcs made RPP
+    # slow down at every bend and diagonals zigzagged between 22.5 deg headings (real bag 1212_1535). 0.30 m detoured in tight spots
+    # (into the bin 1.00 m for 0.37 m straight), 0.20 m did not (0.39 m); offline on 15 recorded start/goal pairs
     GridBased:
-      plugin: "nav2_smac_planner::SmacPlanner2D"
+      plugin: "nav2_smac_planner::SmacPlannerLattice"
       tolerance: 0.05
-      downsample_costmap: false
-      downsampling_factor: 1
       allow_unknown: false
       max_iterations: 1000000
       max_on_approach_iterations: 1000
       max_planning_time: 1.0
-      cost_travel_multiplier: 2.0
-      use_final_approach_orientation: false  # true: the path ends facing its approach and Nav2 succeeds ignoring the goal yaw (Isaac 2026-12-04: bin staging reached at -130 deg, DOCK failed)
+      lattice_filepath: "$(find-pkg-share waffle_navigation)/config/lattice_diff_r020_h32_g002.json"
+      allow_reverse_expansion: false  # offline (map_6, footprint-checked turns): the can bin exit needs no reverse leg; with
+      # it on, short reverse legs came back (0.08-0.18 m on 3 of 7 test goals); BackUp recovery stays for real dead ends
+      reverse_penalty: 3.0
+      rotation_penalty: 1.0  # a diff drive turns in place cheaply; 2.0 still preferred 0.15 m reverse legs to turning
+      change_penalty: 0.05
+      non_straight_penalty: 1.05
+      cost_penalty: 3.5  # 2.0 planned so close to the objects that RPP's tracking error stopped it
+      retrospective_penalty: 0.015
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 0.3  # 1.0: a 0.2 m goal behind got a 0.79 m Dubins loop instead of a turn
+      analytic_expansion_max_cost: 200.0
+      analytic_expansion_max_cost_override: false
+      cache_obstacle_heuristic: false
+      downsample_obstacle_heuristic: false
+      lookup_table_size: 5.0
+      smooth_path: true
       smoother:
         max_iterations: 1000
         w_smooth: 0.3
         w_data: 0.2
         tolerance: 1.0e-10
+        do_refinement: true
+        refinement_num: 2
+    # navigate_to_pose_no_spin.xml asks this one when no path ends with the goal heading (an object beside the goal)
+    AnyHeading:
+      plugin: "nav2_smac_planner::SmacPlannerLattice"
+      tolerance: 0.1
+      goal_heading_mode: "ALL_DIRECTION"
+      coarse_search_resolution: 1
+      allow_unknown: false
+      max_iterations: 1000000
+      max_on_approach_iterations: 1000
+      max_planning_time: 1.0
+      lattice_filepath: "$(find-pkg-share waffle_navigation)/config/lattice_diff_r020_h32_g002.json"
+      allow_reverse_expansion: false  # offline (map_6, footprint-checked turns): the can bin exit needs no reverse leg; with
+      # it on, short reverse legs came back (0.08-0.18 m on 3 of 7 test goals); BackUp recovery stays for real dead ends
+      reverse_penalty: 3.0
+      rotation_penalty: 1.0  # a diff drive turns in place cheaply; 2.0 still preferred 0.15 m reverse legs to turning
+      change_penalty: 0.05
+      non_straight_penalty: 1.05
+      cost_penalty: 3.5  # 2.0 planned so close to the objects that RPP's tracking error stopped it
+      retrospective_penalty: 0.015
+      analytic_expansion_ratio: 3.5
+      analytic_expansion_max_length: 0.3  # 1.0: a 0.2 m goal behind got a 0.79 m Dubins loop instead of a turn
+      analytic_expansion_max_cost: 200.0
+      analytic_expansion_max_cost_override: false
+      cache_obstacle_heuristic: false
+      downsample_obstacle_heuristic: false
+      lookup_table_size: 5.0
+      smooth_path: true
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.3
+        w_data: 0.2
+        tolerance: 1.0e-10
+        do_refinement: true
+        refinement_num: 2
 
 smoother_server:
   ros__parameters:
@@ -519,7 +588,7 @@ route_server:
 velocity_smoother:
   ros__parameters:
     smoothing_frequency: 20.0
-    scale_velocities: false
+    scale_velocities: true  # false capped only the reverse speed (-0.15 -> -0.08), so reverse arcs were twice as tight
     feedback: "OPEN_LOOP"
     max_velocity: [0.18, 0.0, 1.0]
     min_velocity: [-0.08, 0.0, -1.0]

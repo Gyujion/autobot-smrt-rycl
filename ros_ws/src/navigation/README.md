@@ -52,8 +52,8 @@ rviz에서 **2D Pose Estimate로 시작 위치를 먼저 찍는다**(경기장�
 | 역할 | 사용 | 주요 값 |
 |---|---|---|
 | 위치 추정 | AMCL (파티클 필터, 스캔 ↔ 지도 매칭) | 파티클 300–1000, 5 cm · 0.1 rad마다 갱신 |
-| 전역 경로 | Smac Planner 2D (코스트맵 위 A*) | 목표 허용 5 cm, unknown 칸 통과 안 함 |
-| 지역 제어 | MPPI (기본) / rotation shim + MPPI / Regulated Pure Pursuit | 0.18 m/s. 경로와 0.5 rad 넘게 틀어지면 PathAngleCritic이 먼저 제자리에서 방향을 맞춤 (전진 우선). `controller:=mppi_shim` · `rpp` |
+| 전역 경로 | Smac State Lattice (차동 구동 primitive: 직진, 반경 0.20 m 호, 제자리 회전, `config/lattice_diff_r020_h32_g002.json`) | footprint로 충돌 확인, 후진 경로 없음, 목표 허용 5 cm, unknown 칸 통과 안 함. 목표 방향으로 끝나는 경로가 없으면 `AnyHeading`이 방향 없이 다시 계획. primitive는 Nav2 `lattice_primitives` 생성기(lyrical)로 만듦: diff, 0.20 m, 0.02 m(전역 costmap 해상도 = 지도 해상도와 같아야 함), 32 방향 |
+| 지역 제어 | rotation shim + Regulated Pure Pursuit (기본 `rpp_shim`) / `mppi` · `mppi_shim` · `rpp` | 전진 0.15 m/s. 경로의 제자리 회전 지점에서 멈춰 돌고(`enforce_path_rotation`), 목표 방향 회전은 shim이 맡음 |
 | 코스트맵 | LiDAR 장애물 + 인플레이션, 2.5 cm 격자 | 로봇 0.29 × 0.32 m, 여유 지역 12 cm / 전역 20 cm |
 | 안전 | collision_monitor + BT 재계획 | 1초 안 충돌 예상 시 감속 · 정지 |
 | 속도 제한 | velocity_smoother | 최대 0.18 m/s · 1.0 rad/s |

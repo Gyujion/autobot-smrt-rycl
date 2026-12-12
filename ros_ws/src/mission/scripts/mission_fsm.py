@@ -131,7 +131,8 @@ VIEW = {'observe': (0.08, 0.34, 0.67, 0.58), 'ready': (0.08, 0.34, 0.67, 0.58), 
 VIEW_MARGIN, MISS_FORGET = 0.08, 5
 LYING_TOP, LYING_TOL, LYING_LEN = 0.10, 12.0, 0.20  # 12-11 사용자: LYING_TOL 25 -> 12(20° 어긋난 PET 2/2 실패). 꼭대기 이 높이(m) 이하 = 누움(localize STANDING · vla_node --upright-m), 축과 이 각(°) 안이면 정렬됨,
 # 누운 물체는 장애물 지도에 긴 축으로 이 길이(m)만큼 그림(병 · 종이팩 20 cm 안팎)
-COST_FREE = 90  # 전역 costmap(0-100) 이 값 미만이면 GOTO 자리로 씀: 99 내접(로봇이 닿음) · 100 벽, 그 아래는 inflation 비용
+COST_FREE = 69  # 전역 costmap(0-100) 이 값 미만이면 GOTO 자리로 씀: 99 내접 · 100 벽, 그 아래는 inflation 비용. 벽에서 0.20 m
+                # (12-12: 내접 반경 0.17 -> 0.08 m 라 90 -> 69 로 바꿔 같은 거리)
 # 탐색 중 후보 확인(12-09 사용자): 주행 중 CONFIRM_HITS 번 연속 본 새 후보에서 멈추고, 정지 SETTLE 뒤 VERIFY_S 동안
 # VERIFY_R 안에 다시 보이면 물체. 아니면 그 자리는 dismissed(이번 회차에 다시 안 멈춤)
 VERIFY_S, VERIFY_R = 1.0, 0.15
@@ -140,7 +141,7 @@ NO_PROGRESS_S, NO_PROGRESS_M = 30.0, 0.05
 GOTO_NEAR = 0.15       # m: GOTO 자리까지 이만큼이고 물체가 시야 안 · 정면 GOTO_AHEAD 안이면 도착
 GOTO_AHEAD = math.radians(20)  # 12-10 bag 1210_7 2차: 시야 모델 가장자리(왼쪽 50°)에서 도착 처리 -> 실제 영상에 없음 -> nothing
 FACE_TOL = math.radians(15)    # INSPECT 시작: 물체가 정면에서 이만큼 넘게 벗어나 있으면 바퀴로 그쪽을 봄
-STANDOFF_COST_TOL = 10
+STANDOFF_COST_TOL = 8
 PLACE_ARM_S = 1.5      # s: PLACE 의 carry -> 돌림 -> 위, 위 -> carry 각 구간
 VLM_GRAB_S = 0.8      # s: VLM 요청 뒤 vlm_node 가 영상을 받을 때까지(Wi-Fi 영상 지연 ~0.6 s) 팔을 안 움직임
 CLOSER = 0.10          # m: INSPECT 에서 물체가 화면 끝에 잘렸으면(localizer edge) 이만큼 다가가 다시 봄(물체마다 한 번)
@@ -246,6 +247,26 @@ SIDE_NEAR = 0.10       # m: 캔 준비 위치는 이만큼 가까워야 도착(�
 # exceeded) BackUp 도 'Collision Ahead' 일 때(bag 1210_7: 뒤 모서리가 칸막이 inflation 안, 실제로는 10 cm 여유, 70 s 꼼짝 안 함).
 # 실제 LiDAR 점 + 기억한 물체(LiDAR 보다 낮음)로 ±15 · ±30° 돌 때 footprint 가 닿지 않는 가장 작은 회전 -> 열린 쪽(앞 먼저)으로 0.10 m
 FOOT = (-0.21, 0.08, 0.16)  # nav2_params footprint: x 최소 · 최대, 반폭(m)
+# 12-12 Isaac 미션: NEAR_ROBOT 원(중심에서 0.20)은 뒤 모서리(0.26)를 못 덮어 PICK 실패 뒤 옆 물체 원이 footprint 뒤쪽과
+# 겹쳤고, local costmap(rolling window)의 objects_layer 는 footprint_clearing 이 안 먹어 RPP · BackUp · DriveOnHeading 이 모두
+# "collision" 으로 4 분 갇힘. footprint 상자에서 OBJECT_R + FOOT_GAP 안에 닿는 물체도 장애물 지도에서 뺌
+FOOT_GAP = 0.03  # 한 칸(0.025) + 여유
+# footprint 외곽선 위 점(2.5 cm 간격): fits() 가 Smac 처럼 외곽선만 검사
+FOOT_EDGE = ([(FOOT[0] + k * 0.025, sy * FOOT[2]) for k in range(12) for sy in (-1, 1)]
+             + [(fx, -FOOT[2] + k * 0.025) for k in range(14) for fx in (FOOT[0], FOOT[1])])
+
+
+def touches_footprint(robot, x, y, ax, ay, half):
+    """물체 캡슐(중심 x, y · 축 ax, ay · 반길이 half)이 로봇 footprint 상자에서 OBJECT_R + FOOT_GAP 안인가."""
+    rx, ry, yaw = robot
+    c, s = math.cos(yaw), math.sin(yaw)
+    for k in range(5):
+        a = half * (k / 2 - 1)
+        px, py = x + a * ax - rx, y + a * ay - ry
+        bx, by = c * px + s * py, -s * px + c * py
+        if math.hypot(max(FOOT[0] - bx, 0.0, bx - FOOT[1]), max(abs(by) - FOOT[2], 0.0)) < OBJECT_R + FOOT_GAP:
+            return True
+    return False
 UNSTICK_TURNS = (15, -15, 30, -30)  # 도
 UNSTICK_MOVE, UNSTICK_MARGIN = 0.10, 0.01
 DOCK_AIM_Y = 0.08      # m: DOCK 은 (DROP_X, 준비 위치 y ± 이만큼 안의 로봇 y) 를 향해 돌고 직진(1210_3: 캔 준비 위치 0.18 m 옆에서
@@ -629,6 +650,8 @@ class MissionFSM(Node):
             if r:  # 로봇에서 캡슐 선분까지 거리 < NEAR_ROBOT: 막 내려놓은 물체 · 범퍼 앞, 로봇이 장애물 안에 갇히지 않게
                 along = max(-half, min(half, (r[0] - x) * ax + (r[1] - y) * ay))
                 if math.hypot(r[0] - x - along * ax, r[1] - y - along * ay) < NEAR_ROBOT:
+                    continue
+                if touches_footprint(r, x, y, ax, ay, half):
                     continue
             m = n + int(math.ceil(half / res))
             i0, j0 = int((x - ox) / res), int((y - oy) / res)
@@ -1517,6 +1540,9 @@ class MissionFSM(Node):
             return 'RETURN_HOME'
         x, y, yaw, gain, k = view
         e.visit(k)
+        if not self.free(x, y) and not self.free_near(x, y):  # 12-12 Isaac: 로봇이 못 서는 자리로 가서 60 s TIMEOUT
+            self.event(f'explore: view ({x:.2f}, {y:.2f}) has no spot the robot fits in within {GOAL_SHIFT} m: skipped')
+            return 'PATROL'
         self.explore_legs += 1
         self.event(f'explore: seen {seen * 100:.1f} %, next view ({x:.2f}, {y:.2f}, {math.degrees(yaw):.0f} deg) '
                    f'for {gain} unseen cells')
@@ -1774,8 +1800,19 @@ class MissionFSM(Node):
             d = max(end, d - PATH_STEP)
 
     def free(self, x, y):
-        """Nav2 전역 costmap 에서 (x, y) 가 갈 수 있는 곳(내접 반경 밖). costmap 이 없으면(가짜 환경) True."""
-        return 0 <= self.cost(x, y) < COST_FREE
+        """Nav2 전역 costmap 에서 (x, y) 가 갈 수 있는 곳: 중심이 COST_FREE 미만이고 footprint 가 어느 한 방향으로는 들어감.
+        costmap 이 없으면(가짜 환경) True."""
+        return 0 <= self.cost(x, y) < COST_FREE and self.fits(x, y)
+
+    def fits(self, x, y):
+        """footprint 외곽선이 lethal(100) · 지도 밖에 안 닿는 방향(15° 간격)이 하나라도 있나. Smac 은 goal_heading_mode
+        ALL_DIRECTION 에서도 외곽선이 lethal 에 닿으면 "Goal was in lethal cost". 12-12 Isaac 미션: 탐색 목표 (1.35, 1.03) 이
+        중심 cost 89 · 24 방향 모두 안 들어가 60 s TIMEOUT(중심 한 칸만 보면 뒤 모서리 0.26 m 를 놓침)"""
+        for deg in range(0, 360, 15):
+            c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+            if all(self.cost(x + c * fx - s * fy, y + s * fx + c * fy) < 100 for fx, fy in FOOT_EDGE):
+                return True
+        return False
 
     def cost(self, x, y):
         """Nav2 전역 costmap 값(0~100, 모름 -1). 지도 밖은 101, costmap 이 없으면(가짜 환경) 0."""
