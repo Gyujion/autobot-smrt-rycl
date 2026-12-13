@@ -18,7 +18,7 @@
 | bag 재현: ② 선택 · 보류(vlm_node.nearest) ③ VLA 전송값(vla_node.LIMITS + 실제 궤적) ④ 배치(place_verdict) 재계산 · 대조 | `ros_ws/src/mission/scripts/replay_check.py` | 동작 확인 |
 | PR #62(VLA run_summary, 단독 시험 서버) | develop `a9e3457` | 병합(experiments.md 기록 보존) |
 | 제출 문서 틀 | `docs/submission/`: `mission_spec.md`(명세서 v1 초안) · `results.md`(결과표) · `replay.md`(재현 절차 · 표) · `run.md`(실행 · 정지 · 초기화) | `TODO` 남음 |
-| 개인 기여 초안 | `docs/contributions_gyujion.md` | `TODO` 남음 |
+| 개인 기여 초안 | `docs/contributions_심규진.md` | 12-13 작성(리뷰 코멘트 TODO) |
 
 결정: 미션 VLA 에 **범위 밖 거부 규칙은 넣지 않음**(실물 동작 바뀔 수 있음). 거부 근거는 팀원 단독 시험(`vla/robot/vla_pick_server.py`, 어댑터 v1.2-4d, `docs/experiments.md` R-C1 · R-C2)으로.
 
