@@ -93,7 +93,8 @@
 
 | 회차 ID | 목표 (x, y, yaw) | 장애물 위치 | 정지 | 재계획 | 우회 · 재개 | 도착 | 비고 |
 |---|---|---|---|---|---|---|---|
-| 미실시 | | | | | | | 장애물 단위 시험은 하지 못함 |
+| 장애물-1 `20261213_171808_obstacle` 17:24:27 | (1.82, 1.45), RViz Nav2 Goal · 출발 (0.46, 0.57) | 출발 뒤 경로 위 상자(위치 줄자 미측정, bag `/scan` · 영상) | O: +4.8 s collision_monitor FootprintApproach 감속 · 정지, RPP collision ahead | O: +7.2 s 남은 경로 1.07 → 1.59 m(`/plan`) | O: 실제 궤적 2.24 m(직선 1.62 m), 충돌 없음 | O: 22 s, 목표 오차 53 mm | 평가 단위 시험, 12-13 17:20 등록. 시작 = RViz 2D Pose Estimate. 사전 확인: 미션 없이 Nav2 만 띄우면 objects_layer 가 `/mission/object_map` 을 기다려 경로를 못 만듦 → 빈 object_map 을 발행하고 시험 |
+| 장애물-2 `20261213_171808_obstacle` 17:25:32 | (0.37, 1.54) · 출발 (1.77, 1.47) | 1회와 다른 자리에 상자 | O: +3.5 s 감속 · 정지 | O: +6.1 s 1.34 → 2.60 m | O: 궤적 2.59 m(직선 1.40 m), 충돌 없음 | O: 26 s, 목표 오차 50 mm | 같은 방법 |
 
 근거 토픽: `/plan`(계획 경로), `/amcl_pose` · TF(궤적), `/collision_monitor_state`, `/scan`, `/mission/event`.
 
