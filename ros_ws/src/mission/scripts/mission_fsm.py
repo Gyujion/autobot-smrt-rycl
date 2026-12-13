@@ -62,6 +62,7 @@ T_PROG초 동안 놓기 성공이 없으면 진행 정체로 판단한다(CONFIR
 import argparse
 import json
 import math
+import re
 import signal
 import subprocess
 import sys
@@ -166,6 +167,17 @@ TARGET_STATES = ('APPROACH', 'PICK')
 # 놓은 뒤 확인(12-12, 발제 '새 관측으로 배치 · 그리퍼 분리 확인'): 그리퍼를 연 직후 위치 · 전류(분리), 손이 칸 위(above)에 있는
 # 동안 손목 영상으로 VLM 에 투하점을 물음(vlm_node 는 요청 뒤 첫 영상을 씀: VERIFY_GRAB_S 뒤 carry 로). 판정은 place_verdict()
 VERIFY_GRAB_S = 1.0
+# 12-12 bag 20261212_203658: 위(above) 자세는 손이 수평이라 카메라가 앞을 봐 투하점이 화면 밖(off-image) -> 3/3 unverified.
+# 확인할 때 joint4 를 숙여(joint1 도 미세) 투하점(칸 바닥 VERIFY_Z)을 카메라 가운데로(aim_camera). 손끝이 벽(0.16 m) 아래로 안 가게
+# above 에서 VERIFY_TILT rad 까지만 숙임(손끝 0.112 m: 1.0 rad 면 0.31 -> 약 0.22 m)
+VERIFY_Z, VERIFY_TILT = 0.03, 1.0
+# 명세 v2(12-12): 놓은 뒤 확인은 투하점 100 px(vlm_node LIST_NEAR) 대신 칸 영역으로. VLM 목록 답의 각 점 시선이 칸 바닥(VERIFY_Z)과
+# 만나는 곳이 그 칸 안(입구 BIN_MOUTH_X ~ 뒷벽 + 여유, 옆벽 ± CELL_MARGIN)이면 그 종류를 칸에서 봄(cell_hits). 평가 1 · 2 회차: 물체가
+# 굴러 투하점보다 5~7 cm 안쪽(실측 x 2.15~2.17)에 멈추고 20~30 cm 에서 내려다보면 100 px 넘게 벌어져 4/6 unverified. 뒷벽 쪽 여유가
+# 큰 것은 선 물체(중심 ~10 cm)의 시선이 바닥 높이에서는 물체 너머에 닿아서. 옆 칸(y 로 0.22 m 떨어짐)은 margin 으로 막음
+BIN_MOUTH_X, CELL_BACK_MARGIN, CELL_MARGIN = 1.97, 0.12, 0.03
+LIST_ITEM = re.compile(r'(can|plastic bottle|carton) (standing|lying) (\d{1,2}) (\d{1,2})')  # vlm_worker ITEM 과 같은 형식
+LIST_KIND = {'can': 'can', 'plastic bottle': 'pet', 'carton': 'carton'}
 HELD_A = 0.1  # 단위 A. 닫은 직후 판정. 물체를 쥐면 전류 제한값(약 0.21 A)까지 오름. 실물 12-09·12-10: 물체 0.139~0.245, 빈손 −0.024~0.030
 HELD_LIFT_A = 0.025  # 단위 A. carry로 든 뒤 판정. 실물: 물체 0.046~0.234(찌그러진 팩은 들면 0.05~0.08로 떨어짐), 빈손 0.000
 # 선 페트병(12-10 3b 측정 w_1210_121908~122905): 목에 걸쳐 들어 그리퍼 전류 ≈ 0 → 팔을 앞으로 뻗은 WEIGH_POSE에서 joint4 전류로 무게 판정.
@@ -1391,21 +1403,9 @@ class MissionFSM(Node):
         slots_y = {s: sum(BIN_INSIDE[s]) / 2 for s in BIN_INSIDE}
         aim = (BIN_FACE_X, sum(slots_y.values()) / len(slots_y), BIN_TAG_Z)
         joints = dict(pose, joint1=math.remainder(math.atan2(aim[1] - r[1], aim[0] - r[0]) - r[2], 2 * math.pi))
-        lo4, hi4 = LIMITS['joint4']
-        for _ in range(3):
-            if not self.arm_path([joints], ARM_TIME):
-                return
-            time.sleep(SETTLE)
-            cam = self.camera_pose()
-            if cam is None:
-                self.fault('BIN_TAGS', f'no TF {self.frame} -> {CAMERA_FRAME}')
-                return
-            x, y, z = to_frame(cam, aim)
-            h, v = math.atan2(x, z), math.atan2(y, z)  # 광학: x 오른쪽, y 아래, z 앞
-            if abs(h) < 0.05 and abs(v) < 0.05:
-                break
-            joints['joint1'] -= h                                           # joint1 + = 왼쪽
-            joints['joint4'] = min(max(joints['joint4'] + v, lo4 + 0.05), hi4 - 0.05)  # joint4 + = 아래로 숙임
+        if self.aim_camera(joints, aim, 3, ARM_TIME) is None:
+            self.fault('BIN_TAGS', f'no TF {self.frame} -> {CAMERA_FRAME} or arm failed')
+            return
         seen = self.find_tags()
         cam = self.camera_pose()
         found, notes = {}, []
@@ -1436,6 +1436,28 @@ class MissionFSM(Node):
             read = set()
             self.fault('BIN_TAGS', f'read {len(seen)} tags ({"; ".join(notes) or "none"}): keep the default bins')
         self.publish_bins(read)
+
+    def aim_camera(self, joints, aim, tries, seconds, tilt=None):
+        """팔을 joints 로 보내고 손목 카메라 가운데가 map 점 aim 을 보게 joint1(좌우) · joint4(위아래)를 TF 로 tries 번 맞춤.
+        tilt = joint4 를 처음 값에서 이만큼까지만 바꿈(None = 한계까지). 맞춘 자세(dict) 반환, 팔 · TF 실패면 None."""
+        joints = dict(joints)
+        lo4, hi4 = LIMITS['joint4']
+        if tilt is not None:
+            lo4, hi4 = max(lo4, joints['joint4'] - tilt), min(hi4, joints['joint4'] + tilt)
+        for _ in range(tries):
+            if not self.arm_path([joints], seconds):
+                return None
+            time.sleep(SETTLE)
+            cam = self.camera_pose()
+            if cam is None:
+                return None
+            x, y, z = to_frame(cam, aim)
+            h, v = math.atan2(x, z), math.atan2(y, z)  # 광학: x 오른쪽, y 아래, z 앞
+            if abs(h) < 0.05 and abs(v) < 0.05:
+                break
+            joints['joint1'] -= h                                           # joint1 + = 왼쪽
+            joints['joint4'] = min(max(joints['joint4'] + v, lo4 + 0.05), hi4 - 0.05)  # joint4 + = 아래로 숙임
+        return joints
 
     def tag_in_map(self, cam, corners):
         """태그 네 모서리(화소, aruco 순서) -> solvePnP 로 태그 중심 map (x, y, z), 실패면 None."""
@@ -2738,6 +2760,9 @@ class MissionFSM(Node):
         self.arm_path([above], PLACE_ARM_S)  # 벽에 안 걸리게 위로 먼저
         future = None
         if ok and self.inspector.service_is_ready():
+            # 카메라를 투하점 쪽으로 숙임(수평 above 는 화면 밖). 못 맞추면 above 그대로
+            self.aim_camera(above, (tx, ty, VERIFY_Z), 2, PLACE_ARM_S, tilt=VERIFY_TILT)
+            self.place_obs['cam'] = self.camera_pose()  # 이 자세 그대로 VLM 영상(cell_hits 의 시선)
             goal, self.goal = self.goal, (tx, ty)
             future = self.send_vlm()  # 목표 = 투하점(map)
             self.goal = goal
@@ -2774,8 +2799,14 @@ class MissionFSM(Node):
         obs = self.place_obs or dict(drop=None, grip_pos=self.grip_pos, grip_cur=self.grip_cur, vlm=None)
         reply = obs.get('vlm')
         vlm_cat = reply.category if reply is not None and reply.present else ('nothing' if reply is not None else '')
+        cam, k = obs.get('cam'), getattr(self, 'camera_k', None)
+        hits = cell_hits(reply.detail if reply is not None else '', cam, k, self.slot(self.category))
+        near_cat = vlm_cat  # 투하점 100 px 매칭(v1) 결과, 재현용
+        if self.category in hits:  # 명세 v2: 칸 안에서 그 종류를 봄
+            vlm_cat = self.category
         verdict = place_verdict(obs['grip_pos'], obs['grip_cur'], vlm_cat, self.category)
         rec = dict(goal=[round(v, 3) for v in self.goal], category=self.category, slot=self.slot(self.category),
+                   cam=cam, camera_k=k, cell_hits=hits, vlm_near_category=near_cat,
                    drop=obs['drop'], grip_pos=obs['grip_pos'], grip_cur=obs['grip_cur'], vlm_category=vlm_cat,
                    vlm_detail=reply.detail if reply is not None else 'no answer', verdict=verdict)
         self.verify_pub.publish(String(data=json.dumps(rec, ensure_ascii=False)))
@@ -2906,6 +2937,28 @@ def ray_plane(pose, k, u, v, plane_x):
         return None
     s = (plane_x - pose[0][0]) / d[0]
     return pose[0][0] + s * d[0], pose[0][1] + s * d[1], pose[0][2] + s * d[2]
+
+
+def ray_floor(pose, k, u, v, z):
+    """카메라 자세 pose · 내부 행렬 k(9) 의 화소 (u, v) 시선이 map 수평면 높이 z 와 만나는 (x, y), 아래를 안 보면 None."""
+    d = rotate(pose[1], ((u - k[2]) / k[0], (v - k[5]) / k[4], 1.0))
+    if d[2] > -0.1:
+        return None
+    s = (z - pose[0][2]) / d[2]
+    return pose[0][0] + s * d[0], pose[0][1] + s * d[1]
+
+
+def cell_hits(detail, cam, k, slot, w=640, h=480):
+    """놓은 뒤 확인: VLM 목록 답(detail 의 따옴표 안, 점은 0~99) 중 칸 slot 바닥에 떨어지는 물체의 종류 목록."""
+    if not detail or not cam or not k or detail.count('"') < 2:
+        return []
+    lo, hi = BIN_INSIDE[slot]
+    out = []
+    for name, _, x, y in LIST_ITEM.findall(detail.split('"')[1]):
+        p = ray_floor(cam, k, (int(x) + .5) * w / 100, (int(y) + .5) * h / 100, VERIFY_Z)
+        if p and BIN_MOUTH_X < p[0] < BIN_BACK_X + CELL_BACK_MARGIN and lo - CELL_MARGIN < p[1] < hi + CELL_MARGIN:
+            out.append(LIST_KIND[name])
+    return out
 
 
 def place_verdict(grip_pos, grip_cur, vlm_category, category):

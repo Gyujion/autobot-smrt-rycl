@@ -79,7 +79,8 @@ def nodes(context):
     else:
         out.append(SetEnvironmentVariable('FASTDDS_DEFAULT_PROFILES_FILE', str(REPO / 'ros_ws/fastdds.xml')))
         nav_args = [f'map:={maps / "map_6_arena.yaml"}', 'rviz:=true', 'ekf:=true']
-        mission_args = ['fake:=none', f'vla_python:={VLA_PYTHON}', f'vla_policy:={VLA_POLICY}']
+        # 12-12: 평가 회차는 자율(발제: 시작 뒤 사람이 대상을 승인하면 수동 개입) -> CONFIRM 이 묻지 않고 yes
+        mission_args = ['fake:=none', f'vla_python:={VLA_PYTHON}', f'vla_policy:={VLA_POLICY}', 'auto_confirm:=true']
         bag = [str(BAGALL), 'real_nav']
         dash = ['ros2', 'run', 'waffle_mission', 'dashboard.py']
     nav2 = ExecuteProcess(cmd=['ros2', 'launch', 'waffle_navigation', 'nav2.launch.py'] + nav_args, name='nav2',

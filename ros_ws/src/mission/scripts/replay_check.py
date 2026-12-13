@@ -23,7 +23,7 @@ from rosidl_runtime_py.utilities import get_message
 SRC = Path(__file__).resolve().parents[2]
 for sub in ('perception/scripts', 'manipulation/scripts', 'mission/scripts'):
     sys.path.insert(0, str(SRC / sub))
-from mission_fsm import place_verdict  # noqa: E402  미션과 같은 판정 코드
+from mission_fsm import cell_hits, place_verdict  # noqa: E402  미션과 같은 판정 코드
 from vla_node import JOINTS, LIMITS  # noqa: E402
 from vlm_node import VlmNode  # noqa: E402
 
@@ -72,7 +72,7 @@ def vla_rows(log_msgs, traj_msgs):
                               clip_ok=clipped == d['clipped'], sent=d['sent'], on_wire=on_wire, clipped=bool(clipped)))
         elif kind == 'run_summary':
             summaries.append(d)
-        else:
+        elif kind != 'run_start':  # vla_pick_server 단독 시험 형식(chunk)
             chunks += 1
     return steps, summaries, chunks
 
@@ -81,7 +81,11 @@ def verify_rows(msgs):
     rows = []
     for s, m in msgs:
         d = json.loads(m.data)
-        again = place_verdict(d['grip_pos'], d['grip_cur'], d['vlm_category'], d['category'])
+        cat = d['vlm_category']
+        if d.get('cam'):  # 명세 v2 기록: VLM 원답 + 카메라 자세로 칸 판정(cell_hits)을 다시 계산
+            hits = cell_hits(d.get('vlm_detail', ''), d['cam'], d.get('camera_k'), d['slot'])
+            cat = d['category'] if d['category'] in hits else d.get('vlm_near_category', '')
+        again = place_verdict(d['grip_pos'], d['grip_cur'], cat, d['category'])
         rows.append((s, d['category'], d['slot'], d['verdict'], again, d.get('vlm_detail', '')))
     return rows
 
