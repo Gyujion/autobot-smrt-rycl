@@ -42,7 +42,8 @@ DOCK          수거함 쪽으로 돌고 범퍼에서 로봇 폭 안 가장 가�
               PLACE 에서 팔이 안 닿으면 한 번: 0.15 m 뒤로 빠져 칸 가운데를 보고 다시 DOCK
 PLACE         joint1 을 수거함 칸 쪽으로 돌린 carry -> 손가락 DROP_Z(벽 0.16 m 위)에서 칸 안 가장 가까운 점까지 팔 뻗기(IK)
               -> 그리퍼 열어 떨어뜨림 -> carry. 팔이 못 닿으면 PUT_DOWN, 팔이 못 가면(든 채) ARM_FAILED 정지 -> INIT
-VERIFY_PLACE  미구현(ponytail): look 자세에서 D435로 수거함을 확인하는 기능이 없어 picked로 기록
+VERIFY_PLACE  (명세 v2) 연 직후 그리퍼 위치 · 전류로 분리, 투하점 쪽으로 숙인 새 영상의 VLM 목록 점이 칸 바닥 영역 안이고 종류가
+              맞으면 placed(cell_hits · place_verdict), 아니면 unverified, 쥐고 있으면 not_released(place_failed). /mission/verify
 UNDOCK        오도메트리 기준 UNDOCK_M만큼 직선 후진(캔 칸: 준비 위치 x 로 수렴하며 그 y 까지 후진) -> PATROL, 진행 정체 시 RETURN_HOME
 RETURN_HOME   팔을 carry로 옮겨 Nav2로 home 복귀, 팔을 stow로 이동 -> DONE -> INIT(다음 명령 대기)
 
