@@ -9,7 +9,7 @@ TurtleBot3 Waffle Pi + RMX52 4축 팔 + 손목 D435 · 공통 맵 map_6 · 미�
 | 항목 | 결과 |
 |---|---|
 | 미션 | 경기장 바닥에 무작위로(세움 · 누움) 놓인 캔 · PET · 종이팩 3개를 찾아, AprilTag 로 확인한 같은 종류의 수거함 칸에 넣는다 |
-| 평가 코드 | `ab65f93`(명세 v2) 이후 기록 커밋, main 병합 커밋은 [results.md](results.md) 머리 · 제출 정보 |
+| 평가 · 시연 코드 | 명세 v2 코드 `ab65f93`, **main 병합 커밋 `1165fc7`**(12-13 16:54) |
 | 전체 공정 평가(v2) | **3 회: 자율 성공 0, 미확인 2, 실패 1**(사람 개입 0, 9개 물품 모두 지정 칸에 들어감) |
 | 사이클 타임 | 390 · 412 · 421 s (평균 408 s) |
 | 처리량 | 자율 완료 지시 0 ÷ 0.340 h = **0 지시/h** (참고: 지정 칸에 넣은 물품 9 개 ÷ 0.340 h = 26.5 개/h) |
@@ -147,7 +147,7 @@ LiDAR + odom ──> AMCL + EKF ──> Nav2(Smac Lattice + RPP, collision_monit
 - bag · 재생: [replay.md](replay.md). `replay_check.py` 가 ② 선택 · 보류(`vlm_node.nearest`) ③ VLA 전송값 · clipped · 실제 전송(`vla_node.LIMITS`) ④ 배치 판정(`place_verdict` + v2 `cell_hits`, 기록된 카메라 자세)을 다시 계산하고 원 회차와 대조. 단순 재생: 상태 전이 · 3D 후보(3D 결과 재생). 모델 재추론은 하지 않음.
 - 시험자 실행 결과(v2 3 회): ② 16/16, ③ 701/701 스텝(clipped · 실제 전송 포함), ④ 9/9.
 - 다른 팀원 재현 결과: [replay.md](replay.md) 재현 결과표(재현자가 작성).
-- 개인 기여: `docs/contributions_*.md`.
+- 제출 커밋: main `1165fc7`(이후 커밋은 문서만). 개인 기여: `docs/contributions_*.md`.
 
 ## 한계
 
