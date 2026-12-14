@@ -2,6 +2,8 @@
 
 TurtleBot3 Waffle Pi + RMX52 4축 팔 + 손목 D435 · 공통 맵 map_6 · 미션 명세 [v2](mission_spec.md) · 결과 원본 [results.md](results.md) · 재현 절차 [replay.md](replay.md) · 실행 [run.md](run.md)
 
+> bag 원본(영상 · 로그): [공유 폴더](https://drive.google.com/drive/folders/13-qExwIWFuyUwP6GUD_cFA_KMZOjWZCG), 폴더 이름 = 회차 ID.
+>
 > 이 리포트는 발제 "요구사항 평가표" 순서(1~10)를 따른다. 모든 수치는 회차 ID(= bag 폴더 `~/autobot_data/bags/<ID>`)로 원본과 연결된다. 측정하지 않은 항목은 "미실시"로 적었다.
 
 ## 0. 요약

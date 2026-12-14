@@ -2,6 +2,8 @@
 
 시험한 사람이 아닌 팀원이 bag 을 받아 **저장된 모델 출력 · 관측**을 미션과 같은 검사 코드에 다시 넣어 판정을 다시 계산하고, 원 회차와 대조한다. 모델 재추론은 하지 않는다.
 
+bag 받기: [공유 폴더](https://drive.google.com/drive/folders/13-qExwIWFuyUwP6GUD_cFA_KMZOjWZCG) 에서 회차 ID 폴더를 `~/autobot_data/bags/` 로 내려받음.
+
 ## 준비 · 재생
 
 ```bash
