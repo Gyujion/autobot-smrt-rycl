@@ -31,6 +31,5 @@ python3 src/mission/scripts/replay_check.py ~/autobot_data/bags/<bag> --out ~/re
 
 | 원 회차(bag) | 시험자 | 재현자 | ② 일치 | ③ 일치(전송값 · clipped · 실제 전송) | ④ 일치 | 다른 점 · 한계 | 보고서 |
 |---|---|---|---|---|---|---|---|
-| `TODO` | | | / | / | / | | |
 
 예: `20261212_192742_real_nav`(VLA · 놓기 기록 추가 전) → ② 7/7 일치(정상 선택 4, 보류 3: 두 물체 답 · `none`).

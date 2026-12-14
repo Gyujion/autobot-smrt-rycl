@@ -57,8 +57,7 @@
 
 | PR | 검토한 코드 · 목적 | 의견 · 검증 |
 |---|---|---|
-| [#62](https://github.com/Gyujion/autobot-smrt-rycl/pull/62) (feat/vla-log-bag) | `vla/robot/vla_pick_server.py` 의 VLA 회차 요약(run_summary)을 `/autobot/vla_log` 로 발행 — 명령문 · 시작 자세 거부처럼 chunk 전에 끝난 회차도 bag 에 남기려는 변경 | 병합하며 `docs/experiments.md` 의 R-C1 ~ R-C6d 시험 기록이 지워지는 것을 발견해 보존(develop `a9e3457`). 이 run_summary 형식을 미션 `vla_node.py` 의 회차 기록에도 맞춰 `replay_check.py` ③ 이 두 경로를 같은 방식으로 읽게 함. **`TODO`(본인): 위 내용을 PR #62 에 리뷰 코멘트로 남기기** |
-| `TODO`(본인) | 다른 팀원 PR 하나 더 | |
+| [#62](https://github.com/Gyujion/autobot-smrt-rycl/pull/62) (feat/vla-log-bag) | `vla/robot/vla_pick_server.py` 의 VLA 회차 요약(run_summary)을 `/autobot/vla_log` 로 발행 — 명령문 · 시작 자세 거부처럼 chunk 전에 끝난 회차도 bag 에 남기려는 변경 | 병합하며 `docs/experiments.md` 의 R-C1 ~ R-C6d 시험 기록이 지워지는 것을 발견해 보존(develop `a9e3457`). 이 run_summary 형식을 미션 `vla_node.py` 의 회차 기록에도 맞춰 `replay_check.py` ③ 이 두 경로를 같은 방식으로 읽게 함. |
 
 ## 4. 시스템 설명 — 회차 `20261213_161425_real_nav`(v2-평가 3), 종이팩
 
